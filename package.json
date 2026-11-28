@@ -3,7 +3,7 @@
   "version": "1.2.4",
   "private": true,
   "license": "GPL-3.0-only",
-  "description": "Bitty — native iOS + Android app (React Native, embedded keyring). Vault product only.",
+  "description": "Bitty Wallet — iOS and Android app (React Native, on-device keyring).",
   "scripts": {
     "start": "react-native start",
     "ios": "react-native run-ios",
