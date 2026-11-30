@@ -5,6 +5,7 @@
  */
 import {create} from 'zustand';
 import {apiFetch, apiUrl, isTronNetwork, publicClientFor, type Network} from '@/core/chain';
+import {protocolMeta} from '@/core/protocols';
 import type {Position} from './positions';
 
 type Totals = {staked: bigint; unstaked: bigint};
@@ -82,14 +83,39 @@ const MAX_PLAUSIBLE_EARNED_BPS = BigInt(2000); // 20% of principal
 const BPS = BigInt(10000);
 
 /**
+ * The ledger for `protocol`'s whole lineage on `asset`: every build of the same protocol summed.
+ *
+ * An adapter upgrade keeps the vault's position in one shared clone, and the newest build reports
+ * all of it — but the ledger is keyed by the build each move went through. A vault that supplied
+ * 993.96 USDT through Aave 1.1.x and withdrew it through 1.2.0 had the withdrawal counted against the
+ * 1.2.0 deposits alone, and showed +994 USDT earned that it never earned. Builds are matched by
+ * name, which every table (live, served and retired) gives them.
+ */
+function lineageTotals(map: FlowMap, protocol: string, asset: string, network: Network): Totals | null {
+  const name = protocolMeta(network, protocol).name;
+  const a = asset.toLowerCase();
+  let hit = false;
+  const sum: Totals = {staked: BigInt(0), unstaked: BigInt(0)};
+  for (const [key, t] of map) {
+    const [p, k] = key.split(':');
+    if (k !== a) continue;
+    if (p !== protocol.toLowerCase() && protocolMeta(network, p).name !== name) continue;
+    hit = true;
+    sum.staked += t.staked;
+    sum.unstaked += t.unstaked;
+  }
+  return hit ? sum : null;
+}
+
+/**
  * Earned for a position in its asset's raw units, or null when there's nothing (positive) to show.
  *
  * A position withdrawn in full still earned what it earned: pass it with `raw` 0 (see
  * {closedPosition}) and the figure is what came out less what went in.
  */
-export function earnedRaw(pos: Pick<Position, 'protocol' | 'asset' | 'kind' | 'raw'>, flows: Flows): bigint | null {
+export function earnedRaw(pos: Pick<Position, 'protocol' | 'asset' | 'kind' | 'raw'>, flows: Flows, network: Network): bigint | null {
   const map = pos.kind === 'staked' ? flows.stake : flows.supply;
-  const t = map.get(`${pos.protocol.toLowerCase()}:${pos.asset.toLowerCase()}`);
+  const t = lineageTotals(map, pos.protocol, pos.asset, network);
   if (!t) return null;
   const earned = pos.raw + t.unstaked - t.staked;
   if (earned <= BigInt(0)) return null;

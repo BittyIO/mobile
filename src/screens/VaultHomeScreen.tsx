@@ -435,6 +435,34 @@ export function VaultHomeScreen() {
   const network = useNetwork((s) => s.network);
   const account = useActiveAccount(network);
   const walletOn = account.kind === 'wallet';
+  /**
+   * The switch between the general and the smart wallet, animated: the top card turns over like a
+   * card flipped to its other side — the way the general wallet comes in from the right and the smart
+   * one from the left — and the page under it fades back in a beat behind. `swap` runs 1 -> 0 on a
+   * spring, so the card starts edge-on (nothing showing the old account) and settles with a small
+   * overshoot. Skipped on the first render: only a change of account is a switch.
+   */
+  const swap = React.useRef(new Animated.Value(0)).current;
+  const swapDir = React.useRef(new Animated.Value(1)).current;
+  const lastKind = React.useRef(account.kind);
+  useEffect(() => {
+    if (lastKind.current === account.kind) return;
+    lastKind.current = account.kind;
+    swapDir.setValue(account.kind === 'wallet' ? 1 : -1);
+    swap.setValue(1);
+    Animated.spring(swap, {toValue: 0, useNativeDriver: true, friction: 7, tension: 40}).start();
+  }, [account.kind, swap, swapDir]);
+  const flipStyle = {
+    transform: [
+      {perspective: 900},
+      {rotateY: Animated.multiply(swap, swapDir).interpolate({inputRange: [-1, 1], outputRange: ['-90deg', '90deg']})},
+      {scale: swap.interpolate({inputRange: [0, 1], outputRange: [1, 0.94], extrapolate: 'clamp'})},
+    ],
+  };
+  const fadeStyle = {
+    opacity: swap.interpolate({inputRange: [0, 0.6, 1], outputRange: [1, 0, 0], extrapolate: 'clamp'}),
+    transform: [{translateY: swap.interpolate({inputRange: [0, 1], outputRange: [0, 18], extrapolate: 'clamp'})}],
+  };
   // The wallet's Receive sheet: its address as a QR, to copy or share.
   const [receiveOpen, setReceiveOpen] = useState(false);
   const bal = useVaultBalances(network);
@@ -592,7 +620,7 @@ export function VaultHomeScreen() {
         const amount = Number(p.formatted);
         const value = a.kind === 'stable' ? amount : usdValue(amount, a.symbol, prices);
         if (value == null || value <= MIN_EARNED_USD) return 0;
-        const raw = earnedRaw(p, flows.flows);
+        const raw = earnedRaw(p, flows.flows, network);
         const earned = raw != null ? Number(formatUnits(raw, p.decimals)) : 0;
         return earned < amount ? earned : 0;
       };
@@ -1041,7 +1069,7 @@ export function VaultHomeScreen() {
           </Pressable>
         </View>
       ) : null}
-      <View style={styles.heroCard}>
+      <Animated.View style={[styles.heroCard, flipStyle]}>
         {/* The figure itself heads the card, no label over it: the pie beside it breaks it down,
             the eye at the far end masks it. */}
         <View style={styles.totalHeader}>
@@ -1124,8 +1152,10 @@ export function VaultHomeScreen() {
             </Pressable>
           ))}
         </View>
-      </View>
+      </Animated.View>
 
+      {/* Everything under the card fades back in behind its flip; the same gap as the page's own. */}
+      <Animated.View style={[styles.below, fadeStyle]}>
       {/**
         * The lists, scrolling sideways, then "hide 0" pinned at the end.
         *
@@ -1234,6 +1264,7 @@ export function VaultHomeScreen() {
         ) : null}
       </View>
 
+      </Animated.View>
 
       <ReceiveDialog
         visible={receiveOpen}
@@ -1250,6 +1281,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   container: {flex: 1, backgroundColor: c.bg},
   // paddingBottom is set inline from the tab bar's height; see the ScrollView.
   content: {flexGrow: 1, padding: 16, gap: 16},
+  below: {flexGrow: 1, gap: 16},
   card: {backgroundColor: c.card, borderRadius: 20, padding: 16, gap: 6},
   // Labels only: the selected one is in the primary text colour, the rest grey.
   // Pages keep their own height (no stretch to the tallest neighbour).

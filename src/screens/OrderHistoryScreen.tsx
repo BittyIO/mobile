@@ -8,7 +8,7 @@ import {Sheet} from '@/components/Sheet';
 import {OrderRow, OrderDetailLines, fmtPrice, type OrderValue} from '@/components/OrderRow';
 import {assetMeta, isKnownAsset, RECEIPT_TOKENS, underlyingOf} from '@/core/assets';
 import {susdsRate} from '@/vault/yielding';
-import {displaySymbol, fmtShort} from '@/core/format';
+import {displaySymbol, fmtNum} from '@/core/format';
 import {useNetwork} from '@/core/network-store';
 import {useRoute, type RouteProp} from '@react-navigation/native';
 import type {RootStackParamList} from '@/App';
@@ -432,8 +432,8 @@ export function OrderHistoryScreen() {
           badge={words(t('vault.market'), sideWord(buy))}
           leg={
             buy
-              ? {amount: fmtShort(e.trade.bought.amount), symbol: e.trade.bought.symbol}
-              : {amount: fmtShort(e.trade.sold.amount), symbol: e.trade.sold.symbol}
+              ? {amount: fmtNum(e.trade.bought.amount), symbol: e.trade.bought.symbol}
+              : {amount: fmtNum(e.trade.sold.amount), symbol: e.trade.sold.symbol}
           }
           price={fmtPrice(buy ? e.trade.sold.amount / e.trade.bought.amount : e.trade.bought.amount / e.trade.sold.amount)}
           // Nothing on the right: a completed swap has no state worth a pill of its own, and the
@@ -448,8 +448,8 @@ export function OrderHistoryScreen() {
            */
           lines={[
             buy
-              ? [t('mobile.trade.paid'), {amount: fmtShort(e.trade.sold.amount), symbol: e.trade.sold.symbol}]
-              : [t('vault.received'), {amount: fmtShort(e.trade.bought.amount), symbol: e.trade.bought.symbol}],
+              ? [t('mobile.trade.paid'), {amount: fmtNum(e.trade.sold.amount), symbol: e.trade.sold.symbol}]
+              : [t('vault.received'), {amount: fmtNum(e.trade.bought.amount), symbol: e.trade.bought.symbol}],
           ]}
           /* A swap has one ending and it already happened. */
           outcome={{label: t('vault.fulfilled'), tone: 'green'}}
@@ -469,7 +469,7 @@ export function OrderHistoryScreen() {
           // because of how it ended, and the ending has its own line at the foot. With no legs
           // the side is unknown too, so the badge drops it rather than guessing.
           badge={words(t('vault.market'), sideWord(buy))}
-          leg={{amount: fmtShort(leg.amount), symbol: leg.symbol}}
+          leg={{amount: fmtNum(leg.amount), symbol: leg.symbol}}
           /**
            * The price it was ASKED at, and marked as such by the row around it.
            *
@@ -492,8 +492,8 @@ export function OrderHistoryScreen() {
            */
           lines={[
             tr.buy
-              ? [t('vault.pay'), {amount: fmtShort(tr.sold.amount), symbol: tr.sold.symbol}]
-              : [t('vault.receive'), {amount: fmtShort(tr.bought.amount), symbol: tr.bought.symbol}],
+              ? [t('vault.pay'), {amount: fmtNum(tr.sold.amount), symbol: tr.sold.symbol}]
+              : [t('vault.receive'), {amount: fmtNum(tr.bought.amount), symbol: tr.bought.symbol}],
             // Why, where the relayer said why. For a refusal this is the only account of it: there
             // is no receipt to go and read, because nothing was ever sent.
             ...(e.tx.reason ? [[t('vault.status'), e.tx.reason] as [string, string]] : []),
@@ -594,10 +594,10 @@ export function OrderHistoryScreen() {
     const detailLines: [string, OrderValue][] =
       e.kind === 'twap'
         ? [
-            [t('vault.pay'), {amount: fmtShort(sell), symbol: sellM.symbol}],
-            [t('vault.receive'), {amount: fmtShort(recv), symbol: buyM.symbol}],
+            [t('vault.pay'), {amount: fmtNum(sell), symbol: sellM.symbol}],
+            [t('vault.receive'), {amount: fmtNum(recv), symbol: buyM.symbol}],
             // What one slot buys, so the fraction on the row has a size attached to it.
-            [t('mobile.trade.per_part'), {amount: fmtShort(sell / e.group.total), symbol: sellM.symbol}],
+            [t('mobile.trade.per_part'), {amount: fmtNum(sell / e.group.total), symbol: sellM.symbol}],
             [
               t('mobile.trade.parts_history'),
               t('mobile.trade.parts_posted', {posted: e.group.parts.length, total: e.group.total}),
@@ -607,8 +607,8 @@ export function OrderHistoryScreen() {
         : [
             // Past tense once it happened — see the Trade tab's rows.
             buy
-              ? [t(done ? 'mobile.trade.paid' : 'vault.pay'), {amount: fmtShort(sell), symbol: sellM.symbol}]
-              : [t(done ? 'vault.received' : 'vault.receive'), {amount: fmtShort(recv), symbol: buyM.symbol}],
+              ? [t(done ? 'mobile.trade.paid' : 'vault.pay'), {amount: fmtNum(sell), symbol: sellM.symbol}]
+              : [t(done ? 'vault.received' : 'vault.receive'), {amount: fmtNum(recv), symbol: buyM.symbol}],
           ];
     return (
       <OrderRow
@@ -616,7 +616,7 @@ export function OrderHistoryScreen() {
         key={e.key}
         badge={words(t(e.kind === 'twap' ? 'vault.twap' : 'vault.limit'), sideWord(buy))}
 
-        leg={{amount: fmtShort(shown), symbol: buy ? buyM.symbol : sellM.symbol}}
+        leg={{amount: fmtNum(shown), symbol: buy ? buyM.symbol : sellM.symbol}}
         price={avg}
         /** As above: the leg the row does not name, the price it was placed at, and the window. */
         // One line per posted slot: what it got, and what it went at. The Trade panel leads with
@@ -627,7 +627,7 @@ export function OrderHistoryScreen() {
           const at = got > 0 ? fmtPrice(paid / got) : null;
           const size = got > 0 ? got : Number(formatUnits(BigInt(buy ? pt.buyAmount : pt.sellAmount), (buy ? buyM : sellM).decimals));
           return {
-            label: `${fmtShort(size)} ${displaySymbol(buy ? buyM.symbol : sellM.symbol)}${at ? ` @${at}` : ''}`,
+            label: `${fmtNum(size)} ${displaySymbol(buy ? buyM.symbol : sellM.symbol)}${at ? ` @${at}` : ''}`,
             state: t(statusPill(effectiveStatus(pt)).key),
           };
         })}

@@ -3,7 +3,7 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View} from 'react-native';
 import {ScanButton} from '@/components/ScanIcon';
 import {QrScanner} from '@/components/QrScanner';
-import {fmtWait} from '@/components/riskFormat';
+import {fmtAllowance, fmtWait} from '@/components/riskFormat';
 import {usePayeeAdding} from '@/vault/payees';
 import {softMessage} from '@/core/soft-errors';
 import {SafeAreaView} from 'react-native-safe-area-context';
@@ -177,6 +177,9 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
   const [unlimited, setUnlimited] = useState(false);
   // The wait before a saved payee is one, said under "Save to payees".
   const [timelock, setTimelock] = useState<bigint | null>(null);
+  // Send to anyone: the vault's own daily limit, said under the address ("$500 per 24 hours"). None
+  // until it is read, and none with no limit.
+  const [limitText, setLimitText] = useState<string | null>(null);
   useEffect(() => {
     if (!vault) return;
     let live = true;
@@ -184,6 +187,9 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
       if (live) setAllowance(Number(r.read ? r.sendDailyAllowance : RISK_BOUNDS.sendDailyAllowance.max));
       if (live) setUnlimited(r.read && r.sendDailyAllowance === NO_LIMIT);
       if (live && r.read) setTimelock(r.timelock);
+      if (live) setLimitText(r.read && r.sendDailyAllowance !== NO_LIMIT && r.sendDailyAllowance > 0n
+        ? t('mobile.payments.max_send_daily', {value: fmtAllowance(r.sendDailyAllowance, t)})
+        : null);
     });
     return () => {
       live = false;
@@ -571,6 +577,7 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
       <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical contentInsetAdjustmentBehavior="automatic" style={styles.scroll} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
         {/* Grouped like Settings: who, then what, then a way to add more. */}
         {anyone ? (
+          <>
           <SettingsGroup>
             {/* Send to anyone: the address typed here, and whether to keep it as a payee. */}
             <View style={styles.addrRow}>
@@ -599,6 +606,9 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
               <Switch value={!!recipient.needsWhitelist && addGate.allowed} disabled={!addGate.allowed} onValueChange={(v) => patchR({needsWhitelist: v})} />
             </View>
           </SettingsGroup>
+          {/* The limit a send to anyone is held to, here rather than under the Payees button. */}
+          {limitText ? <Text style={styles.anyoneLimit}>{limitText}</Text> : null}
+          </>
         ) : (
         <SettingsGroup>
             {/* Chosen, not typed. The common case on this screen is paying somewhere the vault
@@ -805,6 +815,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   toValue: {color: c.text, fontSize: 15, fontWeight: '600', flexShrink: 1},
   toAddr: {color: c.text, fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums']},
   toAddrMuted: {color: c.subtext, fontSize: 13, fontVariant: ['tabular-nums']},
+  anyoneLimit: {color: c.subtext, fontSize: 13, marginTop: -8, paddingHorizontal: 16},
   toPlaceholder: {color: c.subtext, fontSize: 15, flex: 1},
   chev: {color: c.subtext, fontSize: 20, fontWeight: '300'},
   inputErr: {borderWidth: 1, borderColor: c.danger},

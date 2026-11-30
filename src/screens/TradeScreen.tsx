@@ -41,7 +41,7 @@ import {getFlag, setFlag, getPref, setPref, SHOW_OTHER_ORDERS, LAST_PAIR} from '
 import {usdValue, fmtUsd} from '@/core/prices';
 import {balanceOfSymbol} from '@/vault/read';
 import {feeWeth, feeCoinForSpend, resolveFeeReserve, reserveHeld, useWethFeeCoin} from '@/vault/stableCoinAsGas';
-import {FINISHED_WINDOWS, finishedSince, setSlippageBps, slippageBps, useFinishedWindow, type FinishedWindow} from '@/core/prefs';
+import {FINISHED_WINDOWS, finishedSince, setSlippageBps, useFinishedWindow, useSlippage, type FinishedWindow} from '@/core/prefs';
 import {relayGasFor} from '@/vault/fee-quote';
 import {useFeeFloor} from '@/vault/useFeeFloor';
 import {intentPrepCalls, needsRelayerApproval} from '@/vault/limit';
@@ -1541,7 +1541,8 @@ export function TradeScreen() {
   // Asset pickers: a sheet with icons, for the base and the quote side of the pair.
   const [picker, setPicker] = useState<'base' | 'quote' | 'source' | 'slippage' | 'valid' | null>(null);
   // Read once into state so the sheet redraws on a change; written through on every pick.
-  const [slippage, setSlippage] = useState(() => slippageBps());
+  // Shared by every Trade screen: see {useSlippage}.
+  const slippage = useSlippage((x) => x.bps);
   /**
    * Choosing an asset is a PAGE now, not a sheet — see {SelectAssetScreen}.
    *
@@ -1896,8 +1897,8 @@ export function TradeScreen() {
           : 0;
     // Through the same formatter the order rows use, not the raw field: what the user typed can be
     // "12.212123121", and a toast reporting the trade should read like the row the trade becomes.
-    const payLeg = `${fmtShort(Number(amt))} ${displaySymbol(spendSym)}`;
-    const recvLeg = `${fmtShort(toastRecv)} ${displaySymbol(recvSym)}`;
+    const payLeg = `${fmtNum(Number(amt))} ${displaySymbol(spendSym)}`;
+    const recvLeg = `${fmtNum(toastRecv)} ${displaySymbol(recvSym)}`;
     // Named, so a failure recorded in the catch below reads exactly as the toast did.
     const toastTitle =
       toastRecv > 0
@@ -3027,7 +3028,6 @@ export function TradeScreen() {
             onSelect={(key) => {
               const bps = Number(key);
               setSlippageBps(bps);
-              setSlippage(bps);
             }}
             onClose={() => setPicker(null)}
           />
@@ -3146,7 +3146,7 @@ export function TradeScreen() {
             });
             return line ? whenText(line, t, language) : undefined;
           })()}
-          leg={{amount: fmtShort(finished ? settledAmt : perPart * g.total), symbol: legM.symbol}}
+          leg={{amount: fmtNum(finished ? settledAmt : perPart * g.total), symbol: legM.symbol}}
           /* The average of the slots that filled, which is the whole point of a TWAP and the
              one figure its row never carried. */
           price={fmtPrice(finished && settledAmt > 0 ? settledQuote / settledAmt : twapPx)}
@@ -3167,7 +3167,7 @@ export function TradeScreen() {
               // `partDuration` after the last — so the time is arithmetic, not a lookup.
               const due = g.schedule.startTime + i * g.schedule.partDuration;
               return {
-                label: `${fmtShort(perPart)} ${displaySymbol(legM.symbol)}${atPrice(twapPx)}`,
+                label: `${fmtNum(perPart)} ${displaySymbol(legM.symbol)}${atPrice(twapPx)}`,
                 state: fmtDue(due),
                 pending: true,
               };
@@ -3198,7 +3198,7 @@ export function TradeScreen() {
             );
             return {
               // Filled: what it went at. Posted and waiting: what it is waiting for.
-              label: `${fmtShort(done ? got : sized)} ${displaySymbol(legM.symbol)}${atPrice(done ? px : twapPx)}`,
+              label: `${fmtNum(done ? got : sized)} ${displaySymbol(legM.symbol)}${atPrice(done ? px : twapPx)}`,
               state: t(statusPill(ps).key),
             };
           })}
@@ -3288,7 +3288,7 @@ export function TradeScreen() {
              a bare "Buy" looked like a different, nameless thing rather than the limit
              order it is. */
           badge={words(t(isTwap ? 'vault.twap' : 'vault.limit'), sideWord(isBuy))}
-          leg={{amount: fmtShort(isBuy ? buyNum : sellNum), symbol: isBuy ? buySym : sellSym}}
+          leg={{amount: fmtNum(isBuy ? buyNum : sellNum), symbol: isBuy ? buySym : sellSym}}
           price={fmtPrice(avgPx)}
           /* Only a sell can come out of a position, and only the leg on screen can say
              so — on a buy the paying leg is not shown at all. */
@@ -3345,8 +3345,8 @@ export function TradeScreen() {
            */
           lines={[
             isBuy
-              ? [t('vault.pay'), {amount: fmtShort(sellNum), symbol: sellSym}]
-              : [t('vault.receive'), {amount: fmtShort(buyNum), symbol: buySym}],
+              ? [t('vault.pay'), {amount: fmtNum(sellNum), symbol: sellSym}]
+              : [t('vault.receive'), {amount: fmtNum(buyNum), symbol: buySym}],
 
           ]}
           expanded={isExp}
@@ -3364,7 +3364,7 @@ export function TradeScreen() {
           key={m.txHash}
           badge={words(t('vault.market'), sideWord(isBuy))}
           leg={{
-            amount: fmtShort(isBuy ? m.bought.amount : m.sold.amount),
+            amount: fmtNum(isBuy ? m.bought.amount : m.sold.amount),
             symbol: isBuy ? m.bought.symbol : m.sold.symbol,
           }}
           price={fmtPrice(px)}
@@ -3375,8 +3375,8 @@ export function TradeScreen() {
           /* The OTHER leg, only: the head states the one the swap was for. */
           lines={[
             isBuy
-              ? [t('mobile.trade.paid'), {amount: fmtShort(m.sold.amount), symbol: m.sold.symbol}]
-              : [t('vault.received'), {amount: fmtShort(m.bought.amount), symbol: m.bought.symbol}],
+              ? [t('mobile.trade.paid'), {amount: fmtNum(m.sold.amount), symbol: m.sold.symbol}]
+              : [t('vault.received'), {amount: fmtNum(m.bought.amount), symbol: m.bought.symbol}],
           ]}
           /* A swap has one ending and it already happened. */
           outcome={{label: t('vault.fulfilled'), tone: 'green'}}
@@ -3398,7 +3398,7 @@ export function TradeScreen() {
         <OrderRow
           key={key}
           badge={words(t('vault.market'), sideWord(tr!.buy))}
-          leg={{amount: fmtShort(leg.amount), symbol: leg.symbol}}
+          leg={{amount: fmtNum(leg.amount), symbol: leg.symbol}}
           /* The price it was ASKED at — it never got one of its own. */
           price={
             tr!.sold.amount > 0 && tr!.bought.amount > 0
@@ -3409,8 +3409,8 @@ export function TradeScreen() {
           /** Pay / Receive, and why it did not happen. */
           lines={[
             tr!.buy
-              ? [t('vault.pay'), {amount: fmtShort(tr!.sold.amount), symbol: tr!.sold.symbol}]
-              : [t('vault.receive'), {amount: fmtShort(tr!.bought.amount), symbol: tr!.bought.symbol}],
+              ? [t('vault.pay'), {amount: fmtNum(tr!.sold.amount), symbol: tr!.sold.symbol}]
+              : [t('vault.receive'), {amount: fmtNum(tr!.bought.amount), symbol: tr!.bought.symbol}],
             /* Why, where the relayer said why — the only account of a refusal, since
                nothing was sent and there is no receipt to read. */
             ...(a.reason ? [[t('vault.status'), a.reason] as [string, string]] : []),
@@ -4039,10 +4039,10 @@ export function TradeScreen() {
         {infoGroup && infoFacts ? (
           <OrderDetailLines
             lines={[
-              [t('vault.pay'), {amount: fmtShort(infoFacts.partSell * infoGroup.total), symbol: infoFacts.sellM.symbol}],
-              [t('vault.receive'), {amount: fmtShort(infoFacts.partBuy * infoGroup.total), symbol: infoFacts.buyM.symbol}],
+              [t('vault.pay'), {amount: fmtNum(infoFacts.partSell * infoGroup.total), symbol: infoFacts.sellM.symbol}],
+              [t('vault.receive'), {amount: fmtNum(infoFacts.partBuy * infoGroup.total), symbol: infoFacts.buyM.symbol}],
               // What one slot buys, so the fraction on the row has a size attached to it.
-              [t('mobile.trade.per_part'), {amount: fmtShort(infoFacts.partSell), symbol: infoFacts.sellM.symbol}],
+              [t('mobile.trade.per_part'), {amount: fmtNum(infoFacts.partSell), symbol: infoFacts.sellM.symbol}],
               [
                 t('mobile.trade.parts_history'),
                 t('mobile.trade.parts_posted', {posted: infoGroup.parts.length, total: infoGroup.total}),
