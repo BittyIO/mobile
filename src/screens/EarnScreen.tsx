@@ -279,7 +279,7 @@ export function EarnScreen() {
     if (!p || !flows.flows) return null;
     const value = valueOf(row);
     if (value == null || value <= MIN_EARNED_ROW_USD) return null;
-    const raw = earnedRaw(p, flows.flows);
+    const raw = earnedRaw(p, flows.flows, network);
     return raw != null ? formatUnits(raw, p.decimals) : null;
   };
   // Null while the balances are still loading — the row shows a dash rather than 0.

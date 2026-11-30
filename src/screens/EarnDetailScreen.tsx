@@ -13,7 +13,8 @@ import {useConfirmAction} from '@/components/ConfirmAction';
 import {showTx} from '@/components/Toast';
 import {useWallet} from '@/wallet/store';
 import {useNetwork} from '@/core/network-store';
-import {isTronNetwork} from '@/core/chain';
+import {isTronNetwork, publicClientFor} from '@/core/chain';
+import {ADAPTER_ABI} from '@/core/abi';
 import {useVaultBalances} from '@/vault/useVaultBalances';
 import {useVaultPositions} from '@/vault/useVaultPositions';
 import {useFlows} from '@/vault/useFlows';
@@ -22,7 +23,7 @@ import {balanceOfSymbol} from '@/vault/read';
 import {getAutoYields, setAutoYield} from '@/vault/autoyield';
 import {fetchProtocolApy, EMPTY_APY, type ProtocolApy} from '@/vault/apy';
 import {relayGasFor} from '@/vault/fee-quote';
-import {fetchFeeOwed, fetchYieldFees} from '@/vault/yield-fee';
+import {fetchYieldFees} from '@/vault/yield-fee';
 import {plannedProtocolUpgrade} from '@/vault/auto-upgrade';
 import {InfoIcon} from '@/components/TradeMenu';
 import {Sheet} from '@/components/Sheet';
@@ -170,7 +171,7 @@ export function EarnDetailScreen() {
     if (!flows.flows || (!position && (pos.loading || pos.error))) return null;
     // Withdrawn in full, it still earned what it earned.
     const p = position ?? closedPosition(protocol, asset, lend ? 'supplied' : 'staked');
-    const raw = earnedRaw(p, flows.flows);
+    const raw = earnedRaw(p, flows.flows, network);
     const decimals = position?.decimals ?? meta?.decimals;
     return raw != null && decimals != null ? Number(formatUnits(raw, decimals)) : null;
   })();
@@ -201,11 +202,14 @@ export function EarnDetailScreen() {
   // ── Bitty's fee on what this earns ─────────────────────────────────────
   /**
    * The rate the vault's own adapter clone charges (none on a clone older than the fee, until the
-   * owner upgrades it) and what the position owes now, paid at its next withdrawal. Read again with
-   * every pull and after a deposit or withdrawal, which is when what is owed changes.
+   * owner upgrades it). What a position owes is not shown. Read again with every pull and after a
+   * deposit or withdrawal.
+   *
+   * Builds before 1.2.0 take the fee when the position is withdrawn, and the sheet says so; the
+   * 1.2.0 builds do not, so for them it does not. Null until the build's version is read.
    */
   const [feeBps, setFeeBps] = useState(0);
-  const [feeOwed, setFeeOwed] = useState<bigint | null>(null);
+  const [feeAtWithdraw, setFeeAtWithdraw] = useState<boolean | null>(null);
   useEffect(() => {
     let live = true;
     // With Auto upgrade on, the next call upgrades an old clone first, so the rate is the new build's.
@@ -213,11 +217,11 @@ export function EarnDetailScreen() {
     (next ? fetchYieldFees(null, network, [next]).then((m) => m.get(next.toLowerCase()) ?? 0) : fetchYieldFees(bal.vault, network, [protocol as Address]).then((m) => m.get(protocol.toLowerCase()) ?? 0))
       .then((bps) => live && setFeeBps(bps))
       .catch(() => live && setFeeBps(0));
-    if (bal.vault) {
-      fetchFeeOwed(bal.vault, network, protocol as Address, asset as Address)
-        .then((o) => live && setFeeOwed(o))
-        .catch(() => live && setFeeOwed(null));
-    }
+    // The build the fee is charged by: the one Auto upgrade moves the clone to, else this one.
+    publicClientFor(network)
+      .readContract({address: (next ?? protocol) as Address, abi: ADAPTER_ABI, functionName: 'protocolVersion'})
+      .then((v) => live && setFeeAtWithdraw(v < 1_002_000n))
+      .catch(() => live && setFeeAtWithdraw(null));
     return () => {
       live = false;
     };
@@ -475,9 +479,6 @@ export function EarnDetailScreen() {
             ) : null}
           </View>
         </View>
-        {feeOwed != null && feeOwed > 0n && decimals != null ? (
-          <Row label={t('mobile.earn.fee_owed')} value={`${fmtNum(Number(formatUnits(feeOwed, decimals)))} ${sym}`} />
-        ) : null}
       </View>
 
       {/* Lido's withdrawal queue, a card of its own: what is still unstaking, and what is ready —
@@ -597,7 +598,10 @@ export function EarnDetailScreen() {
       {sheet}
       {claim.sheet}
       <Sheet visible={feeInfo} title={t('mobile.trade.bitty_fee')} onClose={() => setFeeInfo(false)}>
-        <Text style={styles.feeSheetText}>{t('mobile.earn.fee_what', {pct: feePct})}</Text>
+        <Text style={styles.feeSheetText}>
+          {t('mobile.earn.fee_what', {pct: feePct})}
+          {feeAtWithdraw ? ` ${t('mobile.earn.fee_at_withdraw')}` : ''}
+        </Text>
       </Sheet>
     </ScrollView>
   );

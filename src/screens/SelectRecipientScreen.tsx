@@ -521,9 +521,8 @@ export function SelectRecipientScreen({manage = false, payees = false}: {manage?
           one button to pay an address that is not a payee, held to the daily allowance. */}
       {payees && risk?.read && !sendsToNewOff && !lockedSends ? (
         <View style={styles.anyone}>
-          {/* The app's own button; the allowance below it only when there is one (not no limit). */}
+          {/* The app's own button, alone: the limit is said on the page it opens (SendScreen). */}
           <Button title={t('mobile.payments.send_anyone')} onPress={() => nav.navigate('Payments', {anyone: true})} />
-          {allowance && risk.sendDailyAllowance !== NO_LIMIT ? <Text style={styles.anyoneSub}>{allowance}</Text> : null}
         </View>
       ) : null}
       {payees ? null : (
@@ -657,7 +656,6 @@ const makeStyles = (c: Colors) =>
     emptyText: {color: c.subtext, fontSize: 15},
     centered: {justifyContent: 'center'},
     anyone: {marginTop: 24, gap: 8},
-    anyoneSub: {color: c.subtext, fontSize: 13, textAlign: 'center'},
     firstNote: {flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 4, paddingTop: 10},
     firstDot: {width: 8, height: 8, borderRadius: 4, backgroundColor: c.danger, marginTop: 5},
     firstText: {flex: 1, color: c.subtext, fontSize: 13, lineHeight: 18},

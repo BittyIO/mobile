@@ -159,7 +159,19 @@ export function slippageBps(): number {
   return Number.isFinite(n) && n > 0 && n <= MAX_SLIPPAGE_BPS ? n : DEFAULT_SLIPPAGE_BPS;
 }
 
-export const setSlippageBps = (bps: number): void => setPref(SLIPPAGE, String(bps));
+export const setSlippageBps = (bps: number): void => {
+  setPref(SLIPPAGE, String(bps));
+  useSlippage.setState({bps});
+};
+
+/**
+ * The slippage every Trade screen sends, as a store.
+ *
+ * The Trade screen is mounted twice (the tab, and pushed from the Overview), and each used to read
+ * the saved value once into its own state. Setting 2% on one left the other sending what it had
+ * read before, 0.5% say, while the setting said 2%. One store, so every screen sends what was set.
+ */
+export const useSlippage = create<{bps: number}>(() => ({bps: slippageBps()}));
 
 /**
  * How far back the Trade panel's Finished list reaches.

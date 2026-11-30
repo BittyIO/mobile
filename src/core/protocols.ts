@@ -28,46 +28,50 @@ type ProtocolInfo = {name: string; category: ProtocolCategory};
  * that cannot use it. Read through {table}, never directly.
  */
 const PROTOCOLS: Record<Network, Record<string, ProtocolInfo>> = {
-  // Read off the mainnet guard 2026-10-19. The catalog API wins once it answers; this is the
-  // first frame and offline — without it Earn has no adapter to name and shows nothing.
+  // Every EVM table read off its guard 2026-11-29 (getProtocols() + protocolCategory()): Aave, Lido
+  // and Sky at 1.2.0, Uniswap Universal 1.0.1, CoW Swap 1.0.4. The builds they replaced are in
+  // {RETIRED}. The catalog API wins once it answers; this is the first frame and offline — without
+  // it Earn has no adapter to name and shows nothing.
   mainnet: {
-    '0x393802ac334bbda1759144257a7cf3706a0d5c9c': {name: 'Aave V3', category: 'lending'},
-    '0x8b2b9ae6dea163a382b02ff921fb3c3559769d10': {name: 'Uniswap Universal', category: 'amm'},
-    '0x350f13cdc7311713ee6dac05dd3b9fd624536b02': {name: 'CoW Swap', category: 'intent'},
-    '0x76370182b73cd99189629d59a020f61416405020': {name: 'Lido', category: 'staking'},
-    '0x86a67ff3ac7598b3df5ed3ea0ecf1d1cf6bfb1f4': {name: 'Sky', category: 'staking'},
+    '0x92c6427777e2d9f88683cd1dba5d24cb27ae6f45': {name: 'Aave V3', category: 'lending'},
+    '0xc4ce2c196134f4338a0eef03c5a83db2d4f5de5c': {name: 'Uniswap Universal', category: 'amm'},
+    '0x338852f54c10f487ee44f6f6169d3a4377c12c71': {name: 'CoW Swap', category: 'intent'},
+    '0x20bb731961916bae16834d3e5d048fb74593c56b': {name: 'Lido', category: 'staking'},
+    '0x86cba12b7ddbb642f7ab4634297ccf77f2ae2d98': {name: 'Sky', category: 'staking'},
   },
-  // Registered on the Base guard 2026-10-18, with fees to the Safe.
-  // Aave and Sky: the 1.1.0 yield-fee builds, registered 2026-11-16 (the 1.0.0 ones are in RETIRED).
   base: {
-    '0x9c512965bda7fa93d2a91824e06d28b81872db63': {name: 'Sky', category: 'staking'},
-    '0xb1a6f3410337dc3a7f7dcb6983e85abd2bf1fba4': {name: 'Aave V3', category: 'lending'},
-    '0xb5b4313d88b4aa68d03bd6467eb1460ffaf136e5': {name: 'Uniswap Universal', category: 'amm'},
-    '0x646248f1ad34a4ef927726bd818c19107231322b': {name: 'CoW Swap', category: 'intent'},
+    '0x78b661c09172a5ad1b2bef7fc2d23539dfe3a957': {name: 'Sky', category: 'staking'},
+    '0x687a7781a18bde1eed114b323fb3be15b4ec35d8': {name: 'Aave V3', category: 'lending'},
+    '0x1465dee2a0aa8e78d56a52ab2ba1d012a749b98e': {name: 'Uniswap Universal', category: 'amm'},
+    '0xf3bf9068551c858a5d035c771ddf9dc439eece7c': {name: 'CoW Swap', category: 'intent'},
   },
-  // Read off the Robinhood guard 2026-10-23. No intent adapter: its UniswapX one is retired (see
-  // {RETIRED}), and CoW does not run there, so the Trade sheet offers no Limit/TWAP.
+  // No intent adapter: its UniswapX one is retired (see {RETIRED}), and CoW does not run there, so
+  // the Trade sheet offers no Limit/TWAP.
   robinhood: {
     '0xc1608cfc8c272c693f8b0a65cfe16597b9e281ae': {name: 'Uniswap Universal', category: 'amm'},
   },
-  // Registered on the Arbitrum guard 2026-10-19. Names only; routing reads the guard.
   arbitrum: {
-    '0x940e7be76d98c403fd85227174d377e94a32bb90': {name: 'Sky', category: 'staking'},
-    '0x91496bb140a8899cf6f02429261d3e8cc46281e3': {name: 'Aave V3', category: 'lending'},
-    '0x2576d292401c03985e41737a09bce9f1214fb7f3': {name: 'Uniswap Universal', category: 'amm'},
-    '0x0936b90022eb22ae3329751573d22da26f1b1ad3': {name: 'CoW Swap', category: 'intent'},
+    '0xcb99a1b592dbdc1ba7f8cc31ae15dcc420f7ae52': {name: 'Sky', category: 'staking'},
+    '0x942c4b8dc8b43fabd2d7d7a90b3fefc003cd9e81': {name: 'Aave V3', category: 'lending'},
+    '0x74dfda5faaedbcfbc9626035b6a11e5843644984': {name: 'Uniswap Universal', category: 'amm'},
+    '0xa95ba81861659f6a2f0a748e27f835587e11779c': {name: 'CoW Swap', category: 'intent'},
   },
-  // Registered on the BSC guard 2026-11-10. PancakeSwap is the Uniswap trade adapter pointed at
-  // PancakeSwap's Universal Router; its routes come from the server, like Uniswap's elsewhere.
+  // PancakeSwap is the Uniswap trade adapter pointed at PancakeSwap's Universal Router; its routes
+  // come from the server, like Uniswap's elsewhere.
   bsc: {
-    '0x6cc0ead62a10cd1444873b25314be1597e4dffdd': {name: 'Aave V3', category: 'lending'},
+    '0x0fec90c103d43bfb43f65494766f53782f8e05ba': {name: 'Aave V3', category: 'lending'},
     '0x5eda2893c932074bdc2e05b96c81f0bfcb1209c7': {name: 'PancakeSwap', category: 'amm'},
     '0x1e99b0f8f4c99070e9bee6a160a80a02b74207d6': {name: 'CoW Swap', category: 'intent'},
   },
+  // Sepolia's guard lists two builds of each; the newer first, as the server's config names them.
   sepolia: {
-    '0x9c01f9b6ed7bbd86f7a309a3414595608ab9d80d': {name: 'Aave V3', category: 'lending'},
-    '0x9f6d7b2defcf45cb837560209099083ddf59840a': {name: 'Lido', category: 'staking'},
+    '0x32c4be8cda01b3ef8beab19d3911fd4de9f2ca43': {name: 'Aave V3', category: 'lending'},
+    '0xb8233e2dd0d12d96f45e571a12e84efd0a1fe39c': {name: 'Aave V3', category: 'lending'},
+    '0x3f718cb3b4d37e27355bed1c413f7fc88f8d6521': {name: 'Lido', category: 'staking'},
+    '0x1966726776f7bba9f64e070d0d6a9271ed31b2aa': {name: 'Lido', category: 'staking'},
+    '0x22051d336a86abba571c73077658f4bfe6b7c2b5': {name: 'Uniswap Universal', category: 'amm'},
     '0x67bd4c240d513e7eb35bf8d871cbed314856b125': {name: 'Uniswap Universal', category: 'amm'},
+    '0x64aa64082e12b3023520320e0322832e14d97094': {name: 'CoW Swap', category: 'intent'},
     '0x236b4b260bd29dca1df29360fa09c084e37fb100': {name: 'CoW Swap', category: 'intent'},
   },
   // Only the Across bridge adapter is registered on the Base Sepolia guard, and a bridge is not an
@@ -104,19 +108,38 @@ const RETIRED: Partial<Record<Network, Record<string, ProtocolInfo>>> = {
     '0xbb51e4d055f213d0e38a103b9ba5943de2e83287': {name: 'Aave V3', category: 'lending'},
     '0x355b273974111508328155ccf65a7af434f24243': {name: 'Lido', category: 'staking'},
     '0x093cedc958bf07eb0063e6299e5b547292cf9ad4': {name: 'Sky', category: 'staking'},
+    // Replaced by the 1.2.0 builds and the current trade adapters (2026-11-29).
+    '0x393802ac334bbda1759144257a7cf3706a0d5c9c': {name: 'Aave V3', category: 'lending'},
+    '0x76370182b73cd99189629d59a020f61416405020': {name: 'Lido', category: 'staking'},
+    '0x86a67ff3ac7598b3df5ed3ea0ecf1d1cf6bfb1f4': {name: 'Sky', category: 'staking'},
+    '0x8b2b9ae6dea163a382b02ff921fb3c3559769d10': {name: 'Uniswap Universal', category: 'amm'},
+    '0x350f13cdc7311713ee6dac05dd3b9fd624536b02': {name: 'CoW Swap', category: 'intent'},
   },
   arbitrum: {
     '0x7e97befd060124ed648d77901398f4051a1cf1ed': {name: 'Sky', category: 'staking'},
     '0x5786f0ef83c4fc08ae372207707bb577e413c227': {name: 'Aave V3', category: 'lending'},
+    '0x940e7be76d98c403fd85227174d377e94a32bb90': {name: 'Sky', category: 'staking'},
+    '0x91496bb140a8899cf6f02429261d3e8cc46281e3': {name: 'Aave V3', category: 'lending'},
+    '0x2576d292401c03985e41737a09bce9f1214fb7f3': {name: 'Uniswap Universal', category: 'amm'},
+    '0x0936b90022eb22ae3329751573d22da26f1b1ad3': {name: 'CoW Swap', category: 'intent'},
   },
   bsc: {
     '0x30fb7e82ddd6f0fb6fb94ce117fc2dc33b90a615': {name: 'Aave V3', category: 'lending'},
+    '0x6cc0ead62a10cd1444873b25314be1597e4dffdd': {name: 'Aave V3', category: 'lending'},
   },
   // Aave and Sky 1.0.0: deprecated on the Base guard 2026-11-16 by the 1.1.0 yield-fee builds. A
   // vault's clone of either is upgraded in place, so its history still names these.
   base: {
     '0x8e14e91f29066ccdd9e9e2db6bafe6fef7c14ac6': {name: 'Sky', category: 'staking'},
     '0xb3ff9df07f2901d97c07146d18093de914141ad3': {name: 'Aave V3', category: 'lending'},
+    '0x9c512965bda7fa93d2a91824e06d28b81872db63': {name: 'Sky', category: 'staking'},
+    '0xb1a6f3410337dc3a7f7dcb6983e85abd2bf1fba4': {name: 'Aave V3', category: 'lending'},
+    '0xb5b4313d88b4aa68d03bd6467eb1460ffaf136e5': {name: 'Uniswap Universal', category: 'amm'},
+    '0x646248f1ad34a4ef927726bd818c19107231322b': {name: 'CoW Swap', category: 'intent'},
+  },
+  sepolia: {
+    '0x9c01f9b6ed7bbd86f7a309a3414595608ab9d80d': {name: 'Aave V3', category: 'lending'},
+    '0x9f6d7b2defcf45cb837560209099083ddf59840a': {name: 'Lido', category: 'staking'},
   },
 };
 
