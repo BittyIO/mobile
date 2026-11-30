@@ -10,6 +10,7 @@ import type {RootStackParamList} from '@/App';
 
 
 import {useLanguage, LANGUAGES, languageLabel} from '@/core/language-store';
+import {useGeneralWallet} from '@/core/account-mode';
 import {useCurrency, useDisplayCurrency, CURRENCIES, currencyLabel, type Currency} from '@/core/currency-store';
 import Svg, {Circle, Path, Rect} from 'react-native-svg';
 import {useAppearance, APPEARANCES, useColors, useStyles, type Colors} from '@/theme';
@@ -62,6 +63,8 @@ export function SettingsScreen() {
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const {t} = useT();
   const {language, setLanguage} = useLanguage();
+  const generalWallet = useGeneralWallet((s) => s.enabled);
+  const setGeneralWallet = useGeneralWallet((s) => s.set);
   const headerHeight = useTransparentHeaderInset();
   const tabBarHeight = useBottomTabBarHeight();
   const styles = useStyles(makeStyles);
@@ -134,6 +137,8 @@ export function SettingsScreen() {
       )}
 
       <View style={styles.group}>
+        {/* Off by default: the app is the smart wallet alone, with no switch on the Overview. */}
+        <Row icon="wallet" title={t('mobile.account.wallet')} toggle={{value: generalWallet, onValueChange: setGeneralWallet}} />
         <Row icon="language" title={t('mobile.settings.language')} value={languageLabel(language)} onPress={pickLanguage} />
         <Row icon="currency" title={t('mobile.settings.currency')} value={currency} onPress={() => setPicker('currency')} />
         <Row icon="appearance" title={t('mobile.settings.appearance')} value={t(`mobile.settings.appearance_${appearance}`)} onPress={pickAppearance} />

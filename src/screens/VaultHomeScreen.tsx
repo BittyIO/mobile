@@ -24,6 +24,7 @@ import {useReorder} from '@/components/useReorder';
 import {useVaultPositions} from '@/vault/useVaultPositions';
 import {useFlows} from '@/vault/useFlows';
 import {earnedRaw} from '@/vault/flows';
+import {openDistribution} from '@/vault/distribution-store';
 import {usePriceFeed} from '@/vault/usePrices';
 import {getLidoUnstake, NO_UNSTAKE, queuedStakeAdapter, queueUnits, type LidoUnstake} from '@/vault/lido';
 import {protocolDisplayName} from '@/core/protocols';
@@ -1088,7 +1089,11 @@ export function VaultHomeScreen() {
                 toggle is masking. */}
             <Pressable
               style={styles.distBtn}
-              onPress={() => nav.navigate('Distribution', {vault: bal.vault ?? null, held: distribution.held, total: distribution.total})}
+              onPress={() => {
+                // The page and its Positions start on this network, with the figure just read.
+                openDistribution(network, bal.vault ?? null, distribution.held, distribution.total);
+                nav.navigate('Distribution', {vault: bal.vault ?? null, held: distribution.held, total: distribution.total});
+              }}
               disabled={hidden}
               hitSlop={10}
               accessibilityRole="button"

@@ -155,6 +155,21 @@ export function walletNumber(v: VaultRef, vaults: VaultRef[] = useVaults.getStat
 const activeRef = (s: ReturnType<typeof useVaults.getState>) => s.vaults.find((v) => v.index === s.activeIndex);
 
 /** The kind in front for `v` on `network`: what was chosen, or the chain's default — never a wallet it has not got. */
+/**
+ * Settings › General wallet: whether the general wallet is offered at all. Off by default: the smart
+ * wallet is the account Bitty is for, and with this off the app is the smart wallet alone — no switch
+ * on the Overview, and a phone left on the general wallet opens on the smart one. Turned on, the
+ * switch is back and each wallet opens on the kind last chosen ({useDefaultAccount}).
+ */
+const GENERAL_KEY = 'generalWallet';
+export const useGeneralWallet = create<{enabled: boolean; set: (on: boolean) => void}>((set) => ({
+  enabled: defaultStore.getBoolean(GENERAL_KEY) ?? false,
+  set: (enabled) => {
+    defaultStore.set(GENERAL_KEY, enabled);
+    set({enabled});
+  },
+}));
+
 function kindFor(wallet: Address | null, network: Network, modes: Record<string, SavedKind>, fallback: SavedKind): AccountKind {
   if (!wallet) return 'vault';
   return modes[keyOf(network, wallet)] ?? fallback;
@@ -177,19 +192,30 @@ function accountOf(
   modes: Record<string, SavedKind>,
   hidden: string[],
   fallback: SavedKind,
+  general: boolean,
 ): ActiveAccount {
   const vault = vaultAddressOf(v, network);
   const key = walletAddressOf(v, vaults);
   const wallet = key && !hidden.includes(key.toLowerCase()) ? key : null;
-  const kind = kindFor(wallet, network, modes, fallback);
+  // The general wallet switched off in Settings: the smart wallet, and nothing to switch to. The key's
+  // address is still reported, for what only reads it (a payee's "my wallet").
+  const kind = general ? kindFor(wallet, network, modes, fallback) : 'vault';
   const address = kind === 'wallet' ? wallet : vault;
-  return {kind, address, vault, wallet, canSwitch: !!wallet};
+  return {kind, address, vault, wallet, canSwitch: general && !!wallet};
 }
 
 /** The account in front on `network`, read now — for code that is not a component. */
 export function activeAccount(network: Network = useNetwork.getState().network): ActiveAccount {
   const s = useVaults.getState();
-  return accountOf(activeRef(s), s.vaults, network, useAccountModes.getState().modes, useHiddenWallets.getState().hidden, useDefaultAccount.getState().kind);
+  return accountOf(
+    activeRef(s),
+    s.vaults,
+    network,
+    useAccountModes.getState().modes,
+    useHiddenWallets.getState().hidden,
+    useDefaultAccount.getState().kind,
+    useGeneralWallet.getState().enabled,
+  );
 }
 
 /** The account in front on `network`, as a subscription. */
@@ -199,7 +225,8 @@ export function useActiveAccount(network: Network): ActiveAccount {
   const modes = useAccountModes((s) => s.modes);
   const hidden = useHiddenWallets((s) => s.hidden);
   const fallback = useDefaultAccount((s) => s.kind);
-  return accountOf(v, vaults, network, modes, hidden, fallback);
+  const general = useGeneralWallet((s) => s.enabled);
+  return accountOf(v, vaults, network, modes, hidden, fallback, general);
 }
 
 /** Wallet mode in front on `network`: the switch every vault-only screen and action checks. */
