@@ -10,7 +10,7 @@ import {isWalletAddress} from '@/core/account-mode';
  * The served positions, or on Tron the chain's: the server indexes no Tron vault, so there the one
  * position there can be (TRON Stake) is read from the vault's clone directly.
  */
-const readPositions = (vault: Address, network: Network, fresh: boolean): Promise<Position[]> =>
+export const readPositions = (vault: Address, network: Network, fresh: boolean): Promise<Position[]> =>
   // A wallet's (core/account-mode) are its own, read from the chain: the server indexes vaults only.
   isWalletAddress(vault)
     ? (require('@/wallet/earn') as typeof import('@/wallet/earn')).readWalletPositions(vault, network)

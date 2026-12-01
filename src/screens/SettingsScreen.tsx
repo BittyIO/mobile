@@ -10,6 +10,7 @@ import type {RootStackParamList} from '@/App';
 
 
 import {useLanguage, LANGUAGES, languageLabel} from '@/core/language-store';
+import {useGeneralWallet} from '@/core/account-mode';
 import {useCurrency, useDisplayCurrency, CURRENCIES, currencyLabel, type Currency} from '@/core/currency-store';
 import Svg, {Circle, Path, Rect} from 'react-native-svg';
 import {useAppearance, APPEARANCES, useColors, useStyles, type Colors} from '@/theme';
@@ -62,6 +63,7 @@ export function SettingsScreen() {
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const {t} = useT();
   const {language, setLanguage} = useLanguage();
+  const generalWallet = useGeneralWallet((s) => s.enabled);
   const headerHeight = useTransparentHeaderInset();
   const tabBarHeight = useBottomTabBarHeight();
   const styles = useStyles(makeStyles);
@@ -143,7 +145,16 @@ export function SettingsScreen() {
         <Row icon="network" title={t('mobile.settings.network')} onPress={() => nav.navigate('NetworkSettings')} />
         {/* Which build this is — the first thing asked when something looks wrong — and a tap to ask
             whether a newer one is out (see {fetchUpdateInfo}). */}
-        <Row icon="settings" title={t('mobile.settings.app_version')} value={APP_VERSION} onPress={checkForUpdate} last />
+        <Row icon="settings" title={t('mobile.settings.app_version')} value={APP_VERSION} onPress={checkForUpdate} />
+        {/* Off by default: the app is the smart wallet alone, with no switch on the Overview. Its page
+            has the switch and says what the two wallets are. */}
+        <Row
+          icon="wallet"
+          title={t('mobile.account.wallet')}
+          value={t(generalWallet ? 'mobile.account.gw_on' : 'mobile.account.gw_off')}
+          onPress={() => nav.navigate('GeneralWallet')}
+          last
+        />
       </View>
 
       <View style={styles.group}>

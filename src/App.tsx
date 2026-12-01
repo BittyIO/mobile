@@ -144,8 +144,11 @@ export type RootStackParamList = {
   AssetDetail: {symbol: string};
   /** The Overview's holdings, as it had them when the pie was tapped. See {DistributionScreen}. */
   Distribution: {vault: string | null; held: {symbol: string; icon?: string; usd: number}[]; total: number};
-  /** Distribution › Positions: the same holdings, a position card each. See {PositionsScreen}. */
-  Positions: RootStackParamList['Distribution'];
+  /**
+   * Distribution › Positions: a position card per holding, for the network (or All networks) chosen
+   * at the top right — the choice Distribution was on, shared with it (see {useDistribution}).
+   */
+  Positions: undefined;
   /**
    * A web page, inside the app. Reached only through {openLink}, never navigated to directly.
    *
@@ -155,6 +158,7 @@ export type RootStackParamList = {
   Browser: {url: string; title?: string};
   /** What relay fees are billed in, and the float the app will not spend below. */
   NetworkFee: undefined;
+  GeneralWallet: undefined;
   /** Network fee › Pay from vault / Pay from owner wallet: each way's own settings. */
   NetworkFeeVault: undefined;
   NetworkFeeOwner: undefined;
@@ -634,6 +638,11 @@ function Root() {
           name="RpcNetwork"
           getComponent={() => require('@/screens/RpcNodesScreen').RpcNetworkScreen}
           options={({route}) => ({title: networkLabel(route.params.network, t)})}
+        />
+        <Stack.Screen
+          name="GeneralWallet"
+          getComponent={() => require('@/screens/GeneralWalletScreen').GeneralWalletScreen}
+          options={{title: t('mobile.account.wallet')}}
         />
         <Stack.Screen
           name="NetworkFee"
