@@ -64,7 +64,6 @@ export function SettingsScreen() {
   const {t} = useT();
   const {language, setLanguage} = useLanguage();
   const generalWallet = useGeneralWallet((s) => s.enabled);
-  const setGeneralWallet = useGeneralWallet((s) => s.set);
   const headerHeight = useTransparentHeaderInset();
   const tabBarHeight = useBottomTabBarHeight();
   const styles = useStyles(makeStyles);
@@ -137,8 +136,6 @@ export function SettingsScreen() {
       )}
 
       <View style={styles.group}>
-        {/* Off by default: the app is the smart wallet alone, with no switch on the Overview. */}
-        <Row icon="wallet" title={t('mobile.account.wallet')} toggle={{value: generalWallet, onValueChange: setGeneralWallet}} />
         <Row icon="language" title={t('mobile.settings.language')} value={languageLabel(language)} onPress={pickLanguage} />
         <Row icon="currency" title={t('mobile.settings.currency')} value={currency} onPress={() => setPicker('currency')} />
         <Row icon="appearance" title={t('mobile.settings.appearance')} value={t(`mobile.settings.appearance_${appearance}`)} onPress={pickAppearance} />
@@ -148,7 +145,16 @@ export function SettingsScreen() {
         <Row icon="network" title={t('mobile.settings.network')} onPress={() => nav.navigate('NetworkSettings')} />
         {/* Which build this is — the first thing asked when something looks wrong — and a tap to ask
             whether a newer one is out (see {fetchUpdateInfo}). */}
-        <Row icon="settings" title={t('mobile.settings.app_version')} value={APP_VERSION} onPress={checkForUpdate} last />
+        <Row icon="settings" title={t('mobile.settings.app_version')} value={APP_VERSION} onPress={checkForUpdate} />
+        {/* Off by default: the app is the smart wallet alone, with no switch on the Overview. Its page
+            has the switch and says what the two wallets are. */}
+        <Row
+          icon="wallet"
+          title={t('mobile.account.wallet')}
+          value={t(generalWallet ? 'mobile.account.gw_on' : 'mobile.account.gw_off')}
+          onPress={() => nav.navigate('GeneralWallet')}
+          last
+        />
       </View>
 
       <View style={styles.group}>

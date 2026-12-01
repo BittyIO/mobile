@@ -204,7 +204,7 @@ function PieRing({segs, total}: {segs: Seg[]; total: number}) {
               ]}>
               {/* The name on its own line, the share under it in the slice's colour; the line from the
                   arc meets the share. */}
-              <Text style={[styles.labelName, p.side === -1 && styles.textEnd]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+              <Text style={[styles.labelName, p.side === -1 && styles.textEnd]} numberOfLines={1}>
                 {name(p.seg)}
               </Text>
               <Text style={[styles.labelPct, {color: p.seg.color}, p.side === -1 && styles.textEnd]} numberOfLines={1}>

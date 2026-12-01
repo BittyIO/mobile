@@ -4,7 +4,7 @@ import {PositionPanel} from '@/components/PositionPanel';
 import {TokenIcon} from '@/components/TokenIcon';
 import {currentCatalog, useCatalogVersion} from '@/core/asset-catalog';
 import {displaySymbol} from '@/core/format';
-import {DistributionNetworkPicker} from '@/components/DistributionNetworkPicker';
+import {DistributionMenu} from '@/components/DistributionMenu';
 import {useDistributionData} from '@/vault/distribution-store';
 import {fmtValue} from '@/core/prices';
 import {fetchPositions, mergePositions, type Position} from '@/vault/position';
@@ -77,7 +77,7 @@ export function PositionsScreen() {
       showsVerticalScrollIndicator={false}
       alwaysBounceVertical
       contentContainerStyle={styles.body}>
-      <DistributionNetworkPicker />
+      <DistributionMenu title={t('vault.positions')} />
       {/* One card per asset, every network's position in it added up; largest first. */}
       {merged.map((p) => (
         <View key={p.symbol} style={styles.card}>

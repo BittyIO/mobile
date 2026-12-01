@@ -1,10 +1,9 @@
 import React, {useState} from 'react';
 import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import Svg, {Circle, Path} from 'react-native-svg';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
-import {DistributionNetworkPicker} from '@/components/DistributionNetworkPicker';
+import {DistributionMenu} from '@/components/DistributionMenu';
 import {NetworkIcon} from '@/components/NetworkSwitcher';
 import {PortfolioPie, type PieMode} from '@/components/PortfolioPie';
 import {SettingsGroup, SettingsRow} from '@/components/SettingsRow';
@@ -29,8 +28,8 @@ const fmtPct = (p: number): string => (p > 0 && p < 0.01 ? '< 0.01%' : `${p.toFi
  * when it was tapped, so the numbers match the total the user just read. The choice and what has
  * been read for it are shared with Positions (see {useDistributionData}).
  *
- * The holdings show as a ring, each slice named beside it, or as a list — a switch at the top,
- * remembered. All networks adds each chain's total and share under them; tap one to look at it
+ * The holdings show as a ring, each slice named beside it, or as a list — chosen in the ⋯ at the
+ * top right with the network, and remembered. All networks adds each chain's total and share under them; tap one to look at it
  * alone. Positions follows the choice: one network's, or every network's under its own heading.
  */
 export function DistributionScreen() {
@@ -65,33 +64,6 @@ export function DistributionScreen() {
       alwaysBounceVertical
       contentContainerStyle={styles.body}>
       <View style={styles.card}>
-        {/* How it is shown. What it is OF is the header's top right. */}
-        <View style={styles.cardHead}>
-          <View style={styles.seg}>
-            {(['circle', 'list'] as const).map((m) => (
-              <Pressable
-                key={m}
-                onPress={() => setMode(m)}
-                style={[styles.segBtn, mode === m && styles.segOn]}
-                hitSlop={4}
-                accessibilityRole="button"
-                accessibilityState={{selected: mode === m}}
-                accessibilityLabel={t(m === 'circle' ? 'mobile.trade.view_chart' : 'mobile.trade.view_list')}>
-                <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={mode === m ? c.text : c.subtext} strokeWidth={2.2} strokeLinecap="round">
-                  {m === 'circle' ? (
-                    <>
-                      <Circle cx={12} cy={12} r={8.5} />
-                      <Path d="M12 3.5V12l6 6" />
-                    </>
-                  ) : (
-                    <Path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />
-                  )}
-                </Svg>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
         {shownHoldings && (pick !== 'all' || !loadingAny || shownHoldings.held.length > 0) ? (
           shownHoldings.held.length ? (
             <PortfolioPie slices={shownHoldings.held} total={shownHoldings.total} mode={mode} />
@@ -146,7 +118,7 @@ export function DistributionScreen() {
         </SettingsGroup>
       ) : null}
 
-      <DistributionNetworkPicker />
+      <DistributionMenu title={t('mobile.trade.distribution')} mode={mode} onMode={setMode} />
     </ScrollView>
   );
 }
@@ -157,10 +129,6 @@ const makeStyles = (c: Colors) =>
     // The Earn and Overview cards' frame: 16 between cards, 20 on top inside one, 16 elsewhere.
     body: {padding: 16, gap: 20, paddingBottom: 40},
     card: {backgroundColor: c.card, borderRadius: 20, padding: 16, paddingTop: 16, gap: 16},
-    cardHead: {flexDirection: 'row', justifyContent: 'flex-end'},
-    seg: {flexDirection: 'row', backgroundColor: c.cardAlt, borderRadius: 10, padding: 2},
-    segBtn: {width: 40, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center'},
-    segOn: {backgroundColor: c.card, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 3, shadowOffset: {width: 0, height: 1}},
     netCard: {gap: 4, paddingTop: 12, paddingBottom: 12},
     netItem: {gap: 8, paddingVertical: 6},
     netRow: {flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 28},

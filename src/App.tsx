@@ -158,6 +158,7 @@ export type RootStackParamList = {
   Browser: {url: string; title?: string};
   /** What relay fees are billed in, and the float the app will not spend below. */
   NetworkFee: undefined;
+  GeneralWallet: undefined;
   /** Network fee › Pay from vault / Pay from owner wallet: each way's own settings. */
   NetworkFeeVault: undefined;
   NetworkFeeOwner: undefined;
@@ -637,6 +638,11 @@ function Root() {
           name="RpcNetwork"
           getComponent={() => require('@/screens/RpcNodesScreen').RpcNetworkScreen}
           options={({route}) => ({title: networkLabel(route.params.network, t)})}
+        />
+        <Stack.Screen
+          name="GeneralWallet"
+          getComponent={() => require('@/screens/GeneralWalletScreen').GeneralWalletScreen}
+          options={{title: t('mobile.account.wallet')}}
         />
         <Stack.Screen
           name="NetworkFee"
