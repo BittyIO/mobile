@@ -143,9 +143,6 @@ export function SettingsScreen() {
             app's settings, not the vault's: it is this phone's, the same for every vault, and needs
             no signature. */}
         <Row icon="network" title={t('mobile.settings.network')} onPress={() => nav.navigate('NetworkSettings')} />
-        {/* Which build this is — the first thing asked when something looks wrong — and a tap to ask
-            whether a newer one is out (see {fetchUpdateInfo}). */}
-        <Row icon="settings" title={t('mobile.settings.app_version')} value={APP_VERSION} onPress={checkForUpdate} />
         {/* Off by default: the app is the smart wallet alone, with no switch on the Overview. Its page
             has the switch and says what the two wallets are. */}
         <Row
@@ -153,8 +150,10 @@ export function SettingsScreen() {
           title={t('mobile.account.wallet')}
           value={t(generalWallet ? 'mobile.account.gw_on' : 'mobile.account.gw_off')}
           onPress={() => nav.navigate('GeneralWallet')}
-          last
         />
+        {/* Which build this is — the first thing asked when something looks wrong — and a tap to ask
+            whether a newer one is out (see {fetchUpdateInfo}). */}
+        <Row icon="settings" title={t('mobile.settings.app_version')} value={APP_VERSION} onPress={checkForUpdate} last />
       </View>
 
       <View style={styles.group}>

@@ -14,11 +14,20 @@ import type {VaultWriteBase} from '@/components/useVaultWrite';
  * queue showed the money as simply gone. The same reads and the same claim as the web.
  */
 
-/** Lido's unstETH (withdrawal queue NFT) per chain; none where Lido is not deployed. */
+/**
+ * Lido's unstETH (withdrawal queue NFT) per chain; none where Lido is not deployed. Only a fallback
+ * for when the adapter cannot be read: the queue is the adapter's own `unstETH()`, because on Sepolia
+ * the guard runs adapters on two different Lidos (Bitty's own and the public one), and a vault's
+ * requests sit in whichever queue its adapter staked through.
+ */
 const UNSTETH_ADDRESS: Partial<Record<Network, Address>> = {
   mainnet: '0x889edC2eDab5f40e902b864aD4d7AdE8E412F9B1',
-  sepolia: '0x1583C7b3f4C3B008720E6BcE5726336b0aB25fdd',
+  // Bitty's own Sepolia Lido, which the current Lido adapter stakes into. Its queue finalizes only
+  // when an oracle report is sent (contracts sepolia-protocols/lido/run.sh report).
+  sepolia: '0x53F86703Dc96EE8a07A6a0040f8C41d065c737B4',
 };
+
+const ADAPTER_QUEUE_ABI = parseAbi(['function unstETH() view returns (address)']);
 
 const VAULT_WITHDRAWALS_ABI = parseAbi([
   'function getPendingWithdrawalIds(address protocol) view returns (uint256[])',
@@ -71,9 +80,11 @@ export async function getLidoUnstake(vault: Address, protocol: Address, network:
   const {isWalletAddress} = require('@/core/account-mode') as typeof import('@/core/account-mode');
   if (isWalletAddress(vault)) return (require('@/wallet/earn') as typeof import('@/wallet/earn')).walletUnstake(vault, protocol, network);
   if (isTronNetwork(network)) return getTronUnstake(vault, protocol, network);
-  const unsteth = UNSTETH_ADDRESS[network];
-  if (!unsteth) return NO_UNSTAKE;
+  if (!UNSTETH_ADDRESS[network]) return NO_UNSTAKE;
   const client = publicClientFor(network);
+  const unsteth = await client
+    .readContract({address: protocol, abi: ADAPTER_QUEUE_ABI, functionName: 'unstETH'})
+    .catch(() => UNSTETH_ADDRESS[network]!);
   const ids = await client.readContract({
     address: vault,
     abi: VAULT_WITHDRAWALS_ABI,

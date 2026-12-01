@@ -37,7 +37,7 @@ import {susdsRate} from '@/vault/yielding';
 import {LIMIT_APP_DATA_HASHES, cowSupported} from '@/core/cow';
 import {activeAccount, useWalletMode} from '@/core/account-mode';
 import {usePrices} from '@/vault/usePrices';
-import {getFlag, setFlag, getPref, setPref, SHOW_OTHER_ORDERS, LAST_PAIR} from '@/core/prefs';
+import {getFlag, setFlag, getPref, setPref, SHOW_OTHER_ORDERS, LAST_PAIR, lastPairKey} from '@/core/prefs';
 import {usdValue, fmtUsd} from '@/core/prices';
 import {balanceOfSymbol} from '@/vault/read';
 import {feeWeth, feeCoinForSpend, resolveFeeReserve, reserveHeld, useWethFeeCoin} from '@/vault/stableCoinAsGas';
@@ -88,7 +88,7 @@ import {fmtNum, fmtShort, displaySymbol, floor6, round6} from '@/core/format';
 import {formatUnits, parseUnits, type Address} from 'viem';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
-import {useAssetCatalog} from '@/core/asset-catalog';
+import {currentCatalog, useAssetCatalog} from '@/core/asset-catalog';
 import {useAssetPick} from '@/core/asset-pick';
 import {activeVaultAddress, useActiveVaultAddress} from '@/core/active-vault';
 import {useAllowancesOff} from '@/vault/risk';
@@ -181,6 +181,20 @@ const DEFAULT_PAIR: Partial<Record<Network, readonly [base: string, quote: strin
 };
 
 /** {DEFAULT_PAIR}'s base where the catalog has it, else the first non-stable asset. */
+/**
+ * The pair last traded on `network`, when both its sides are in that network's catalog; the last
+ * pair on any network when this one has none of its own yet. Checked against the network's own
+ * catalog, never the list on screen, which can still be the previous network's for a frame.
+ */
+function savedPair(network: Network): [string, string] | null {
+  const have = new Set(currentCatalog(network).map((a) => a.symbol));
+  for (const raw of [getPref(lastPairKey(network)), getPref(LAST_PAIR)]) {
+    const [base, quote] = (raw ?? '').split('/');
+    if (base && quote && base !== quote && have.has(base) && have.has(quote)) return [base, quote];
+  }
+  return null;
+}
+
 function defaultBase(network: Network, assets: readonly {symbol: string; kind: string}[]): string | undefined {
   const d = DEFAULT_PAIR[network]?.[0];
   return (d && assets.some((a) => a.symbol === d) ? d : undefined) ?? assets.find((a) => a.kind !== 'stable')?.symbol;
@@ -324,14 +338,19 @@ export function TradeScreen() {
   const assets = useAssetCatalog(network);
   const stables = useMemo(() => assets.filter((a) => a.kind === 'stable'), [assets]);
 
-  // The tab has no params, so it starts from the pair last traded — reopening on a default while
-  // the user has been watching one asset all week is a small, daily annoyance.
-  const [lastBase, lastQuote] = (getPref(LAST_PAIR) ?? '').split('/');
-  const [baseSym, setBaseSym] = useState(
-    (lastBase && assets.some((a) => a.symbol === lastBase) ? lastBase : null) ?? defaultBase(network, assets) ?? 'WETH',
-  );
-  const rememberedQuote = lastQuote && lastQuote !== lastBase && assets.some((a) => a.symbol === lastQuote) ? lastQuote : null;
+  // The tab has no params, so it starts from the pair last traded on this network — reopening on a
+  // default while the user has been watching one asset all week is a small, daily annoyance.
+  const [initialPair] = useState(() => savedPair(network));
+  const [baseSym, setBaseSym] = useState(initialPair?.[0] ?? defaultBase(network, assets) ?? 'WETH');
+  const rememberedQuote = initialPair?.[1] ?? null;
   const [quoteSym, setQuoteSym] = useState(rememberedQuote ?? stables[0]?.symbol ?? 'USDC');
+  /**
+   * The network whose saved pair is on screen. A switch puts back the pair last traded on the
+   * network switched to (see the effect below), and until it has, nothing is saved: the pair on
+   * screen for that moment is the previous network's, and writing it down would overwrite the
+   * new network's own.
+   */
+  const pairFor = useRef<Network>(network);
   /**
    * Whether the quote on screen is a CHOICE or the app's own guess.
    *
@@ -362,6 +381,18 @@ export function TradeScreen() {
     // Nothing to check against yet. An empty catalog answers "no" to everything, which would reset
     // a perfectly good pair to WETH on every cold launch.
     if (assets.length === 0) return;
+    // Arrived on another network: the pair last traded there, when it has one. A choice, like the
+    // pair the tab opened on, so `preferredQuote` leaves it alone.
+    if (pairFor.current !== network) {
+      pairFor.current = network;
+      const saved = savedPair(network);
+      if (saved) {
+        quoteChosen.current = true;
+        setBaseSym(saved[0]);
+        setQuoteSym(saved[1]);
+        return;
+      }
+    }
     if (!assets.some((a) => a.symbol === baseSym)) setBaseSym(defaultBase(network, assets) ?? assets[0]?.symbol ?? 'WETH');
     // Provisional: the new network's balances are not in yet, so `preferredQuote` cannot run here.
     // Clearing the flag is what lets it correct this once they are.
@@ -585,9 +616,19 @@ export function TradeScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseSym, quoteSym, assetKey, stableKey]);
 
-  // Written whenever the pair settles, so the tab reopens on it next launch.
+  // Written whenever the pair settles, under its network, so the tab reopens on it next launch and a
+  // switch back to this network brings it back. Only a pair that belongs to the network on screen:
+  // both sides in its catalog, and its saved pair already put back after a switch.
   useEffect(() => {
-    if (baseSym && quoteSym && baseSym !== quoteSym) setPref(LAST_PAIR, `${baseSym}/${quoteSym}`);
+    if (!baseSym || !quoteSym || baseSym === quoteSym || pairFor.current !== network) return;
+    const have = new Set(currentCatalog(network).map((a) => a.symbol));
+    if (!have.has(baseSym) || !have.has(quoteSym)) return;
+    const pair = `${baseSym}/${quoteSym}`;
+    setPref(lastPairKey(network), pair);
+    setPref(LAST_PAIR, pair);
+    // Not on `network`: a switch alone changes no pair, and the pair on screen at that moment is
+    // still the previous network's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseSym, quoteSym]);
 
   const [tab, setTab] = useState<Tab>('open');

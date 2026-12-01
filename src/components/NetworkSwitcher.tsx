@@ -1,10 +1,11 @@
 import React, {useState} from 'react';
-import {Image, Pressable, StyleSheet} from 'react-native';
-import {PickerSheet} from '@/components/AssetPicker';
+import {Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Sheet} from '@/components/Sheet';
+import {SwipeRow} from '@/components/SwipeRow';
 import {useT} from '@/i18n';
 import {useNetwork, useNetworks, networkLabel} from '@/core/network-store';
 import Svg, {Circle, G, Path, Rect} from 'react-native-svg';
-import {useIsDark} from '@/theme';
+import {useColors, useIsDark} from '@/theme';
 import type {Network} from '@/core/chain';
 
 // Static requires (Metro can't resolve dynamic paths). Icons vendored from the web repo (public/icons).
@@ -120,15 +121,75 @@ export function NetworkSwitcher({stack = false}: {stack?: boolean} = {}) {
       <Pressable onPress={() => setOpen(true)} style={stack ? styles.stack : styles.pill} hitSlop={12}>
         <NetworkIcon network={network} size={22} />
       </Pressable>
-      <PickerSheet
-        visible={open}
-        title={t('mobile.settings.choose_network')}
-        items={networks.map((n) => ({key: n, label: networkLabel(n, t), icon: <NetworkIcon network={n} size={30} />}))}
-        selected={network}
-        onSelect={(n) => setNetwork(n as Network)}
-        onClose={() => setOpen(false)}
-      />
+      <NetworkSheet visible={open} networks={networks} selected={network} onSelect={setNetwork} onClose={() => setOpen(false)} />
     </>
+  );
+}
+
+/**
+ * The network picker. A row swiped left offers Hide, which takes the network off the picker — the
+ * same switch as Settings › Network, where it can be turned back on. The network in front cannot
+ * be hidden (the picker always lists where you are), so its row does not slide.
+ */
+function NetworkSheet({
+  visible,
+  networks,
+  selected,
+  onSelect,
+  onClose,
+}: {
+  visible: boolean;
+  networks: Network[];
+  selected: Network;
+  onSelect: (n: Network) => void;
+  onClose: () => void;
+}) {
+  const {t} = useT();
+  const c = useColors();
+  const setShown = useNetwork((s) => s.setShown);
+  const [swipeOpen, setSwipeOpen] = useState<Network | null>(null);
+  const close = () => {
+    setSwipeOpen(null);
+    onClose();
+  };
+
+  return (
+    <Sheet visible={visible} title={t('mobile.settings.choose_network')} onClose={close}>
+      <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={styles.sheetBody}>
+        <View style={[styles.list, {backgroundColor: c.card}]}>
+          {networks.map((n, i) => (
+            <SwipeRow
+              key={n}
+              open={swipeOpen === n}
+              onOpen={() => setSwipeOpen(n)}
+              onClose={() => setSwipeOpen((o) => (o === n ? null : o))}
+              actionLabel={t('mobile.settings.hide')}
+              onAction={() => setShown(n, false)}
+              disabled={n === selected}>
+              <Pressable
+                // A row slid open closes on a tap, rather than switching to the network under it.
+                onPress={() => {
+                  if (swipeOpen != null) return setSwipeOpen(null);
+                  onSelect(n);
+                  close();
+                }}
+                style={({pressed}) => [styles.row, i > 0 && {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border}, pressed && styles.pressed]}>
+                <NetworkIcon network={n} size={30} />
+                <Text style={[styles.label, {color: c.text}]} numberOfLines={1}>
+                  {networkLabel(n, t)}
+                </Text>
+                {n === selected ? (
+                  <Svg width={18} height={18} viewBox="0 0 24 24">
+                    <Path d="M20 6 9 17l-5-5" stroke={c.accent} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                  </Svg>
+                ) : null}
+              </Pressable>
+            </SwipeRow>
+          ))}
+        </View>
+        <Text style={[styles.hint, {color: c.subtext}]}>{t('mobile.settings.network_swipe_hint')}</Text>
+      </ScrollView>
+    </Sheet>
   );
 }
 
@@ -141,4 +202,11 @@ const styles = StyleSheet.create({
    * auto layout, so the 6pt that once lifted it off the bottom edge now pushed it above the middle.
    */
   stack: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
+  sheetBody: {gap: 8, paddingBottom: 8},
+  // The picker's card and 56pt rows (see {PickerList}), one SwipeRow per row.
+  list: {borderRadius: 20, overflow: 'hidden'},
+  row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 12, paddingHorizontal: 16},
+  pressed: {opacity: 0.6},
+  label: {flex: 1, fontSize: 16, fontWeight: '600'},
+  hint: {fontSize: 12, lineHeight: 17, paddingHorizontal: 16},
 });

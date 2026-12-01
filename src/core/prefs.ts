@@ -40,8 +40,13 @@ export const HIDE_BALANCES = 'overview.hideBalances';
 export const FEE_TIP_DISMISSED = 'overview.feeTipNever';
 export const feeTipSeenKey = (network: string, vault: string) => `overview.feeTipSeen:${network}:${vault.toLowerCase()}`;
 
-/** The pair the Trade tab reopens on, as "BASE/QUOTE". */
+/**
+ * The pair the Trade tab reopens on, as "BASE/QUOTE": one per network, so switching networks
+ * brings back the pair last traded there. The bare key is the last pair on any network — what a
+ * network with none of its own starts from (and where builds before per-network pairs kept it).
+ */
 export const LAST_PAIR = 'trade.lastPair';
+export const lastPairKey = (network: string) => `${LAST_PAIR}:${network}`;
 
 export function getPref(key: string): string | undefined {
   return store.getString(key);

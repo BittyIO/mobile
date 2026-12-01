@@ -72,6 +72,10 @@ const listeners = new Set<() => void>();
  * out, and only a catalog that actually CHANGED since bumps the version and triggers a re-read.
  */
 const STORE_KEY = (network: string) => `catalog.${network}`;
+// The adapter list last registered per network, so a fetch can tell whether it changed.
+const servedProtocolsKey = new Map<string, string>();
+const protocolsKey = (rows: {address: string; category: string; name?: string}[]) =>
+  rows.map((r) => `${r.address.toLowerCase()}:${r.category}:${r.name ?? ''}`).join(',');
 for (const network of ['mainnet', 'base', 'sepolia', 'base-sepolia', 'robinhood', 'arbitrum', 'bsc'] as Network[]) {
   try {
     const raw = getPref(STORE_KEY(network));
@@ -82,7 +86,10 @@ for (const network of ['mainnet', 'base', 'sepolia', 'base-sepolia', 'robinhood'
     if (!assets?.length) continue;
     cache.set(network, assets);
     registerCatalogAssets(network, assets);
-    if (saved.protocols) registerServedProtocols(network, saved.protocols);
+    if (saved.protocols) {
+      registerServedProtocols(network, saved.protocols);
+      servedProtocolsKey.set(network, protocolsKey(saved.protocols));
+    }
   } catch {
     // A stored catalog that cannot be read is no catalog: the request below fills it in.
   }
@@ -153,7 +160,11 @@ async function loadCatalog(network: Network): Promise<Asset[] | null> {
       protocols?: {address: string; category: string; name?: string}[];
     };
     // Absent from a server older than the field; the vendored table stands in until it ships.
-    if (j.protocols) registerServedProtocols(network, j.protocols);
+    const protocolsChanged = !!j.protocols && protocolsKey(j.protocols) !== servedProtocolsKey.get(network);
+    if (j.protocols) {
+      registerServedProtocols(network, j.protocols);
+      servedProtocolsKey.set(network, protocolsKey(j.protocols));
+    }
     /**
      * Two kinds of row the catalog carries and the user must never see.
      *
@@ -201,7 +212,11 @@ async function loadCatalog(network: Network): Promise<Asset[] | null> {
     }
     // So `assetMeta`/`isKnownAsset` can name a token this build does not bundle. See {knownAssets}.
     registerCatalogAssets(network, list);
+    // A new adapter list counts as a change even when the token rows are the same: the Earn routes
+    // are built from it, and Sepolia's switch to Bitty's own Aave, Lido and Sky (2026-12-01) left
+    // the rows untouched, so the screen kept the saved list's adapters until a second cold launch.
     if (
+      protocolsChanged ||
       !before ||
       before.length !== list.length ||
       before.some((a, i) => a.address !== list[i].address || a.guardCategory !== list[i].guardCategory || a.priced !== list[i].priced)

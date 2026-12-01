@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Alert, Pressable, StyleSheet, Text, View} from 'react-native';
 import {useIsFocused, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {decodeFunctionData, formatUnits, parseAbi, type Address, type Hex} from 'viem';
@@ -10,7 +10,7 @@ import {publicClientFor, type Network} from '@/core/chain';
 import {FORWARDER_ABI} from '@/core/abi';
 import {assetMeta} from '@/core/assets';
 import {displaySymbol, fmtNum, shortAddress} from '@/core/format';
-import {cosign, fetchSafe, listSafeMessages, type SafeInfo, type SafeMessageStatus} from '@/vault/safe';
+import {cosign, fetchSafe, listSafeMessages, refuseSafeMessage, type SafeInfo, type SafeMessageStatus} from '@/vault/safe';
 import {finishSafeMessage} from '@/vault/safe-finish';
 import {ownerVaultAddress} from '@/vault/read';
 import {MMKV} from 'react-native-mmkv';
@@ -166,7 +166,8 @@ type Row = SafeMessageStatus & {live: 'live' | 'stale' | 'expired'};
 
 /** The requests that can still run: spent and expired ones are left out, since nothing can be done with them. */
 async function liveRequests(network: Network, safe: Address): Promise<Row[]> {
-  const msgs = await listSafeMessages(network, safe);
+  // A request its owners refused is cancelled (the API leaves it out too, from when it has refusals).
+  const msgs = (await listSafeMessages(network, safe)).filter((m) => !m.refused);
   const all = await Promise.all(msgs.map(async (m) => ({...m, live: await liveness(network, m)})));
   return all.filter((r) => r.live === 'live');
 }
@@ -174,12 +175,12 @@ async function liveRequests(network: Network, safe: Address): Promise<Row[]> {
 /** Whether this phone's key has signed the request already. */
 const signedHere = (vault: VaultRef, s: SafeMessageStatus) => !!vault.signer && s.signers.some((x) => x.toLowerCase() === vault.signer!.toLowerCase());
 
-/** Whether the request waits on this phone: its signature, or (signed enough) its Finish. */
-const waitsOnMe = (vault: VaultRef, s: SafeMessageStatus) => s.ready || !signedHere(vault, s);
-
 /**
- * How many of a multisig vault's requests wait on this phone, for the badge on the Overview's
- * Transactions. Read again each time the page comes into view; 0 for a vault that is not a multisig.
+ * How many of a multisig vault's requests are still waiting, for the badge on the Overview's
+ * Transactions: every one its Waiting to sign list shows, so the badge and the list agree. Counting
+ * only those waiting on this phone left a request this phone proposed — waiting on the other owners
+ * — listed there with no badge here. Read again each time the page comes into view; 0 for a vault
+ * that is not a multisig.
  */
 export function useMultisigToSign(vault: VaultRef | undefined, network: Network, nonce = 0): number {
   const [n, setN] = useState(0);
@@ -192,7 +193,7 @@ export function useMultisigToSign(vault: VaultRef | undefined, network: Network,
     }
     let live = true;
     liveRequests(network, safe)
-      .then((rows) => live && setN(rows.filter((r) => waitsOnMe(vault, r)).length))
+      .then((rows) => live && setN(rows.length))
       .catch(() => {});
     return () => {
       live = false;
@@ -251,10 +252,43 @@ export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; netw
       tx.success();
       await load();
     } catch (e) {
-      tx.error(String((e as Error)?.message ?? e));
+      // Another owner refused it while this list was open.
+      const refused = (e as {reason?: string})?.reason === 'message-refused';
+      tx.error(refused ? t('mobile.safe.err_message_refused') : String((e as Error)?.message ?? e));
+      if (refused) await load();
     } finally {
       setBusy(null);
     }
+  };
+
+  /**
+   * Refuse it from this phone: this owner's signature is withdrawn, and once the owners left can no
+   * longer reach the threshold — at once in a 2-of-2 — it is cancelled for every owner. Asked first:
+   * in a multisig where one refusal cancels, there is no taking it back but proposing it again.
+   */
+  const refuse = (s: Row) => {
+    Alert.alert(t('mobile.safe.refuse_title'), t('mobile.safe.refuse_body'), [
+      {text: t('common.cancel'), style: 'cancel'},
+      {
+        text: t('mobile.safe.refuse'),
+        style: 'destructive',
+        onPress: async () => {
+          setBusy(s.messageHash);
+          const tx = showTx(`${t('mobile.safe.refusing')}: ${title(s)}`, network, {broadcast: false});
+          try {
+            const device = await safeDeviceKey(vault);
+            if (!device) return tx.done();
+            await refuseSafeMessage({network, device, status: s});
+            tx.success();
+            await load();
+          } catch (e) {
+            tx.error(String((e as Error)?.message ?? e));
+          } finally {
+            setBusy(null);
+          }
+        },
+      },
+    ]);
   };
 
   const finish = async (s: Row) => {
@@ -287,6 +321,7 @@ export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; netw
       ) : (
         rows.map((s) => {
           const mine = signedHere(vault, s);
+          const refusedHere = !!vault.signer && (s.refusers ?? []).some((x) => x.toLowerCase() === vault.signer!.toLowerCase());
           const working = busy === s.messageHash;
           const owners = s.primaryType === 'SafeTx';
           const action = owners
@@ -311,12 +346,26 @@ export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; netw
                   {s.expiresAt ? ` · ${t('mobile.safe.expires', {when: new Date(s.expiresAt * 1000).toLocaleString()})}` : ''}
                 </Text>
                 {!s.ready && mine ? <Text style={styles.rowMeta}>{t('mobile.safe.waiting')}</Text> : null}
+                {s.refusers?.length ? (
+                  <Text style={styles.rowMeta}>
+                    {t('mobile.safe.refused_count', {n: s.refusers.length})}
+                    {refusedHere ? ` · ${t('mobile.safe.you_refused')}` : ''}
+                  </Text>
+                ) : null}
               </View>
-              {action ? (
-                <Pressable style={({pressed}) => [styles.action, pressed && styles.pressed]} onPress={action.run} disabled={busy !== null}>
-                  {working ? <ActivityIndicator color={c.accent} size="small" /> : <Text style={styles.actionText}>{action.label}</Text>}
-                </Pressable>
-              ) : null}
+              <View style={styles.actions}>
+                {action ? (
+                  <Pressable style={({pressed}) => [styles.action, pressed && styles.pressed]} onPress={action.run} disabled={busy !== null}>
+                    {working ? <ActivityIndicator color={c.accent} size="small" /> : <Text style={styles.actionText}>{action.label}</Text>}
+                  </Pressable>
+                ) : null}
+                {/* Owner changes are refused on their own page, as they are signed there. */}
+                {!owners && !refusedHere ? (
+                  <Pressable style={({pressed}) => [styles.action, pressed && styles.pressed]} onPress={() => refuse(s)} disabled={busy !== null}>
+                    <Text style={styles.refuseText}>{t('mobile.safe.refuse')}</Text>
+                  </Pressable>
+                ) : null}
+              </View>
             </View>
           );
         })
@@ -340,5 +389,7 @@ const makeStyles = (c: Colors) =>
     rowMeta: {color: c.subtext, fontSize: 12, lineHeight: 16},
     action: {minWidth: 72, minHeight: 36, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 18, backgroundColor: c.buttonSecondary},
     actionText: {color: c.accent, fontSize: 15, fontWeight: '600'},
+    actions: {gap: 8, alignItems: 'stretch'},
+    refuseText: {color: c.danger, fontSize: 15, fontWeight: '600'},
     pressed: {opacity: 0.6},
   });

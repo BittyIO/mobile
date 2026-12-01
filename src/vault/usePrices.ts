@@ -27,6 +27,8 @@ export function usePrices(network: Network, nonce = 0, symbols?: string[]): Pric
  */
 export function usePriceFeed(network: Network, nonce = 0, symbols?: string[]): {prices: PriceMap; loaded: boolean} {
   const [prices, setPrices] = useState<PriceMap>(new Map());
+  // When the spot answer on hand was asked for: a live quote older than that gives way to it.
+  const [pricesAt, setPricesAt] = useState(0);
   const [loadedKey, setLoadedKey] = useState('');
   // On a cold launch the first render runs BEFORE the live catalog has answered, so the fallback
   // list is the bundled one — and without this subscription it stayed that way: the memo below
@@ -43,24 +45,30 @@ export function usePriceFeed(network: Network, nonce = 0, symbols?: string[]): {
   );
   useEffect(() => {
     let live = true;
+    const askedAt = Date.now();
     fetchPrices(key.split(','), network)
-      .then((p) => live && setPrices(p))
+      .then((p) => {
+        if (!live) return;
+        setPrices(p);
+        setPricesAt(askedAt);
+      })
       .catch(() => {})
       .finally(() => live && setLoadedKey(`${network}|${key}`));
     return () => {
       live = false;
     };
   }, [key, network, nonce]);
-  // Trade's live quote, where it has one, over the spot answer — so an asset reads the same price
-  // on every screen. See {useLivePrices}.
+  // Trade's live quote, where it has one newer than the spot answer, over it — so an asset reads the
+  // same price on every screen. See {useLivePrices}.
   const live = useLivePrices((s) => s.prices);
   const merged = useMemo(() => {
     const m: PriceMap = new Map(prices);
     for (const sym of key.split(',')) {
-      const p = livePrice(live, network, sym);
+      // Only a quote newer than the spot answer, or standing in for a symbol it did not price.
+      const p = livePrice(live, network, sym, m.has(sym) ? pricesAt : 0);
       if (p != null) m.set(sym, p);
     }
     return m;
-  }, [prices, live, key, network]);
+  }, [prices, pricesAt, live, key, network]);
   return {prices: merged, loaded: loadedKey === `${network}|${key}`};
 }
