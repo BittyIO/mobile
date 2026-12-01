@@ -6,7 +6,7 @@
  * (chi ≈ 1.0x, growing over time):
  *   - mainnet: sUSDS is ERC-4626 and exposes `convertToAssets(shares)` directly.
  *   - base:    sUSDS is a plain ERC-20; the rate lives on the PSM3 rate provider's `getSUSDSData()` → chi.
- * Sepolia has no Sky deployment, so the yielding quote isn't offered there.
+ *   - sepolia: Bitty's own deployment of mainnet's sUSDS, read the same way.
  *
  * sUSDS is NOT AMM-liquid, so it can only be a BUY quote via a CoW limit/TWAP order (sell sUSDS → base);
  * a market swap or a sell INTO sUSDS has no path. The Trade screen enforces that.
@@ -16,6 +16,7 @@ import {publicClientFor, type Network} from '@/core/chain';
 
 const SUSDS: Partial<Record<Network, Address>> = {
   mainnet: '0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD',
+  sepolia: '0xc19ca96052981B8fE86e351D03775d1FDb6F3bAD',
   base: '0x5875eEE11Cf8398102FdAd704C9E96607675467a',
   arbitrum: '0xdDb46999F8891663a8F2828d25298f70416d7610',
 };

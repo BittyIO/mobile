@@ -2,7 +2,7 @@
  * Live yield APY per protocol/asset — ported from web `use-protocol-apy`.
  *  - Aave (lending): the supply rate per asset from the Pool Data Provider (`getReserveData.liquidityRate`).
  *  - Sky (staking): the Sky Savings Rate — `ssr()` on mainnet, `getSUSDSData()` on Base and Arbitrum. One rate for all
- *    Sky assets. No Sky deployment on Sepolia, so it's absent there.
+ *    Sky assets. Sepolia's sUSDS is Bitty's own deployment of mainnet's, so it reads the same way.
  *  - Lido (staking): a backend endpoint (`/api/protocol-apy/lido`), since the APR isn't a simple read.
  */
 import {parseAbi, type Address} from 'viem';
@@ -12,7 +12,8 @@ const SECONDS_PER_YEAR = 31_536_000;
 
 const AAVE_POOL_DATA_PROVIDER: Partial<Record<Network, Address>> = {
   mainnet: '0x0a16f2FCC0D44FaE41cc54e079281D84A363bECD',
-  sepolia: '0x3e9708d80f7B3e43118013075F7e95CE3AB31F31',
+  // Bitty's own Sepolia Aave, which the current Aave adapter supplies to.
+  sepolia: '0xf5f40b9943ebd5281B23a0F873d06D9E030520be',
   base: '0x0F43731EB8d45A581f4a36DD74F5f358bc90C73A',
   arbitrum: '0x243Aa95cAC2a25651eda86e80bEe66114413c43b',
   bsc: '0xc90Df74A7c16245c5F5C5870327Ceb38Fe5d5328',
@@ -20,6 +21,7 @@ const AAVE_POOL_DATA_PROVIDER: Partial<Record<Network, Address>> = {
 
 const SKY_RATE_SOURCE: Partial<Record<Network, {address: Address; read: 'ssr' | 'susdsData'}>> = {
   mainnet: {address: '0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD', read: 'ssr'},
+  sepolia: {address: '0xc19ca96052981B8fE86e351D03775d1FDb6F3bAD', read: 'ssr'},
   base: {address: '0x65d946e533748A998B1f0E430803e39A6388f7a1', read: 'susdsData'},
   arbitrum: {address: '0xEE2816c1E1eed14d444552654Ed3027abC033A36', read: 'susdsData'},
 };

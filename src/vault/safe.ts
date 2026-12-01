@@ -57,6 +57,10 @@ export type SafeMessageStatus = {
   /** The Safe's combined signature, once enough current owners signed and the Safe accepts it. */
   signature: Hex | null;
   ready: boolean;
+  /** Current owners who refused it (absent from servers before refusals existed). */
+  refusers?: Address[];
+  /** Refused by enough owners that the threshold can no longer be met: cancelled. */
+  refused?: boolean;
 };
 
 export class SafeApiError extends Error {
@@ -134,6 +138,27 @@ export async function cosign(o: {network: Network; device: LocalAccount; status:
   }
   const signature = await o.device.signTypedData(msg);
   return (await api<{status: SafeMessageStatus}>(o.network, 'POST', `/api/ethereum/safe/messages/${o.status.messageHash}/signatures`, {signature})).status;
+}
+
+/**
+ * Refuse a pending message from this device: an EIP-712 `SafeRefusal` over its SafeMessage hash,
+ * under Bitty's own domain — not a SafeMessage, so nothing on chain accepts it. The API withdraws
+ * this owner's signature and, once the owners left cannot reach the threshold, cancels the message
+ * for everyone. Signed over the hash rebuilt HERE from the payload, as {cosign} is.
+ */
+export async function refuseSafeMessage(o: {network: Network; device: LocalAccount; status: SafeMessageStatus}): Promise<SafeMessageStatus> {
+  const inner = hashTypedData(definitionOf(o.status));
+  const messageHash = hashTypedData(safeMessageFor(o.network, o.status.safe, inner));
+  if (messageHash.toLowerCase() !== o.status.messageHash.toLowerCase()) {
+    throw new SafeApiError('message-mismatch');
+  }
+  const signature = await o.device.signTypedData({
+    domain: {name: 'Bitty', version: '1', chainId: CHAIN_ID[o.network]},
+    types: {SafeRefusal: [{name: 'messageHash', type: 'bytes32'}]},
+    primaryType: 'SafeRefusal',
+    message: {messageHash},
+  });
+  return (await api<{status: SafeMessageStatus}>(o.network, 'POST', `/api/ethereum/safe/messages/${o.status.messageHash}/refusals`, {signature})).status;
 }
 
 /**

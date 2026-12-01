@@ -63,8 +63,16 @@ const PROTOCOLS: Record<Network, Record<string, ProtocolInfo>> = {
     '0x5eda2893c932074bdc2e05b96c81f0bfcb1209c7': {name: 'PancakeSwap', category: 'amm'},
     '0x1e99b0f8f4c99070e9bee6a160a80a02b74207d6': {name: 'CoW Swap', category: 'intent'},
   },
-  // Sepolia's guard lists two builds of each; the newer first, as the server's config names them.
+  // Sepolia's guard lists more than one build of each; the newest first, since {adapterByName}
+  // takes the first. Aave, Lido and Sky 1.2.0 (registered 2026-12-01) run on Bitty's own Sepolia
+  // deployments of the real protocols, because Sepolia's public Aave is capped, its Lido queue is
+  // paused, and it has no Sky. The older Aave and Lido builds still point at those public ones.
   sepolia: {
+    '0xe812d49872b7f800339e16ef5a95f9f5bf280a27': {name: 'Aave V3', category: 'lending'},
+    // Lido 1.2.1 (2026-12-01): 1.2.0 withdrawals reverted on a vault first staked through the public Lido.
+    '0x0d694583dab8e1f02bb1db57e4cc20b0be6d4bf5': {name: 'Lido', category: 'staking'},
+    '0x8049e8080e137f0697cd0ccec4317b8d847d9862': {name: 'Lido', category: 'staking'},
+    '0x5be4078b85261e4fe92f6f85ce927d5b4ff70551': {name: 'Sky', category: 'staking'},
     '0x32c4be8cda01b3ef8beab19d3911fd4de9f2ca43': {name: 'Aave V3', category: 'lending'},
     '0xb8233e2dd0d12d96f45e571a12e84efd0a1fe39c': {name: 'Aave V3', category: 'lending'},
     '0x3f718cb3b4d37e27355bed1c413f7fc88f8d6521': {name: 'Lido', category: 'staking'},

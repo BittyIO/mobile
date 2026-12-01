@@ -5,7 +5,7 @@ import {FIT} from '@/core/text-scale';
 import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {ActivityIndicator, Alert, Animated, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Alert, Animated, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useFocusEffect, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import Svg, {Circle, Line, Path} from 'react-native-svg';
@@ -51,6 +51,9 @@ import {getPendingChanges} from '@/vault/risk';
 import {formatUnits} from 'viem';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
+
+/** How often the Overview re-reads prices while it is in view: the server holds each answer for a minute. */
+const PRICE_REFRESH_MS = 60_000;
 
 /** Eye (visible) / eye-off (hidden) toggle icon. */
 export function EyeIcon({off, color, size = 20}: {off: boolean; color: string; size?: number}) {
@@ -466,6 +469,8 @@ export function VaultHomeScreen() {
   };
   // The wallet's Receive sheet: its address as a QR, to copy or share.
   const [receiveOpen, setReceiveOpen] = useState(false);
+  // Whether Receive is one of the action buttons; where it is not, the address opens the sheet.
+  const hasReceiveAction = walletOn && isTronNetwork(network);
   const bal = useVaultBalances(network);
   // What the page shows is read where the balances were (`readAt`); what it does goes to `bal.vault`.
   const pos = useVaultPositions(bal.readAt, network);
@@ -510,6 +515,38 @@ export function VaultHomeScreen() {
   const catalogSymbols = useMemo(() => catalog.map((a) => a.symbol), [catalog]);
   const [priceNonce, setPriceNonce] = useState(0);
   const {prices, loaded: pricesLoaded} = usePriceFeed(network, priceNonce, catalogSymbols);
+  /**
+   * Prices keep moving after the first load, and this tab mounts at launch and stays up — so read
+   * once, they went on showing launch-time prices until a pull. They are re-read every minute while
+   * the tab is in view and the app in front, and on coming back to either once a minute has passed.
+   * Nothing shows a loading state for it: the rows and the total just take the new prices.
+   */
+  const pricesAt = React.useRef(Date.now());
+  const pricesInView = React.useRef(false);
+  const refreshPrices = useCallback((force = false) => {
+    if (!force && Date.now() - pricesAt.current < PRICE_REFRESH_MS) return;
+    pricesAt.current = Date.now();
+    setPriceNonce((n) => n + 1);
+  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      pricesInView.current = true;
+      refreshPrices();
+      const timer = setInterval(() => {
+        if (AppState.currentState === 'active') refreshPrices();
+      }, PRICE_REFRESH_MS);
+      return () => {
+        pricesInView.current = false;
+        clearInterval(timer);
+      };
+    }, [refreshPrices]),
+  );
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active' && pricesInView.current) refreshPrices();
+    });
+    return () => sub.remove();
+  }, [refreshPrices]);
   const catalogSettled = useCatalogSettled(network);
   /**
    * ETH withdrawn from Lido and still in its queue (or finalized and not yet claimed).
@@ -890,6 +927,7 @@ export function VaultHomeScreen() {
   }, [rows]);
 
 
+
   /**
    * The "no ETH needed" announcement, at the top of an EMPTY vault.
    *
@@ -944,8 +982,8 @@ export function VaultHomeScreen() {
     setBadgeNonce((n) => n + 1);
     // Prices too: a pull that refreshed the balances but left last minute's prices behind moved
     // the amounts and not the values, which reads as a bug.
-    setPriceNonce((n) => n + 1);
-  }, [bal, pos, flows, network]);
+    refreshPrices(true);
+  }, [bal, pos, flows, network, refreshPrices]);
   React.useEffect(() => {
     if (!anyLoading) setPulled(false);
   }, [anyLoading]);
@@ -1116,7 +1154,19 @@ export function VaultHomeScreen() {
             copies it. The vault / wallet switch at its other end. The only place the address is shown:
             the header carries the vault's name alone. */}
         <View style={styles.addressRow}>
-          {account.address ? <CopyAddress address={account.address} label={shortAddress(account.address)} textStyle={styles.address} iconSize={13} /> : <View />}
+          {account.address ? (
+            <CopyAddress
+              address={account.address}
+              label={shortAddress(account.address)}
+              textStyle={styles.address}
+              iconSize={13}
+              // No Receive among the actions (only a Tron wallet has one): the address itself opens
+              // the Receive sheet, and the copy icon still just copies.
+              onPressText={hasReceiveAction ? undefined : () => setReceiveOpen(true)}
+            />
+          ) : (
+            <View />
+          )}
           <AccountSwitch network={network} />
         </View>
         <View style={styles.actions}>
@@ -1129,7 +1179,7 @@ export function VaultHomeScreen() {
               ? {label: t('vault.send'), icon: 'send' as const, onPress: () => nav.navigate('WalletSend')}
               : {label: t('vault.send'), icon: 'payees' as const, onPress: () => nav.navigate('Payees')},
             // The Tron wallet's own address as a QR, after Send: a plain wallet is paid by address.
-            ...(walletOn && isTronNetwork(network) ? [{label: t('vault.receive'), icon: 'receive' as const, onPress: () => setReceiveOpen(true)}] : []),
+            ...(hasReceiveAction ? [{label: t('vault.receive'), icon: 'receive' as const, onPress: () => setReceiveOpen(true)}] : []),
             // Wherever Across serves the network: Tron mainnet too (USDT), not Nile, which has no SpokePool.
             ...(acrossServes(network) ? [{label: t('mobile.bridge.tab'), icon: 'bridge' as const, onPress: () => nav.navigate('Bridge')}] : []),
             {label: t('mobile.app.transactions'), icon: 'history', onPress: () => nav.navigate('Transactions')},
@@ -1276,7 +1326,7 @@ export function VaultHomeScreen() {
         onClose={() => setReceiveOpen(false)}
         vault={account.address ?? null}
         networkLabel={networkLabel(network, t)}
-        sub={t('mobile.home.your_wallet_on', {network: networkLabel(network, t)})}
+        sub={t(account.kind === 'vault' ? 'mobile.home.your_vault_on' : 'mobile.home.your_wallet_on', {network: networkLabel(network, t)})}
       />
     </ScrollView>
   );

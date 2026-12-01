@@ -226,7 +226,13 @@ export const RECEIPT_TOKENS: Record<Network, Record<string, {symbol: string; dec
     '0xd4a0e0b9149bcee3c920d2e00b5de09138fd8bb7': {symbol: 'aWETH', decimals: 18, underlying: 'WETH'},
     '0xbdb9300b7cde636d9cd4aff00f6f009ffbbc8ee6': {symbol: 'acbBTC', decimals: 8, underlying: 'cbBTC'},
   },
+  // The first five are Bitty's own Sepolia Aave, Sky and Lido; the last two are Sepolia's public Aave.
   sepolia: {
+    '0x94e799b981ecd62068d7847f72cceb9ced3d9f3b': {symbol: 'aUSDT', decimals: 6, underlying: 'USDT'},
+    '0xcd9e708f19e5f1253b6df9cb50dc101ba9c687c8': {symbol: 'aUSDC', decimals: 6, underlying: 'USDC'},
+    '0xdd1b1caecba027d05a530c927693edf5673c2d64': {symbol: 'aWETH', decimals: 18, underlying: 'WETH'},
+    '0xc19ca96052981b8fe86e351d03775d1fdb6f3bad': {symbol: 'sUSDS', decimals: 18, underlying: 'USDC'},
+    '0x9d168c4221298525ff6b3f27f43ffd698a6dea37': {symbol: 'stETH', decimals: 18, underlying: 'WETH'},
     '0xaf0f6e8b0dc5c913bbf4d14c22b4e78dd14310b6': {symbol: 'aUSDT', decimals: 6, underlying: 'USDT'},
     '0x1804bf30507dc2eb3bdebbbdd859991eaef6eeff': {symbol: 'aWBTC', decimals: 8, underlying: 'WBTC'},
   },

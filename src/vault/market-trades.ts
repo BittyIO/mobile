@@ -34,6 +34,8 @@ export const STAKE_TOKENS = new Set([
   '0xae7ab96520de3a18e5e111b5eaab095312d7fe84', // stETH
   '0xa3931d71877c0e7a3148cb7eb4463524fec27fbd', // sUSDS (mainnet)
   '0x5875eee11cf8398102fdad704c9e96607675467a', // sUSDS (Base)
+  '0x9d168c4221298525ff6b3f27f43ffd698a6dea37', // stETH (Sepolia, Bitty's own Lido)
+  '0xc19ca96052981b8fe86e351d03775d1fdb6f3bad', // sUSDS (Sepolia, Bitty's own Sky)
 ]);
 
 // Lending receipt tokens (Aave aTokens) — a tx moving one is a supply/withdraw on Flexible Lend.
@@ -44,6 +46,9 @@ export const SUPPLY_TOKENS = new Set([
   '0x5ee5bf7ae06d1be5997a1a72006fe6c607ec6de8', // aEthWBTC
   '0xaf0f6e8b0dc5c913bbf4d14c22b4e78dd14310b6', // aUSDT (Sepolia)
   '0x1804bf30507dc2eb3bdebbbdd859991eaef6eeff', // aWBTC (Sepolia)
+  '0x94e799b981ecd62068d7847f72cceb9ced3d9f3b', // aBitSepUSDT (Sepolia, Bitty's own Aave)
+  '0xcd9e708f19e5f1253b6df9cb50dc101ba9c687c8', // aBitSepUSDC (Sepolia, Bitty's own Aave)
+  '0xdd1b1caecba027d05a530c927693edf5673c2d64', // aBitSepWETH (Sepolia, Bitty's own Aave)
   '0x4e65fe4dba92790696d040ac24aa414708f5c0ab', // aBasUSDC (Base)
   '0xd4a0e0b9149bcee3c920d2e00b5de09138fd8bb7', // aBasWETH (Base)
   '0xbdb9300b7cde636d9cd4aff00f6f009ffbbc8ee6', // aBascbBTC (Base)
@@ -56,11 +61,15 @@ export const STAKE_COUNTERPARTY = new Set([
   '0xa3931d71877c0e7a3148cb7eb4463524fec27fbd', // sUSDS (Sky, mainnet)
   '0xdc035d45d973e3ec169d2276ddab16f1e407384f', // USDS (Sky, mainnet)
   '0x5875eee11cf8398102fdad704c9e96607675467a', // sUSDS (Sky, Base)
+  '0x9d168c4221298525ff6b3f27f43ffd698a6dea37', // stETH (Lido, Sepolia)
+  '0xc19ca96052981b8fe86e351d03775d1fdb6f3bad', // sUSDS (Sky, Sepolia)
+  '0x5f39a9d12045b6644db3ebf421920ac80e8205b7', // USDS (Sky, Sepolia)
 ]);
 export const SUPPLY_COUNTERPARTY = new Set([
   '0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2', // Aave v3 Pool (mainnet)
   '0xa238dd80c259a72e81d7e4664a9801593f98d1c5', // Aave v3 Pool (Base)
   '0x6ae43d3271ff6888e7fc43fd7321a503ff738951', // Aave v3 Pool (Sepolia)
+  '0x5a855fc57e587b7a19bfb6d1bda5180c6d660e09', // Aave v3 Pool (Sepolia, Bitty's own)
 ]);
 
 const lc = (s?: string | null) => (s ?? '').toLowerCase();
