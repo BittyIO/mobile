@@ -45,10 +45,11 @@ const PROTOCOLS: Record<Network, Record<string, ProtocolInfo>> = {
     '0x1465dee2a0aa8e78d56a52ab2ba1d012a749b98e': {name: 'Uniswap Universal', category: 'amm'},
     '0xf3bf9068551c858a5d035c771ddf9dc439eece7c': {name: 'CoW Swap', category: 'intent'},
   },
-  // No intent adapter: its UniswapX one is retired (see {RETIRED}), and CoW does not run there, so
-  // the Trade sheet offers no Limit/TWAP.
+  // CoW Swap 1.0.4, registered on the guard 2026-12-02 once CoW launched here; it replaced the
+  // retired UniswapX adapter (see {RETIRED}).
   robinhood: {
     '0xc1608cfc8c272c693f8b0a65cfe16597b9e281ae': {name: 'Uniswap Universal', category: 'amm'},
+    '0xc951faf1c92fe86412d17c74ef79449e9033ff52': {name: 'CoW Swap', category: 'intent'},
   },
   arbitrum: {
     '0xcb99a1b592dbdc1ba7f8cc31ae15dcc420f7ae52': {name: 'Sky', category: 'staking'},
@@ -263,7 +264,7 @@ export function ammAdapters(network: Network): Address[] {
  * Which venue a trade goes through is already written down here, once, as the adapter's category:
  * a market order is handed to the `amm` adapter and a limit or TWAP order is posted as an
  * `intent`. The Trade sheet names its venue from this rather than from a list of its own, so a
- * chain with no CoW adapter — Robinhood today — says nothing instead of promising CoW Swap.
+ * chain with no CoW adapter says nothing instead of promising CoW Swap.
  */
 export function venueNames(network: Network, category: ProtocolCategory): string[] {
   /**
