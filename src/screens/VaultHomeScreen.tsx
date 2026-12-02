@@ -1,3 +1,4 @@
+import {useAssetShown, useService} from '@/core/services-store';
 import {isTronNetwork, NATIVE, NETWORK_FEATURES} from '@/core/chain';
 import {ReceiveDialog} from '@/components/ReceiveDialog';
 import {acrossServes} from '@/vault/bridge';
@@ -209,6 +210,7 @@ function AssetList({
   const styles = useStyles(makeStyles);
   const c = useColors();
 
+
   // Long press and drag to reorder — see {useReorder}.
   const drag = useReorder({
     items: rows,
@@ -248,6 +250,7 @@ function AssetList({
     </View>
   );
 }
+
 
 /**
  * One asset: the name with the unit price under it, and at the right the balance (principal +
@@ -508,6 +511,10 @@ export function VaultHomeScreen() {
   };
 
   const catalog = useAssetCatalog(network);
+  const bridgeOn = useService('bridge');
+  const tradeOn = useService('trade');
+  const assetShown = useAssetShown();
+  const stocksOn = useService('stocks');
   // The keeper sweeps auto-yield around this vault's fee float; this tab is up whenever the app is.
   useSyncFeeReserve(network, bal.vault, bal.balances, catalog);
   // Priced from the catalog the rows actually render, so an asset that exists only in the live
@@ -633,9 +640,9 @@ export function VaultHomeScreen() {
       .sort((x, y) => y.cap - x.cap)
       .slice(0, 7)
       .map((x) => x.symbol);
-    if (ranked.length) seedStocks(network, ranked);
+    if (ranked.length && stocksOn) seedStocks(network, ranked);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [network, catalog, catalogSettled, marketStats, listsHere]);
+  }, [network, catalog, catalogSettled, marketStats, listsHere, stocksOn]);
   const unstakeKey = bal.readAt ? `${network}:${bal.readAt.toLowerCase()}` : '';
   const rowsLive = useMemo<Row[]>(() => {
     // Stablecoins lead the list, then the rest in catalog order.
@@ -730,8 +737,9 @@ export function VaultHomeScreen() {
    */
   const tradeFor = useCallback(
     (row: Row): (() => void) | null => {
-      // No protocol, no market to trade on (Tron Nile): the row offers no trade.
-      if (!NETWORK_FEATURES[network].defi) return null;
+      // No protocol, no market to trade on (Tron Nile): the row offers no trade. Nor with Trade
+      // switched off in Settings › Services.
+      if (!tradeOn || !NETWORK_FEATURES[network].defi) return null;
       const held = (sym: string) => (rows.find((r) => r.symbol === sym)?.total ?? 0) > 0;
       const options = catalog.filter((a) => a.kind === 'stable').map((a) => a.symbol).filter((s) => s !== row.symbol);
       const quote =
@@ -744,7 +752,7 @@ export function VaultHomeScreen() {
       // Pushed, not a tab switch: it is a detour into one pair, with a back button out of it.
       return () => nav.navigate('TradePair', {base: row.symbol, quote});
     },
-    [rows, catalog, nav, network],
+    [rows, catalog, nav, network, tradeOn],
   );
 
 
@@ -771,6 +779,27 @@ export function VaultHomeScreen() {
   const beginDraft = useWatchDraft((s2) => s2.begin);
   const orders = useFavorites((s) => s.order);
   const saveOrder = useFavorites((s) => s.setOrder);
+  /**
+   * A drag saves the order of the rows on screen. Rows hidden by Settings › Services are still on
+   * the list, so they go back in where they were — after the row that preceded them — rather than
+   * being dropped from the saved order, which would undo the whole arrangement once they reappear.
+   */
+  const withHidden = (listId: string, visible: string[]): string[] => {
+    const list = watch.lists.find((l) => l.id === listId);
+    if (!list) return visible;
+    const shownNow = new Set(visible);
+    const hidden = list.symbols.filter((sym) => !shownNow.has(sym));
+    if (!hidden.length) return visible;
+    const prev = orders[`${network}:${listId}`] ?? [];
+    const seq = [...prev.filter((sym) => list.symbols.includes(sym)), ...list.symbols.filter((sym) => !prev.includes(sym))];
+    const out = [...visible];
+    for (const h of hidden) {
+      let at = -1;
+      for (let j = seq.indexOf(h) - 1; j >= 0 && at < 0; j--) at = out.indexOf(seq[j]);
+      out.splice(at + 1, 0, h);
+    }
+    return out;
+  };
   /** Where this list's rows were dragged to, by symbol. Empty until the user has moved one. */
   const rankFor = (listId: string) =>
     new Map((orders[`${network}:${listId}`] ?? []).map((sym, i) => [sym, i]));
@@ -866,11 +895,14 @@ export function VaultHomeScreen() {
   const rowsForList = (listId: string): Row[] => {
     const held = isAssetsList(listId);
     const starred = new Set(watch.lists.find((l) => l.id === listId)?.symbols ?? []);
-    const visible = tron
+    // Settings › Services: crypto or stock assets switched off are left off every list — unless the
+    // account holds some. A balance is never hidden by a display switch, and the total counts all.
+    const visible = (tron
       ? rows.filter((r) => tronAsset(r) && (walletOn || !hideEmptyNative(r) || r.total > 0))
       : held
         ? rows.filter((r) => (starred.has(r.symbol) && !hideEmptyNative(r) && !hideEmptyDefault(r)) || r.total > 0)
-        : rows.filter((r) => starred.has(r.symbol));
+        : rows.filter((r) => starred.has(r.symbol))
+    ).filter((r) => assetShown(r) || r.total > 0);
     // A list of the user's own keeps the order they dragged it into: they chose what is on it,
     // so they choose the sequence, and it shows no balance to sort by anyway.
     if (!held) return sortFor(listId)(visible);
@@ -1032,8 +1064,19 @@ export function VaultHomeScreen() {
   const [pageH, setPageH] = useState<Record<string, number>>({});
   const hkey = (id: string) => `${network}:${id}`;
   // Tron: the Assets list alone (no watch lists there).
-  const pages = tron ? watch.lists.filter((l) => isAssetsList(l.id)) : watch.lists;
+  /**
+   * Settings › Services: a watch list whose every asset is switched off and not held — the Stocks
+   * list with stock assets off — goes with them, rather than staying as a tab over an empty page.
+   * Assets is never hidden, and a list with nothing on it yet is the user's to fill.
+   */
+  const shownBySymbol = new Map(rows.map((r) => [r.symbol, assetShown(r) || r.total > 0]));
+  const listShown = (l: (typeof watch.lists)[number]) =>
+    isAssetsList(l.id) || !l.symbols.length || l.symbols.some((sym) => shownBySymbol.get(sym) ?? true);
+  const pages = tron ? watch.lists.filter((l) => isAssetsList(l.id)) : watch.lists.filter(listShown);
+  // The list in front hidden by a switch: show the first one still shown, without saving that as the
+  // choice — turning the switch back brings the user's own selection back with it.
   const activeIdx = Math.max(0, pages.findIndex((l) => l.id === watch.activeId));
+  const activeId = pages[activeIdx]?.id ?? watch.activeId;
   const pickList = (id: string) => {
     watch.select(network, id);
     const i = pages.findIndex((l) => l.id === id);
@@ -1044,7 +1087,7 @@ export function VaultHomeScreen() {
     if (pageW <= 0) return;
     const l = pages[Math.max(0, Math.min(pages.length - 1, Math.round(x / pageW)))];
     if (!l) return;
-    if (l.id !== watch.activeId) watch.select(network, l.id);
+    if (l.id !== activeId) watch.select(network, l.id);
     revealTab(l.id);
   };
   /**
@@ -1181,7 +1224,7 @@ export function VaultHomeScreen() {
             // The Tron wallet's own address as a QR, after Send: a plain wallet is paid by address.
             ...(hasReceiveAction ? [{label: t('vault.receive'), icon: 'receive' as const, onPress: () => setReceiveOpen(true)}] : []),
             // Wherever Across serves the network: Tron mainnet too (USDT), not Nile, which has no SpokePool.
-            ...(acrossServes(network) ? [{label: t('mobile.bridge.tab'), icon: 'bridge' as const, onPress: () => nav.navigate('Bridge')}] : []),
+            ...(bridgeOn && acrossServes(network) ? [{label: t('mobile.bridge.tab'), icon: 'bridge' as const, onPress: () => nav.navigate('Bridge')}] : []),
             {label: t('mobile.app.transactions'), icon: 'history', onPress: () => nav.navigate('Transactions')},
             // The vault's waiting changes: a wallet has none.
             ...(walletOn ? [] : [{label: t('mobile.vault.guard'), icon: 'guard' as const, onPress: () => nav.navigate('PendingChanges')}]),
@@ -1231,7 +1274,7 @@ export function VaultHomeScreen() {
           onLayout={(e) => (tabViewW.current = e.nativeEvent.layout.width)}
           onScroll={(e) => (tabScrollX.current = e.nativeEvent.contentOffset.x)}>
           {pages.map((l) => {
-            const on = tron || l.id === watch.activeId;
+            const on = tron || l.id === activeId;
             return (
               <Pressable
                 key={l.id}
@@ -1245,6 +1288,8 @@ export function VaultHomeScreen() {
                 onPress={() => {
                   if (tron) return;
                   if (!on) return pickList(l.id);
+                  // Shown in front for a hidden one (see `activeId`): the editor opens the store's.
+                  if (l.id !== watch.activeId) watch.select(network, l.id);
                   nav.navigate('Watchlist');
                 }}>
                 <Text style={[styles.listTitle, on && styles.listTitleOn]}>
@@ -1309,7 +1354,11 @@ export function VaultHomeScreen() {
                     reorder={!isAssetsList(l.id)}
                     stats={marketStats}
                     onTrade={tradeFor}
-                    onReorder={(symbols) => saveOrder(network, symbols)}
+                    onReorder={(symbols) => {
+                      // The store writes the list it has in front; make it this one (see `activeId`).
+                      if (l.id !== watch.activeId) watch.select(network, l.id);
+                      saveOrder(network, withHidden(l.id, symbols));
+                    }}
                     onDragging={setDragging}
                   />
                 </View>

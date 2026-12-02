@@ -1,3 +1,4 @@
+import {useAssetShown} from '@/core/services-store';
 import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useNavigation, useRoute} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
@@ -336,6 +337,7 @@ export function TradeScreen() {
   // Also what `pairAmmLiquid` below is read from (each row carries its guard category), so this
   // re-renders when the answer to "does this pair get a Market tab" lands.
   const assets = useAssetCatalog(network);
+  const assetShown = useAssetShown();
   const stables = useMemo(() => assets.filter((a) => a.kind === 'stable'), [assets]);
 
   // The tab has no params, so it starts from the pair last traded on this network — reopening on a
@@ -1343,9 +1345,16 @@ export function TradeScreen() {
   // reach them in one tab and untick any without hunting down the real categories. Only on the
   // watch list, and only while the list has something on it.
   const [category, setCategory] = useState<DirCategory>('crypto_native');
+  // The directory's assets: without crypto or stock assets switched off in Settings › Services —
+  // but anything the account holds stays, so it can still be sold.
+  const dirAssets = useMemo(
+    () => assets.filter((a) => assetShown(a) || Number((balances.balances && balanceOfSymbol(balances.balances, a.symbol)) || 0) > 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- assetShown changes with the switches
+    [assets, balances.balances, assetShown],
+  );
   const categories = useMemo(
-    () => ASSET_CATEGORIES.filter((k) => assets.some((a) => assetCategory(a.category) === k)),
-    [assets],
+    () => ASSET_CATEGORIES.filter((k) => dirAssets.some((a) => assetCategory(a.category) === k)),
+    [dirAssets],
   );
   /**
    * What the Selected tab remembers, so unticking an asset there leaves it on the tab (unchecked,
@@ -1557,17 +1566,17 @@ export function TradeScreen() {
     const symbolOf = (a: (typeof assets)[number]) => displaySymbol(a.symbol);
     const nameOf = (a: (typeof assets)[number]) => company(a.symbol, a.tokenName) ?? '';
 
-    const bySymbol = assets.filter((a) => symbolOf(a).toLowerCase().includes(q)).sort(byPosition(symbolOf));
+    const bySymbol = dirAssets.filter((a) => symbolOf(a).toLowerCase().includes(q)).sort(byPosition(symbolOf));
     const hit = new Set(bySymbol.map((a) => a.address));
-    const byName = assets.filter((a) => !hit.has(a.address) && nameOf(a).toLowerCase().includes(q)).sort(byPosition(nameOf));
+    const byName = dirAssets.filter((a) => !hit.has(a.address) && nameOf(a).toLowerCase().includes(q)).sort(byPosition(nameOf));
     return [...bySymbol, ...byName];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, assets, company]);
+  }, [query, dirAssets, company]);
 
   const inCategory = (k: DirCategory) =>
     k === 'selected'
-      ? assets.filter((a) => selSnapshot.has(a.symbol) || onList.has(a.symbol) || heldSet.has(a.symbol))
-      : assets
+      ? dirAssets.filter((a) => selSnapshot.has(a.symbol) || onList.has(a.symbol) || heldSet.has(a.symbol))
+      : dirAssets
           .filter((a) => assetCategory(a.category) === k)
           .sort((x, y) => Number(y.kind === 'stable') - Number(x.kind === 'stable'));
 

@@ -7,6 +7,9 @@ import {useNetwork, useNetworks, networkLabel} from '@/core/network-store';
 import Svg, {Circle, G, Path, Rect} from 'react-native-svg';
 import {useColors, useIsDark} from '@/theme';
 import type {Network} from '@/core/chain';
+import {useNavigation} from '@react-navigation/native';
+import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import type {RootStackParamList} from '@/App';
 
 // Static requires (Metro can't resolve dynamic paths). Icons vendored from the web repo (public/icons).
 const ICONS: Record<Exclude<Network, 'base' | 'base-sepolia' | 'robinhood' | 'tron' | 'tron-nile'>, number> = {
@@ -147,6 +150,7 @@ function NetworkSheet({
   const {t} = useT();
   const c = useColors();
   const setShown = useNetwork((s) => s.setShown);
+  const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [swipeOpen, setSwipeOpen] = useState<Network | null>(null);
   const close = () => {
     setSwipeOpen(null);
@@ -187,7 +191,28 @@ function NetworkSheet({
             </SwipeRow>
           ))}
         </View>
-        <Text style={[styles.hint, {color: c.subtext}]}>{t('mobile.settings.network_swipe_hint')}</Text>
+        {/* The hint's own "Settings › Network" is the link to that page — where hidden networks come
+            back and the RPC nodes live — in blue, not a row of its own. */}
+        {(() => {
+          const hint = t('mobile.settings.network_swipe_hint');
+          const link = `${t('vault.settings')} › ${t('mobile.settings.network')}`;
+          const at = hint.indexOf(link);
+          const before = at < 0 ? `${hint} ` : hint.slice(0, at);
+          const after = at < 0 ? '' : hint.slice(at + link.length);
+          const open = () => {
+            close();
+            nav.navigate('NetworkSettings');
+          };
+          return (
+            <Text style={[styles.hint, {color: c.subtext}]}>
+              {before}
+              <Text accessibilityRole="link" onPress={open} style={{color: c.accent}}>
+                {link}
+              </Text>
+              {after}
+            </Text>
+          );
+        })()}
       </ScrollView>
     </Sheet>
   );

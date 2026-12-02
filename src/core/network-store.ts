@@ -48,7 +48,22 @@ const storedRaw = storedTron === 'tron-nile' ? 'tron-nile' : (store.getString(KE
 const storedNetwork = storedRaw && NETWORKS.includes(storedRaw) ? storedRaw : undefined;
 if (storedNetwork) store.set(KEY, storedNetwork);
 
-const initialNetwork: Network = storedNetwork ?? 'mainnet';
+/**
+ * Once per phone: every testnet switched off in Settings › Network, whatever was set before — they
+ * are for testing, not the default view. A phone left on a testnet moves to Ethereum, since the
+ * network in front is always listed. Turned on again afterwards, a testnet stays on.
+ */
+const TESTNETS_OFF_KEY = 'testnets_off_v1';
+const testnetsReset = !store.getBoolean(TESTNETS_OFF_KEY);
+if (testnetsReset) {
+  const shown = readShown();
+  for (const n of TESTNETS) shown[n] = false;
+  store.set(SHOWN_KEY, JSON.stringify(shown));
+  if (storedNetwork && TESTNETS.has(storedNetwork)) store.set(KEY, 'mainnet');
+  store.set(TESTNETS_OFF_KEY, true);
+}
+
+const initialNetwork: Network = (testnetsReset && storedNetwork && TESTNETS.has(storedNetwork) ? undefined : storedNetwork) ?? 'mainnet';
 
 /** `shown` with `n` on: the network in front is always one the picker lists. */
 const withShown = (shown: Shown, n: Network): Shown => {

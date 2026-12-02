@@ -245,8 +245,9 @@ export function SelectRecipientScreen({manage = false, payees = false}: {manage?
             </Text>
             {/* Copies the address below; a tap on the row chooses the payee. */}
             <CopyButton address={displayAddress(onNet, b.recipientAddress)} />
-            {/* Its own target, like the ✕: a tap on the row chooses the recipient. */}
-            {payees && !editing ? null : (
+            {/* Its own target, like the ✕: a tap on the row chooses the recipient. Always offered:
+                the name is this phone's alone (no signature, no fee), so it needs no edit mode. */}
+            {(
             <Pressable
               hitSlop={10}
               onPress={() => rename(b.recipientAddress, named, onNet)}

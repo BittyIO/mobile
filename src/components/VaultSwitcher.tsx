@@ -32,8 +32,8 @@ export function VaultSwitcher({stack = false}: {stack?: boolean} = {}) {
   // The guard wallet's mark is its Guard level's shield; the plain shield until that is read.
   const level = useGuardLevel(wallet ? null : vaultAddressOf(current, network), network);
   if (!current) return null;
-  // Both kinds are named "Wallet N" here, the name alone: the switch on Overview says which kind is in front.
-  const label = wallet ? t('mobile.account.wallet_n', {n: walletNumber(current)}) : vaultLabel(current, (n) => t('mobile.account.wallet_n', {n}));
+  // The general wallet is "Wallet N", the smart one "Smart wallet N" (or the name it was given).
+  const label = wallet ? t('mobile.account.wallet_n', {n: walletNumber(current)}) : vaultLabel(current, (n) => t('mobile.app.vault_n', {n}));
   return (
     <View style={[styles.row, stack ? styles.stack : styles.pill]}>
       <Pressable

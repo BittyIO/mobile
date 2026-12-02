@@ -48,6 +48,25 @@ export type Operation = {
   bridgedTo?: Network;
 };
 
+/** How long the history waits for CoW and Across before showing without them. */
+const LABEL_DEADLINE_MS = 4_000;
+/** `p`, or `fallback` once `ms` has passed (or if `p` fails). */
+function withDeadline<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
+
 /**
  * Fetch the account's history, grouped by tx (rows arrive newest-first): the vault's, or in wallet
  * mode (core/account-mode) the wallet's.
@@ -59,10 +78,15 @@ export async function fetchTransactions(
 ): Promise<Operation[]> {
   if (isTronNetwork(network)) return fetchTronTransactions(vault, network, kind === 'wallet');
   if (kind === 'wallet') return fetchWalletTransactions(vault, network);
+  /**
+   * CoW's and Across's records only label rows (a limit fill, a bridge) or fill in what Bitty's server
+   * has not indexed yet, so neither may hold up the history: Across took ten seconds for a busy vault,
+   * and the whole page waited on it. Past the deadline the rows show without those labels.
+   */
   const [res, settlements, arrivals] = await Promise.all([
     fetch(apiUrl(`/api/ethereum/vaults/transfers/${vault}`, network)),
-    fetchSettlements(vault as `0x${string}`, network),
-    bridgeHistory(vault, network),
+    withDeadline(fetchSettlements(vault as `0x${string}`, network), LABEL_DEADLINE_MS, new Map()),
+    withDeadline(bridgeHistory(vault, network), LABEL_DEADLINE_MS, {arrivals: new Map(), departures: new Map(), arrivalRows: [], departureRows: []}),
   ]);
   if (!res.ok) throw new Error(`transfers ${res.status}`);
   const json = (await res.json()) as {

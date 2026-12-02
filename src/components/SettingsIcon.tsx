@@ -23,6 +23,7 @@ export type SettingsIconName =
   | 'autoYield'
   | 'delegation'
   | 'ownership'
+  | 'multisig'
   | 'stableCoinAsGas'
   | 'dailyLimit'
   | 'sendNew'
@@ -40,7 +41,7 @@ export type SettingsIconName =
 // iOS Settings row icons: a white glyph on a small rounded square, one tint per row. Glyphs follow
 // the lucide set the web uses (Globe, Coins, Wrench, Shield, Key, Lock, Zap, Users, Fuel, CalendarClock, Receipt), drawn on a
 // 24×24 grid.
-const TINT: Record<SettingsIconName, string> = {
+export const TINT: Record<SettingsIconName, string> = {
   // The app's own accent: this is the row that decides what every row below it means.
   vault: '#0E85FF',
   language: '#0E85FF',
@@ -65,6 +66,8 @@ const TINT: Record<SettingsIconName, string> = {
   delegation: '#0E85FF',
   // The key in control of the vault: its own colour, so it never reads as the asset manager.
   ownership: '#FF2D55',
+  // Several owners signing together: its own mint, apart from Ownership's single key.
+  multisig: '#00C7BE',
   stableCoinAsGas: '#AF52DE',
   dailyLimit: '#FF9500',
   sendNew: '#5AC8FA',
@@ -174,6 +177,14 @@ export function SettingsIcon({name, size = 29, round = false}: {name: SettingsIc
           <>
             <Path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" {...c} />
             <Circle cx={16.5} cy={7.5} r={0.5} {...c} />
+          </>
+        ) : name === 'multisig' ? (
+          // lucide Users: more than one signer behind the wallet.
+          <>
+            <Path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" {...c} />
+            <Circle cx={9} cy={7} r={4} {...c} />
+            <Path d="M22 21v-2a4 4 0 0 0-3-3.87" {...c} />
+            <Path d="M16 3.13a4 4 0 0 1 0 7.75" {...c} />
           </>
         ) : name === 'eth' ? (
           // Ether's diamond: the native coin the Legacy ETH row wraps.

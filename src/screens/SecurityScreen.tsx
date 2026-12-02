@@ -73,8 +73,7 @@ export function SecurityScreen() {
       <SettingsGroup>
         <SettingsRow icon="allowlist" title={t('mobile.settings.allow_list')} onPress={() => nav.navigate('VaultAssets')} />
         <SettingsRow icon="whitelist" title={t('mobile.settings.whitelisted_addresses')} onPress={() => nav.navigate('VaultWhitelist')} />
-        {/* Guard: the timelock, the two daily limits, and what is waiting out the timelock. */}
-        <SettingsRow icon="guard" title={t('mobile.vault.guard')} onPress={() => nav.navigate('PendingChanges')} />
+        {/* No Guard row: the Overview's Guard button opens the same page, one tap from home. */}
         {/* The vault's version and its auto-upgrade switches, the vault's and each protocol's. */}
         {/* The vault's CONTRACT, said as such now that Settings also shows the app's own version. */}
         <SettingsRow icon="upgrade" title={t('mobile.settings.contract_upgrade')} value={version.value} onPress={() => nav.navigate('VaultUpgrade')} last />

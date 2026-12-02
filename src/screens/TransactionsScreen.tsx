@@ -744,13 +744,15 @@ export function TransactionsScreen() {
    */
   const feed = React.useMemo(() => {
     const at = (op: Operation) => (op.timestamp ? Date.parse(op.timestamp) : op.blockNum);
-    if (waiting) return [];
+    // Nothing until the server's history has answered once: this phone's failed attempts are on
+    // hand at once, and shown alone first they read as the whole history, then jumped down the list.
+    if (waiting || (loading && ops.length === 0)) return [];
     const rows: {key: string; at: number; op?: Operation; tx?: Attempt}[] = [
       ...shown.map((op) => ({key: op.txHash, at: at(op), op})),
       ...failures.map((tx) => ({key: `relay-${tx.id}`, at: tx.at * 1000, tx})),
     ];
     return rows.sort((a, b) => b.at - a.at);
-  }, [shown, failures, waiting]);
+  }, [shown, failures, waiting, loading, ops.length]);
 
   /**
    * Ten rows at a time.
