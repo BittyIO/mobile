@@ -16,7 +16,8 @@ type State = {
 /** The vault's transaction history (grouped by tx). `refresh()` re-fetches. */
 export function useVaultTransactions(vault: Address | null, network: Network, kind: 'vault' | 'wallet' = 'vault'): State {
   const [ops, setOps] = useState<Operation[]>([]);
-  const [loading, setLoading] = useState(false);
+  // Loading from the first render, so the screen never paints a frame of "nothing" before the fetch starts.
+  const [loading, setLoading] = useState(!!vault);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const refresh = useCallback(() => setNonce((n) => n + 1), []);

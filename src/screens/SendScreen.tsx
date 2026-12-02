@@ -1,6 +1,6 @@
 import {displayAddress, parseAddress} from '@/core/address';
 import React, {useEffect, useMemo, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View} from 'react-native';
+import {Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View} from 'react-native';
 import {ScanButton} from '@/components/ScanIcon';
 import {QrScanner} from '@/components/QrScanner';
 import {fmtAllowance, fmtWait} from '@/components/riskFormat';
@@ -11,6 +11,7 @@ import {formatUnits, parseUnits, type Address} from 'viem';
 import {isPayableAddress} from '@/core/asset-catalog';
 import {exceedsMax} from '@/components/AmountInput';
 import {useRecipientPick} from '@/core/recipient-pick';
+import {useRecipientName, useRecipientNames} from '@/core/recipient-names';
 import {TokenIcon} from '@/components/TokenIcon';
 import {ClearBtn} from '@/components/ClearBtn';
 import {useNavigation} from '@react-navigation/native';
@@ -217,6 +218,23 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
     clearPicked();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picked]);
+  // The payee's name as saved on this phone, live: renamed here, it shows at once. A picked label
+  // (a vault of one's own) stands in where none is saved.
+  const savedName = useRecipientName(network, recipient.to || null);
+  const setName = useRecipientNames((st) => st.setName);
+  const toName = savedName ?? recipient.label;
+  /** Name the payee on this phone only: no signature, no fee. Saved empty, the name is cleared. */
+  const renameTo = () =>
+    Alert.prompt(
+      t('mobile.payments.edit_name'),
+      displayAddress(network, recipient.to),
+      [
+        {text: t('common.cancel'), style: 'cancel'},
+        {text: t('vault.save'), onPress: (v?: string) => setName(network, recipient.to, v ?? '')},
+      ],
+      'plain-text',
+      toName ?? '',
+    );
   const [status, setStatus] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
   const [err, setErr] = useState<string | null>(null);
 
@@ -633,14 +651,29 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
                     a shortened address is one a look-alike can pass for. */}
                 {recipient.to ? (
                   <View style={styles.toLine}>
-                    {recipient.label ? (
-                      <Text style={styles.toValue} numberOfLines={1}>
-                        {recipient.label}
+                    {/* The name, or "Add name" where none is saved, with the pencil: a tap renames
+                        the payee on this phone. */}
+                    <Pressable
+                      onPress={renameTo}
+                      hitSlop={6}
+                      style={({pressed}) => [styles.toNameRow, pressed && styles.pressed]}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('mobile.payments.edit_name')}>
+                      <Text style={toName ? styles.toValue : styles.toNameAdd} numberOfLines={1}>
+                        {toName ?? t('mobile.payments.edit_name')}
                       </Text>
-                    ) : null}
-                    <Text style={recipient.label ? styles.toAddrMuted : styles.toAddr}>
-                      {displayAddress(network, recipient.to)}
-                    </Text>
+                      <Svg width={13} height={13} viewBox="0 0 24 24">
+                        <Path
+                          d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"
+                          stroke={toName ? c.subtext : c.accent}
+                          strokeWidth={2}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          fill="none"
+                        />
+                      </Svg>
+                    </Pressable>
+                    <Text style={styles.toAddrMuted}>{displayAddress(network, recipient.to)}</Text>
                   </View>
                 ) : (
                   <Text style={styles.toPlaceholder} numberOfLines={1}>
@@ -813,6 +846,8 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   toLine: {flex: 1, gap: 2, minWidth: 0},
   // The name yields first; the address is the part that must stay whole.
   toValue: {color: c.text, fontSize: 15, fontWeight: '600', flexShrink: 1},
+  toNameRow: {flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', maxWidth: '100%'},
+  toNameAdd: {color: c.accent, fontSize: 14, fontWeight: '600', flexShrink: 1},
   toAddr: {color: c.text, fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums']},
   toAddrMuted: {color: c.subtext, fontSize: 13, fontVariant: ['tabular-nums']},
   anyoneLimit: {color: c.subtext, fontSize: 13, marginTop: -8, paddingHorizontal: 16},

@@ -342,6 +342,9 @@
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 89J6R3Z5VD;
+				CODE_SIGN_STYLE = Manual;
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = bitty_wallet_dev;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Bitty/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Bitty Wallet";
@@ -357,7 +360,7 @@
 					"-ObjC",
 					"-lc++",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = io.bitty.vault;
+				PRODUCT_BUNDLE_IDENTIFIER = io.bitty.wallet;
 				PRODUCT_NAME = Bitty;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
@@ -373,6 +376,9 @@
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 89J6R3Z5VD;
+				CODE_SIGN_STYLE = Manual;
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = bitty_wallet_dev;
 				INFOPLIST_FILE = Bitty/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Bitty Wallet";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
@@ -387,7 +393,7 @@
 					"-ObjC",
 					"-lc++",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = io.bitty.vault;
+				PRODUCT_BUNDLE_IDENTIFIER = io.bitty.wallet;
 				PRODUCT_NAME = Bitty;
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";

@@ -111,6 +111,8 @@ export function SelectAssetScreen() {
           swipe
           pageStyle={styles.card}
           assets={assets}
+          // A held asset stays pickable with its service switched off: it can still be sent or sold.
+          keep={(a) => totalOf(a.symbol) > 0}
           // What the vault holds leads its category: that is nearly always what the picker was
           // opened to trade, and in catalog order it sat below two dozen stocks held at nothing.
           funded={(a) => totalOf(a.symbol) > 0}

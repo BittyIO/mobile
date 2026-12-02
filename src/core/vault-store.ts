@@ -1,5 +1,7 @@
 import {create} from 'zustand';
 import {MMKV} from 'react-native-mmkv';
+import {translate} from '@/i18n';
+import {useLanguage} from '@/core/language-store';
 
 /**
  * The vaults this device can open, and which one is in front.
@@ -326,7 +328,18 @@ export function nextNumberOf(vaults: VaultRef[], section: string, ahead = 0): nu
   return (nums.length ? Math.max(...nums) : 0) + 1 + ahead;
 }
 
-/** The label to show: what the user named it, or "Vault {n}", numbered within its phrase. */
+/**
+ * The label to show: what the user named it, or "Smart wallet {n}", numbered within its phrase.
+ * An unnamed vault owned by a Safe is "Multisig smart wallet {n}" instead, numbered among the
+ * Safe vaults alone, whatever `fallback` the caller passes: it is a different kind of wallet, and
+ * the name should say so wherever it appears.
+ */
 export function vaultLabel(v: VaultRef, fallback: (n: number) => string, vaults?: VaultRef[]): string {
-  return v.name || fallback(vaultNumber(v, vaults));
+  if (v.name) return v.name;
+  if (v.safe) {
+    const safes = (vaults ?? useVaults.getState().vaults).filter((x) => x.safe);
+    const n = safes.findIndex((x) => x.index === v.index) + 1 || safes.length + 1;
+    return translate(useLanguage.getState().language, 'mobile.app.multisig_n', {n});
+  }
+  return fallback(vaultNumber(v, vaults));
 }

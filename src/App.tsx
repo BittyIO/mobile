@@ -1,3 +1,4 @@
+import {useService} from '@/core/services-store';
 import {NETWORK_FEATURES, isTronNetwork} from '@/core/chain';
 import React, {useEffect} from 'react';
 import {ActivityIndicator, Platform, StatusBar, StyleSheet, View} from 'react-native';
@@ -159,6 +160,8 @@ export type RootStackParamList = {
   /** What relay fees are billed in, and the float the app will not spend below. */
   NetworkFee: undefined;
   GeneralWallet: undefined;
+  /** Settings › Services: which parts of the app show. See {ServicesScreen}. */
+  Services: undefined;
   /** Network fee › Pay from vault / Pay from owner wallet: each way's own settings. */
   NetworkFeeVault: undefined;
   NetworkFeeOwner: undefined;
@@ -322,6 +325,9 @@ function MainTabs() {
   const insets = useSafeAreaInsets();
   const tabNetwork = useNetwork((s) => s.network);
   const tron = isTronNetwork(tabNetwork);
+  // Settings › Services: a service switched off takes its tab with it.
+  const earnOn = useService('earn');
+  const tradeOn = useService('trade');
   return (
     <Tab.Navigator
       screenOptions={({route}) => ({
@@ -401,11 +407,11 @@ function MainTabs() {
         tabBarIcon: ({color, size, focused}) => <TabIcon name={tron && route.name === 'Earn' ? 'Energy' : (route.name as TabName)} color={color} size={size} focused={focused} />,
       })}>
       <Tab.Screen name="Overview" options={{title: t('mobile.app.overview')}} component={OverviewTab} />
-      <Tab.Screen name="Earn" options={{title: tron ? t('mobile.tron.energy_title') : t('mobile.app.earn')}} component={EarnTab} />
+      {earnOn ? <Tab.Screen name="Earn" options={{title: tron ? t('mobile.tron.energy_title') : t('mobile.app.earn')}} component={EarnTab} /> : null}
       {/* Labelled Trade; the ROUTE keeps the name Market. `navigate` resolves a name against the
             nearest navigator that has it, and a tab called Trade once swallowed every push to the
             pair screen. The title is what the user reads; the name is what routing matches. */}
-        <Tab.Screen name="Market" options={{title: t('mobile.app.trade')}} component={TradeTab} />
+      {tradeOn ? <Tab.Screen name="Market" options={{title: t('mobile.app.trade')}} component={TradeTab} /> : null}
       {/* Settings, label and route the same — which is also what `navigate` and the tab icon key
           off. It was labelled "Me" for a while, on the grounds that the tab holds the vault, the
           key on this device and the app's own preferences, and "Settings" named only the last of
@@ -639,6 +645,7 @@ function Root() {
           getComponent={() => require('@/screens/RpcNodesScreen').RpcNetworkScreen}
           options={({route}) => ({title: networkLabel(route.params.network, t)})}
         />
+        <Stack.Screen name="Services" getComponent={() => require('@/screens/ServicesScreen').ServicesScreen} options={{title: t('mobile.services.title')}} />
         <Stack.Screen
           name="GeneralWallet"
           getComponent={() => require('@/screens/GeneralWalletScreen').GeneralWalletScreen}

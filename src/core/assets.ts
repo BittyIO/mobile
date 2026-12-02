@@ -68,6 +68,8 @@ export const ASSETS: Record<Network, Asset[]> = {
     {symbol: 'AAVE', address: '0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9', decimals: 18, kind: 'crypto'},
     {symbol: 'USDC', address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', decimals: 6, kind: 'stable'},
     {symbol: 'USDT', address: '0xdAC17F958D2ee523a2206206994597C13D831ec7', decimals: 6, kind: 'stable'},
+    // Paxos's Global Dollar, registered in the mainnet guard as a stablecoin.
+    {symbol: 'USDG', address: '0xe343167631d89B6Ffc58B88d6b7fB0228795491D', decimals: 6, kind: 'stable'},
     // Ondo Global Markets tokenized stocks, registered in the mainnet guard without the AMM-liquid
     // bit: limit / TWAP only (no pool to market-swap through).
     // Crypto treasury companies lead the stock list: Circle, Coinbase, SharpLink, Strategy,

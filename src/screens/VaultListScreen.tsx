@@ -1,3 +1,4 @@
+import {useService} from '@/core/services-store';
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {ActivityIndicator, Alert, InteractionManager, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
 import {useIsFocused, useNavigation} from '@react-navigation/native';
@@ -80,6 +81,7 @@ export function VaultListScreen() {
   const c = useColors();
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const multisigOn = useService('multisig');
   const network = useNetwork((s) => s.network);
   // Every entry on the phone, removed ones included, and the ones the page lists (see {VaultRef.hidden}).
   const allVaults = useVaults((s) => s.vaults);
@@ -758,7 +760,8 @@ export function VaultListScreen() {
         </>
       )}
       {/* Tron has no multisig (Safe) vaults. */}
-      {multisig.length > 0 && !isTronNetwork(network) ? (
+      {/* Hidden with Multisig switched off in Settings › Services; the vaults stay on the phone. */}
+      {multisigOn && multisig.length > 0 && !isTronNetwork(network) ? (
         <View style={styles.section}>
           {/* Opens the multisig page: choosing one, approvals, taking one off the phone. */}
           <Pressable
@@ -779,7 +782,8 @@ export function VaultListScreen() {
           <Text style={styles.link}>{t('mobile.phrases.import_key')}</Text>
           <Text style={styles.chev}>›</Text>
         </Pressable>
-        {isTronNetwork(network) ? null : (
+        {/* Not with Multisig switched off in Settings › Services. */}
+        {isTronNetwork(network) || !multisigOn ? null : (
           <Pressable style={[styles.row, styles.rowDivider]} onPress={() => nav.navigate('AddSafeVault')}>
             <Text style={styles.link}>{t('mobile.safemode.import')}</Text>
             <Text style={styles.chev}>›</Text>
@@ -816,7 +820,7 @@ export function VaultListScreen() {
           ) : null}
           {/* Last: the Safe vaults' own page — adding one (the owner's key, the Safe's address),
               choosing one, taking one off the phone. */}
-          {isTronNetwork(network) ? null : (
+          {isTronNetwork(network) || !multisigOn ? null : (
             <Pressable
               style={({pressed}) => [styles.menuRow, pressed && styles.pressed]}
               onPress={() => {

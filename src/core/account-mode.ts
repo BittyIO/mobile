@@ -156,8 +156,8 @@ const activeRef = (s: ReturnType<typeof useVaults.getState>) => s.vaults.find((v
 
 /** The kind in front for `v` on `network`: what was chosen, or the chain's default — never a wallet it has not got. */
 /**
- * Settings › General wallet: whether the general wallet is offered at all. Off by default: the smart
- * wallet is the account Bitty is for, and with this off the app is the smart wallet alone — no switch
+ * Settings › Services › General wallet: whether the general wallet is offered at all. Off by
+ * default; with it off the app is the smart wallet alone — no switch
  * on the Overview, and a phone left on the general wallet opens on the smart one. Turned on, the
  * switch is back and each wallet opens on the kind last chosen ({useDefaultAccount}).
  */

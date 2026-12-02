@@ -4,6 +4,41 @@ import {knownAssets} from '@/core/assets';
 import {useCatalogVersion} from '@/core/asset-catalog';
 import {fetchPrices, type PriceMap} from '@/core/prices';
 import {livePrice, useLivePrices} from '@/core/live-price-store';
+import {MMKV} from 'react-native-mmkv';
+
+/**
+ * The last prices this phone was given, per network, kept across launches: a screen opens on them
+ * at once and the fetch then replaces them, rather than the Overview waiting on /api/prices with
+ * no total at all. A day at most — older than that, waiting is better than an old price.
+ */
+const priceStore = new MMKV({id: 'bitty.prices'});
+const KEEP_MS = 24 * 60 * 60 * 1000;
+type Kept = Record<string, [usd: number, at: number]>;
+function readKept(network: Network): Kept {
+  try {
+    return JSON.parse(priceStore.getString(network) ?? '{}') as Kept;
+  } catch {
+    return {};
+  }
+}
+/** The kept prices for `symbols`, and whether every one of them is there. */
+function keptFor(network: Network, symbols: string[]): {prices: PriceMap; all: boolean} {
+  const kept = readKept(network);
+  const now = Date.now();
+  const prices: PriceMap = new Map();
+  for (const s of symbols) {
+    const e = kept[s];
+    if (e && now - e[1] < KEEP_MS) prices.set(s, e[0]);
+  }
+  return {prices, all: symbols.every((s) => prices.has(s))};
+}
+function keep(network: Network, prices: PriceMap) {
+  if (prices.size === 0) return;
+  const kept = readKept(network);
+  const now = Date.now();
+  for (const [s, usd] of prices) kept[s] = [usd, now];
+  priceStore.set(network, JSON.stringify(kept));
+}
 
 /**
  * USD prices for a screen's assets, from the app's own /api/prices.
@@ -43,13 +78,25 @@ export function usePriceFeed(network: Network, nonce = 0, symbols?: string[]): {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates knownAssets()
     [network, symbols, catalogVersion],
   );
+  // A new list (or network): open on what this phone was last told, so the screen has prices while
+  // the fetch runs. Counted as loaded only when it covers every symbol asked for — otherwise the
+  // Overview would show a total with assets missing.
+  useEffect(() => {
+    const k = keptFor(network, key.split(','));
+    if (k.prices.size === 0) return;
+    setPrices((cur) => new Map([...cur, ...k.prices]));
+    if (k.all) setLoadedKey(`${network}|${key}`);
+  }, [key, network]);
   useEffect(() => {
     let live = true;
     const askedAt = Date.now();
     fetchPrices(key.split(','), network)
       .then((p) => {
         if (!live) return;
-        setPrices(p);
+        keep(network, p);
+        // What the fetch did not price keeps its last known price rather than dropping to none.
+        const k = keptFor(network, key.split(','));
+        setPrices(new Map([...k.prices, ...p]));
         setPricesAt(askedAt);
       })
       .catch(() => {})
