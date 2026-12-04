@@ -13,6 +13,7 @@ import {isTronNetwork, publicClientFor, type Network} from '@/core/chain';
 const ABI = parseAbi([
   'function getClone(address protocol) view returns (address)',
   'function YIELD_FEE_BPS() view returns (uint256)',
+  'function PREMIUM_YIELD_FEE_BPS() view returns (uint256)',
   'function feeOwed(address asset) view returns (uint256)',
 ]);
 
@@ -34,15 +35,25 @@ export async function fetchYieldFees(
   vault: Address | null | undefined,
   network: Network,
   protocols: Address[],
+  /**
+   * The vault is premium: a build that has a premium rate (1.3.0+) charges that on what is earned
+   * while premium; an older one knows nothing of it and keeps its rate.
+   */
+  premium = false,
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   if (protocols.length === 0 || isTronNetwork(network)) return out;
   const on = await targets(vault, network, protocols);
-  const bps = await publicClientFor(network).multicall({
-    allowFailure: true,
-    contracts: on.map((a) => ({address: a, abi: ABI, functionName: 'YIELD_FEE_BPS' as const})),
+  const fn = (name: 'YIELD_FEE_BPS' | 'PREMIUM_YIELD_FEE_BPS') => on.map((a) => ({address: a, abi: ABI, functionName: name})) ;
+  const [bps, premiumBps] = await Promise.all([
+    publicClientFor(network).multicall({allowFailure: true, contracts: fn('YIELD_FEE_BPS')}),
+    premium ? publicClientFor(network).multicall({allowFailure: true, contracts: fn('PREMIUM_YIELD_FEE_BPS')}) : Promise.resolve(null),
+  ]);
+  protocols.forEach((p, i) => {
+    const pr = premiumBps?.[i];
+    const v = pr?.status === 'success' ? pr.result : bps[i].status === 'success' ? bps[i].result : 0n;
+    out.set(p.toLowerCase(), Number(v));
   });
-  protocols.forEach((p, i) => out.set(p.toLowerCase(), bps[i].status === 'success' ? Number(bps[i].result) : 0));
   return out;
 }
 

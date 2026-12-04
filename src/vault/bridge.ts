@@ -42,6 +42,8 @@ export const BRIDGE_PROTOCOL_NAME = 'Across';
  * its `MAX_FEE_BPS` (also 0.2%), and rounding down keeps this at or under it.
  */
 export const BRIDGE_FEE_BPS = 20;
+/** A premium vault's: the Across adapter 1.3.0 holds it to `PREMIUM_MAX_FEE_BPS`, 0.1%. */
+export const PREMIUM_BRIDGE_FEE_BPS = 10;
 
 const GUARD_ABI = parseAbi([
   'function getProtocols() view returns (address[])',
@@ -198,7 +200,10 @@ async function readBridge(network: Network, assets: Asset[]): Promise<BridgeInfo
     allowFailure: true,
   });
   const fact = (i: number) => facts[i]?.result as unknown;
-  const adapter = protocols.find((_, i) => Number(fact(2 * i)) === PROTOCOL_BRIDGE && fact(2 * i + 1) === false);
+  // The newest registered, as the guard catalog picks (core/guard-catalog): a replacement build is
+  // registered after the one it follows, which stays listed when it is not deprecated.
+  const live = protocols.map((p, i) => ({p, i})).filter(({i}) => Number(fact(2 * i)) === PROTOCOL_BRIDGE && fact(2 * i + 1) === false);
+  const adapter = live.length ? live[live.length - 1].p : undefined;
   if (!adapter) return null;
 
   const [spokePool, adapterVersion] = await Promise.all([
@@ -348,8 +353,13 @@ export async function quoteBridge(
   recipient: Address,
   /** {bridgeOriginOwner}: appended to the quote to or from Tron, the zero address otherwise. */
   originOwner: Address = zeroAddress,
+  /**
+   * Bitty's fee: {BRIDGE_FEE_BPS}, or {PREMIUM_BRIDGE_FEE_BPS} for a premium vault, whose adapter
+   * (1.3.0+) refuses more. Lower is accepted by every build, so a premium vault always asks it.
+   */
+  feeBps: number = BRIDGE_FEE_BPS,
 ): Promise<BridgeQuote> {
-  const fee = (amount * BigInt(BRIDGE_FEE_BPS)) / 10_000n;
+  const fee = (amount * BigInt(feeBps)) / 10_000n;
   const deposit = amount - fee;
   const q = new URLSearchParams({
     inputToken: route.inputToken,

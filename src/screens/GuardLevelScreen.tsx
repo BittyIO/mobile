@@ -8,10 +8,11 @@ import {GuardLevelRows, type GuardChoice} from '@/components/GuardLevelRows';
 import {relayGasFor} from '@/vault/fee-quote';
 import {ConfirmButton} from '@/components/Button';
 import {useVaultWrite} from '@/components/useVaultWrite';
-import {GUARD_LEVELS, guardLevelOf, guardValuesFor, sameGuardValues, type GuardValues} from '@/core/new-vault-defaults';
+import {GUARD_LEVELS, TRIAL_VALUES, guardLevelOf, guardValuesFor, sameGuardValues, type GuardValues} from '@/core/new-vault-defaults';
 import {useVaultGate} from '@/vault/gate';
 import {isOpenRiskVersion} from '@/vault/risk';
-import {valuesInForce} from '@/core/safety-levels';
+import {isLoosening, valuesInForce} from '@/core/safety-levels';
+import {fmtDuration} from '@/components/riskFormat';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {useNetwork} from '@/core/network-store';
 import {getRiskConfig, needsLimits, updateRiskSettings} from '@/vault/risk';
@@ -28,10 +29,11 @@ export const noteCustomSent = (values: GuardValues) => {
 };
 
 /**
- * Guard › Guard level: None, Low, Basic, High, Highest, or Custom. The chosen level shows its
+ * Guard › Guard level: None, Try it (vault 1.3.1+), Low, Basic, High, Highest, or Custom. The chosen level shows its
  * timelock and both daily limits under its name, and Confirm writes all three in one change, with
  * its network fee above. Custom opens its own page to set the three. Raising them applies at once;
- * a loosening waits out the timelock in force.
+ * a loosening waits out the timelock in force, and the page says so before Confirm — so nobody
+ * picks Try it from Low expecting a minute and waits a day.
  */
 export function GuardLevelScreen() {
   const {t} = useT();
@@ -93,10 +95,13 @@ export function GuardLevelScreen() {
   // Custom's row shows the values in force, or the ones on their way from the Custom page.
   const customValues = sending === 'custom' && sent.current ? sent.current.values : now ?? GUARD_LEVELS[0];
   const open = isOpenRiskVersion(useVaultGate().vaultVersion);
-  const want = choice == null || choice === 'custom' ? null : guardValuesFor(choice, open);
+  const want = choice == null || choice === 'custom' ? null : choice === 'trial' ? TRIAL_VALUES : guardValuesFor(choice, open);
   const changed = want != null && now != null && !sameGuardValues(want, now);
   // Above none, a timelock needs both limits to be amounts: the vault refuses the mix otherwise.
   const refused = want != null && needsLimits(want);
+  // Anything this loosens waits out the delay in force (none in force: nothing to wait).
+  const waits =
+    changed && now.timelock > 0n && (Object.keys(want) as (keyof GuardValues)[]).some((f) => isLoosening(f, now[f], want[f]));
   const confirm = () =>
     want &&
     choice != null &&
@@ -122,6 +127,7 @@ export function GuardLevelScreen() {
           />
         </SettingsGroup>
         {refused ? <Text style={[styles.note, {color: c.danger}]}>{t('mobile.vault.timelock_needs_limits')}</Text> : null}
+        {waits && !refused ? <Text style={[styles.note, {color: c.subtext}]}>{t('mobile.vault.guard_waits', {time: fmtDuration(now!.timelock, t)})}</Text> : null}
         <View style={styles.confirmArea}>
           {/* Face ID and the fee on the button itself, as Custom's: one confirm, no sheet after it. */}
           <ConfirmButton onPress={confirm} loading={busy === 'level' || sending != null} disabled={!changed || refused || !ready || sending != null} gas={relayGasFor({})} fee={changed && !refused} />

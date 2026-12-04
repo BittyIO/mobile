@@ -15,7 +15,7 @@ import {WatchlistMenu} from '@/components/WatchlistMenu';
 import {ProtocolChip} from '@/components/ProtocolIcon';
 import {ammAdapters, intentAdapters, venueNames, isNamedProtocol} from '@/core/protocols';
 import {fetchVaultVersions, currentServices, type VaultVersionsCatalog} from '@/vault/versions';
-import {isAssetsList, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
+import {isAssetsList, listHas, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
 import {useWatchDraft} from '@/core/watch-draft';
 import {Amount} from '@/components/Amount';
 import {ConfirmButton} from '@/components/Button';
@@ -35,7 +35,7 @@ import {useVaultBalances} from '@/vault/useVaultBalances';
 import {useVaultPositions} from '@/vault/useVaultPositions';
 import {positionToken} from '@/vault/position-token';
 import {susdsRate} from '@/vault/yielding';
-import {LIMIT_APP_DATA_HASHES, cowSupported} from '@/core/cow';
+import {LIMIT_APP_DATA_HASHES, PREMIUM_LIMIT_APP_DATA_HASHES, cowSupported} from '@/core/cow';
 import {activeAccount, useWalletMode} from '@/core/account-mode';
 import {usePrices} from '@/vault/usePrices';
 import {getFlag, setFlag, getPref, setPref, SHOW_OTHER_ORDERS, LAST_PAIR, lastPairKey} from '@/core/prefs';
@@ -92,6 +92,8 @@ import {useT} from '@/i18n';
 import {currentCatalog, useAssetCatalog} from '@/core/asset-catalog';
 import {useAssetPick} from '@/core/asset-pick';
 import {activeVaultAddress, useActiveVaultAddress} from '@/core/active-vault';
+import {FeeRate, PremiumIcon, usePremiumCheck} from '@/components/PremiumNudge';
+import {buyPremiumAndWait} from '@/vault/premium';
 import {useAllowancesOff} from '@/vault/risk';
 import {GateHint} from '@/components/LockNotice';
 import {capability} from '@/vault/capabilities';
@@ -441,8 +443,11 @@ export function TradeScreen() {
   const drafting = useWatchDraft((st) => st.drafting);
   const draftName = useWatchDraft((st) => st.name);
   const endDraft = useWatchDraft((st) => st.end);
-  // A draft is empty by definition — the previously active list's ticks are not this list's.
-  const onList = new Set(drafting ? [] : watch.active?.symbols ?? []);
+  // A draft is empty by definition — the previously active list's ticks are not this list's. A
+  // quiet default on Assets (WBTC, the smart wallet's ETH) is ticked only once picked: the
+  // Overview leaves it off until then, and a tick here has to mean a row there.
+  const watchWallet = useWalletMode(network);
+  const onList = new Set(drafting ? [] : (watch.active?.symbols ?? []).filter((s) => listHas(watch.active, s, watchWallet)));
   /**
    * The first tick is what creates the list.
    *
@@ -455,7 +460,7 @@ export function TradeScreen() {
       watch.add(network, draftName);
       endDraft();
     }
-    toggleFavorite(network, symbol);
+    toggleFavorite(network, symbol, drafting ? false : onList.has(symbol));
   };
   /** What an unnamed list is called: "Assets" for the built-in one, "Watch list #2" for the rest. */
   const listFallback = unnamedListLabel(watch.lists, watch.active, t);
@@ -496,7 +501,7 @@ export function TradeScreen() {
   const importSymbols = (incoming: string[]): number => {
     const want = new Set(incoming.map((x) => x.toUpperCase()));
     // A draft holds nothing yet; the list in front belongs to whatever was open before it.
-    const already = new Set(drafting ? [] : watch.active?.symbols ?? []);
+    const already = new Set(drafting ? [] : onList);
     const hits = assets.filter(
       (a) =>
         !already.has(a.symbol) &&
@@ -508,7 +513,7 @@ export function TradeScreen() {
       watch.add(network, draftName);
       endDraft();
     }
-    hits.forEach((a) => toggleFavorite(network, a.symbol));
+    hits.forEach((a) => toggleFavorite(network, a.symbol, false));
     return hits.length;
   };
   useEffect(() => {
@@ -678,6 +683,7 @@ export function TradeScreen() {
    * locks, allowances, fee float or positions apply; TWAP needs a smart account and is the vault's.
    */
   const walletOn = useWalletMode(network);
+  // Premium halves Bitty's fee on a market trade, a limit order and a TWAP (the vault's; not the wallet's).
   // A locked vault cancels nothing (nor will the orderbook take an off-chain cancel from it): the
   // Cancel stays, dimmed, and says why and when the order runs out on its own.
   const cancelGate = capability('cancelIntentOrder', vaultGate);
@@ -840,6 +846,12 @@ export function TradeScreen() {
   // `intent`, but a new one goes to `placeIntent`, which names it only while it is still open.
   const cowIntent = adapterByName(network, 'CoW Swap');
   const uxIntent = cowIntent ? null : uniswapXAdapter(network);
+  // On already, or bought with this trade from the box over Confirm. A UniswapX limit order (no CoW
+  // on the chain) knows nothing of premium, so neither applies to it.
+  const premiumCheck = usePremiumCheck(tradeVault, network, walletOn);
+  const premiumApplies = mode === 'Market' || !!cowIntent;
+  const premium = {...premiumCheck, buying: premiumCheck.buying && premiumApplies, halved: premiumCheck.on || (premiumCheck.buying && premiumApplies)};
+  const feeRate = premium.on ? PARTNER_FEE / 2 : PARTNER_FEE;
   const intent = cowIntent ?? uxIntent;
   const placeIntent = cowIntent ?? (uxIntent && uniswapXOpen(network, vaultGate.vaultVersion) ? uxIntent : null);
 
@@ -1668,7 +1680,7 @@ export function TradeScreen() {
 
   const openSheet = (side: Side) => {
     setSheetSide(side);
-    if (marketOff && intentable && mode === 'Market') setMode('Limit');
+    if (marketOff && intentable && !tradingOff && mode === 'Market') setMode('Limit');
     setSpendSource('free');
     setStatus('idle');
     setErr(null);
@@ -1885,6 +1897,12 @@ export function TradeScreen() {
   const orderBuys = shownSide === 'buy' ? base : quoteAsset;
   const vaultIntentGate = capability('placeIntentOrder', vaultGate, {buysStablecoin: orderBuys ? orderBuys.kind === 'stable' : undefined});
   const intentGate: typeof vaultIntentGate = walletOn ? {allowed: true} : vaultIntentGate;
+  /**
+   * Every order type off: from 1.1.1 a daily loss limit of $0 refuses limit and TWAP orders as well
+   * as market trades (the vault authorises no off-chain order), so there is no other type to send
+   * the user to. The sheet then says trading is off under every tab, with the limit linked.
+   */
+  const tradingOff = allowanceMarketOff && !walletOn && !vaultIntentGate.allowed && vaultIntentGate.reason === 'market_trade_off';
   const lockedOrder = !walletOn && intentGate.allowed && (vaultGate.lockLevel === 1 || vaultGate.lockLevel === 2);
   // The lock refuses this order: a market one, or one that does not buy a stablecoin.
   const orderLocked = walletOn ? false : mode === 'Market' ? marketLocked : !intentGate.allowed;
@@ -2096,14 +2114,21 @@ export function TradeScreen() {
       }
 
       if (mode === 'Market') {
-        if (withdrawCalls.length) {
-          const {setup, swap} = await buildMarketSell({network, vault, sellToken, buyToken, sellAmount: amount, slippageBps: slippage});
-          const {hash} = await relayVaultMulticall({account: acct, vault, network, calls: [...withdrawCalls, ...setup, swap], stableCoin: feeCoin, pinFee});
-          tx.success(hash);
-        } else {
-          // marketSell bundles any required allowlist setup ahead of the swap; exact-in, works both sides.
-          const {hash} = await marketSell({account: acct, vault, network, sellToken, buyToken, sellAmount: amount, slippageBps: slippage, stableCoin: feeCoin, pinFee});
-          tx.success(hash);
+        // Premium ticked over Confirm: bought in the same transaction, in front of the swap, so the
+        // swap already pays the premium fee.
+        premium.arm();
+        try {
+          if (withdrawCalls.length) {
+            const {setup, swap} = await buildMarketSell({network, vault, sellToken, buyToken, sellAmount: amount, slippageBps: slippage});
+            const {hash} = await relayVaultMulticall({account: acct, vault, network, calls: [...withdrawCalls, ...setup, swap], stableCoin: feeCoin, pinFee});
+            tx.success(hash);
+          } else {
+            // marketSell bundles any required allowlist setup ahead of the swap; exact-in, works both sides.
+            const {hash} = await marketSell({account: acct, vault, network, sellToken, buyToken, sellAmount: amount, slippageBps: slippage, stableCoin: feeCoin, pinFee});
+            tx.success(hash);
+          }
+        } finally {
+          premium.disarm();
         }
       } else {
         if (!placeIntent) throw new Error(t('mobile.trade.cow_unavailable'));
@@ -2141,6 +2166,11 @@ export function TradeScreen() {
 
         // Asked of the chain, not of a Set that empties on restart: an unlimited allowance is
         // already there after the first order, and approving it again costs a relay fee for nothing.
+        // Premium ticked over Confirm, on a CoW order: bought first, on its own, and waited for — the
+        // order is a signature CoW checks against the vault's premium when it is posted.
+        if (premium.buying && cowIntent && premium.coin) {
+          await buyPremiumAndWait({account: acct, vault, network, coin: premium.coin, upgradeVault: !premium.status?.supported});
+        }
         const needApprove = await needsRelayerApproval({vault, network, intentProtocol: orderIntent, token: payToken});
         await prepareIntent({account: acct, vault, network, intentProtocol: orderIntent, tokens: [payToken, buyToken], approveToken: needApprove ? payToken : undefined, stableCoin: feeCoin});
         // Minimum received (what the user wants), in the receive leg's units. Falls back to the
@@ -2646,9 +2676,9 @@ export function TradeScreen() {
   }, [marketable, intentable, twapable, mode, ammKnown]);
   // Off when the read lands (the sheet may already be open on Market): over to Limit.
   useEffect(() => {
-    if (marketOff && intentable && mode === 'Market') setMode('Limit');
+    if (marketOff && intentable && !tradingOff && mode === 'Market') setMode('Limit');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [marketOff, intentable]);
+  }, [marketOff, intentable, tradingOff]);
   // Market spends the vault balance and tops up from the positions by itself, so a named source has
   // no meaning there.
   useEffect(() => {
@@ -2695,7 +2725,7 @@ export function TradeScreen() {
             },
           },
         ])
-      : Alert.alert(t('mobile.trade.market_off_title'), t('mobile.trade.market_off'), [
+      : Alert.alert(t(tradingOff ? 'mobile.trade.trading_off_title' : 'mobile.trade.market_off_title'), t(tradingOff ? 'mobile.trade.trading_off' : 'mobile.trade.market_off'), [
       {text: t('common.cancel'), style: 'cancel'},
       {
         text: t('mobile.vault.market_trade_loss_allowance'),
@@ -2709,6 +2739,25 @@ export function TradeScreen() {
     marketable && marketOff
       ? explainMarketOff()
       : Alert.alert(t('mobile.trade.not_tradable_title'), t('mobile.trade.not_tradable', {token: displaySymbol(baseSym)}));
+
+  // "Trading is off: your Daily loss limit in Risk settings is $0", the limit's name in blue and a
+  // link to its own page, as the Bridge page says it.
+  const goLossLimit = () => {
+    setSheetSide(null);
+    nav.navigate('VaultRiskValue', {field: 'marketTradeDailyLossAllowance'});
+  };
+  const tradingOffLine = () => {
+    const [before, after = ''] = t('mobile.trade.trading_off_line', {limit: '\u0000'}).split('\u0000');
+    return (
+      <Text style={styles.marketOff}>
+        {before}
+        <Text style={styles.link} onPress={goLossLimit} suppressHighlighting>
+          {t('mobile.vault.market_trade_loss_allowance')}
+        </Text>
+        {after}
+      </Text>
+    );
+  };
 
   const pickMode = (next: Mode) => {
     if (next === mode) return;
@@ -3298,7 +3347,9 @@ export function TradeScreen() {
       const isBuy = buysBase(o.sellToken, o.buyToken);
       // Price stated in the quote leg.
       const px0 = isBuy ? sellNum / buyNum : buyNum / sellNum;
-      const px = px0 / (o.kind === 'buy' ? 1 + PARTNER_FEE : 1 - PARTNER_FEE);
+      // A premium vault's order carries half the fee, in its own appData.
+      const orderFee = o.appData && PREMIUM_LIMIT_APP_DATA_HASHES.has(o.appData.toLowerCase()) ? PARTNER_FEE / 2 : PARTNER_FEE;
+      const px = px0 / (o.kind === 'buy' ? 1 + orderFee : 1 - orderFee);
       /**
        * An OPEN row starts expanded; everything else starts shut.
        *
@@ -3853,7 +3904,7 @@ export function TradeScreen() {
               {MODES.map((m) => (
                 <Pressable
                   key={m.key}
-                  style={[styles.segBtn, m.key === 'Market' && marketOff && styles.dim]}
+                  style={[styles.segBtn, ((m.key === 'Market' && marketOff) || tradingOff) && styles.dim]}
                   onPress={() => pickMode(m.key)}>
                   <Text style={[styles.segText, mode === m.key && styles.segTextOn]}>{m.label}</Text>
                 </Pressable>
@@ -3868,8 +3919,11 @@ export function TradeScreen() {
                 </View>
               ) : null}
             </View>
-            {/* Off by the owner's $0 allowance. A lock says so on the confirm button instead. */}
-            {mode === 'Market' && marketOff && !marketLocked ? (
+            {/* Off by the owner's $0 allowance. A lock says so on the confirm button instead. With
+                every order type off (1.1.1 on), the same line stands under every tab. */}
+            {tradingOff && !marketLocked ? (
+              tradingOffLine()
+            ) : mode === 'Market' && marketOff && !marketLocked ? (
               <Pressable onPress={explainMarketOff} hitSlop={6}>
                 <Text style={styles.marketOff}>{t('mobile.trade.market_off_line')}</Text>
               </Pressable>
@@ -4043,19 +4097,26 @@ export function TradeScreen() {
             {(() => {
               const quoteNotional =
                 (shownSide === 'buy' ? Number(amount) : Number(receiveInput)) || 0;
-              const fee = quoteNotional * PARTNER_FEE;
+              const fee = quoteNotional * (premium.halved ? PARTNER_FEE / 2 : PARTNER_FEE);
               return (
-                <View style={[styles.quoteLine, styles.feeLine]}>
-                  <Text style={styles.quoteLabel}>
-                    {t('mobile.trade.bitty_fee')}{' '}
-                    <Text style={styles.quoteValue}>{(PARTNER_FEE * 100).toFixed(1)}%</Text>
-                  </Text>
-                  {fee > 0 ? (
-                    <Text style={styles.quoteValue}>
-                      {fmtFee(fee)} {displaySymbol(quoteSym)}
-                    </Text>
-                  ) : null}
-                </View>
+                <>
+                  <View style={[styles.quoteLine, styles.feeLine]}>
+                    {/* The fee, then the crown that buys premium with this trade (or the crown in place of
+                        the label, once premium is on). */}
+                    <View style={styles.feeLead}>
+                      <Text style={styles.quoteLabel}>
+                        {premium.on ? <PremiumIcon /> : t('mobile.trade.bitty_fee')}{' '}
+                        <FeeRate style={styles.quoteValue} full={`${(PARTNER_FEE * 100).toFixed(1)}%`} half={`${((PARTNER_FEE / 2) * 100).toFixed(1)}%`} halved={premium.halved} />
+                      </Text>
+                      {premiumApplies ? premiumCheck.element : null}
+                    </View>
+                    {fee > 0 ? (
+                      <Text style={styles.quoteValue}>
+                        {fmtFee(fee)} {displaySymbol(quoteSym)}
+                      </Text>
+                    ) : null}
+                  </View>
+                </>
               );
             })()}
 
@@ -4071,7 +4132,7 @@ export function TradeScreen() {
               free={walletOn ? mode !== 'Market' : feeFree}
               locked={orderLocked}
             />
-            {mode !== 'Market' && !orderLocked ? <GateHint gate={intentGate} /> : null}
+            {mode !== 'Market' && !orderLocked && !tradingOff ? <GateHint gate={intentGate} /> : null}
             {mode === 'Market' && marketLocked && !marketOff ? <GateHint gate={marketGate} /> : null}
             {mode !== 'Market' && lockedOrder ? (
               <Text style={styles.marketOff}>{t('mobile.vault.lock_order_no_cancel')}</Text>
@@ -4222,6 +4283,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   segText: {color: c.subtext, fontSize: 15, fontWeight: '600'},
   segTextOn: {color: c.text, fontWeight: '700'},
   marketOff: {color: c.warning, fontSize: 13, lineHeight: 19},
+  link: {color: c.accent, fontWeight: '600'},
   // web-style inline field: left label + right value + token adornment
   field: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: c.input, borderRadius: 12, paddingHorizontal: 14, height: 52},
   fieldLabel: {color: c.subtext, fontSize: 12, fontWeight: '600'},
@@ -4245,6 +4307,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   quoteLine: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10},
   // The Bitty-fee line sits just above the confirm button; a little breathing room on each side.
   feeLine: {paddingHorizontal: 4, marginTop: 2, marginBottom: 2},
+  feeLead: {flexDirection: 'row', alignItems: 'center', flexShrink: 1},
   // A line whose value sits with its label rather than in the right-hand column.
   quoteLineTight: {justifyContent: 'flex-start'},
   quoteLabel: {color: c.subtext, fontSize: 13},

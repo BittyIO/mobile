@@ -1,5 +1,5 @@
 import {displayAddress, parseAddress} from '@/core/address';
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View} from 'react-native';
 import {ScanButton} from '@/components/ScanIcon';
 import {QrScanner} from '@/components/QrScanner';
@@ -14,7 +14,7 @@ import {useRecipientPick} from '@/core/recipient-pick';
 import {useRecipientName, useRecipientNames} from '@/core/recipient-names';
 import {TokenIcon} from '@/components/TokenIcon';
 import {ClearBtn} from '@/components/ClearBtn';
-import {useNavigation} from '@react-navigation/native';
+import {useFocusEffect, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
 import Svg, {Circle, Path} from 'react-native-svg';
@@ -29,7 +29,7 @@ import {useVaultPositions} from '@/vault/useVaultPositions';
 import {balanceOfSymbol} from '@/vault/read';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {fetchWhitelist, sendToWhitelisted, sendWithWhitelist, type WhitelistedRecipient} from '@/vault/payments';
-import {getRiskConfig, RISK_BOUNDS, useAllowancesOff} from '@/vault/risk';
+import {getRiskConfig, readSentToday, RISK_BOUNDS, useAllowancesOff} from '@/vault/risk';
 import {NO_LIMIT} from '@/vault/capabilities';
 import {useCustomTokens} from '@/vault/custom-tokens';
 import {WHITELIST_STATUS} from '@/core/abi';
@@ -170,17 +170,30 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
    * The vault refuses more (`PaymentExceedsRiskCap`) and nothing here said so — a vault holding
    * $11,705 offered a Max of all of it, and the send failed at the signature with a revert nobody
    * could read. Before activation, or when the read fails, it is the contract's ceiling, which no
-   * vault's own allowance is above. What was already sent today is not readable from the vault, so
-   * a second send the same day can still be refused; the vault's own message says why then.
+   * vault's own allowance is above. What was already sent today is taken off it ({sentToday}).
    */
   const [allowance, setAllowance] = useState<number>(Number(RISK_BOUNDS.sendDailyAllowance.max));
   // No limit (vault 1.1.1 on, where a new vault starts): a plain send takes any asset, any amount.
   const [unlimited, setUnlimited] = useState(false);
   // The wait before a saved payee is one, said under "Save to payees".
   const [timelock, setTimelock] = useState<bigint | null>(null);
-  // Send to anyone: the vault's own daily limit, said under the address ("$500 per 24 hours"). None
-  // until it is read, and none with no limit.
-  const [limitText, setLimitText] = useState<string | null>(null);
+  // Send to anyone: the vault's own daily limit, said under the address ("$500 per 24 hours", or
+  // "$320 left of $500 · resets 14:05" once some of it is used). None until it is read, and none
+  // with no limit.
+  const [limit, setLimit] = useState<bigint | null>(null);
+  // What plain sends have used of it in the vault's current 24 hours, read again on every return
+  // to the page so a send just made is counted.
+  const [sentToday, setSentToday] = useState<{usd: number; resetsAt: number | null} | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      if (!vault) return setSentToday(null);
+      let live = true;
+      readSentToday(vault, network).then((r) => live && setSentToday(r));
+      return () => {
+        live = false;
+      };
+    }, [vault, network]),
+  );
   useEffect(() => {
     if (!vault) return;
     let live = true;
@@ -188,9 +201,7 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
       if (live) setAllowance(Number(r.read ? r.sendDailyAllowance : RISK_BOUNDS.sendDailyAllowance.max));
       if (live) setUnlimited(r.read && r.sendDailyAllowance === NO_LIMIT);
       if (live && r.read) setTimelock(r.timelock);
-      if (live) setLimitText(r.read && r.sendDailyAllowance !== NO_LIMIT && r.sendDailyAllowance > 0n
-        ? t('mobile.payments.max_send_daily', {value: fmtAllowance(r.sendDailyAllowance, t)})
-        : null);
+      if (live) setLimit(r.read && r.sendDailyAllowance !== NO_LIMIT && r.sendDailyAllowance > 0n ? r.sendDailyAllowance : null);
     });
     return () => {
       live = false;
@@ -508,7 +519,21 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
     : undefined;
   // A plain send carries only stablecoins, each counted at a dollar, as the vault meters them.
   const plainTotal = recipient.lines.reduce((n, l) => n + (plain(l.sym) ? Number(l.amount) || 0 : 0), 0);
-  const overPlain = !unlimited && allowance > 0 && plainTotal > allowance;
+  // What is left of the allowance today, cents down: the vault refuses a send over it.
+  const used = sentToday?.resetsAt && sentToday.resetsAt > Date.now() / 1000 ? sentToday.usd : 0;
+  const left = Math.max(0, Math.floor((allowance - used) * 100) / 100);
+  const leftText = `$${left.toLocaleString(undefined, {maximumFractionDigits: 2})}`;
+  const limitText =
+    limit == null
+      ? null
+      : used > 0
+        ? t('mobile.payments.max_send_left', {
+            left: leftText,
+            value: fmtAllowance(limit, t),
+            time: new Date(sentToday!.resetsAt! * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}),
+          })
+        : t('mobile.payments.max_send_daily', {value: fmtAllowance(limit, t)});
+  const overPlain = !unlimited && allowance > 0 && plainTotal > left;
   // With plain sends off, every funded card goes as a whitelisted payment — and so does one over the
   // allowance to a saved recipient that is payable, since the address book is not metered by it.
   const viaBook =
@@ -748,7 +773,11 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
         {lockedSends ? (
           <Text style={bookBlocked ? styles.err : styles.hint}>{t('mobile.vault.lock_send_book_only')}</Text>
         ) : sendsOff ? null : overAllowance ? (
-          <Text style={styles.err}>{t('mobile.payments.over_send_allowance', {value: `$${allowance.toLocaleString()}`})}</Text>
+          <Text style={styles.err}>
+            {used > 0
+              ? t('mobile.payments.over_send_left', {left: leftText, value: `$${allowance.toLocaleString()}`})
+              : t('mobile.payments.over_send_allowance', {value: `$${allowance.toLocaleString()}`})}
+          </Text>
         ) : bookOnly.length > 0 ? (
           <Text style={bookBlocked ? styles.err : styles.hint}>
             {t('mobile.payments.whitelisted_only', {tokens: bookOnly.join(', ')})}

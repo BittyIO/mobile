@@ -130,6 +130,8 @@ type ConfirmProps = {
    * first write activates it) and the vault pays.
    */
   activationFee?: number;
+  /** At the top left, across from the network fee: what else rides on this confirm (Bitty Premium). */
+  left?: React.ReactNode;
   /** The network fee at the top right, in dollars, when the caller has already priced it. */
   networkFeeUsd?: number;
   /**
@@ -152,6 +154,7 @@ function PlainConfirmButton({
   color,
   style,
   gas,
+  left,
   fee = true,
   free,
   activationFee,
@@ -214,7 +217,7 @@ function PlainConfirmButton({
         <ActivationFees gas={gas ?? TYPICAL_RELAY_GAS} label={t('mobile.fees.activation_label')} />
       ) : (
       <View style={styles.feeRow}>
-        <View />
+        {left ?? <View />}
         {activation !== null ? <NetworkFee gas={(gas ?? TYPICAL_RELAY_GAS) + ACTIVATION_GAS} usd={activation} /> : showFee ? <NetworkFee gas={gas} free={free} usd={networkFeeUsd} /> : null}
       </View>
       )}

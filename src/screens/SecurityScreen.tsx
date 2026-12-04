@@ -18,7 +18,6 @@ import {isPhraseVerified} from '@/wallet/phrase-backup';
 import {listPhrases} from '@/wallet/keyring';
 import {useRotationOn} from '@/wallet/rotation-store';
 import {useVaults} from '@/core/vault-store';
-import {useVaultVersionRow} from '@/components/useVaultVersionRow';
 
 /**
  * Security — three groups of rows, each opening what it names: the timelock, the
@@ -48,8 +47,6 @@ export function SecurityScreen() {
   // An imported private key has no one-time keys of a phrase to hand the vault on to.
   const isImportedKey = useVaults((s) => !!s.vaults.find((v) => v.index === s.activeIndex)?.imported);
   const quantumOn = useRotationOn(network, vault);
-  // The Upgrade row answers with the vault's version, "1.0.5 → 1.0.6" when one is waiting.
-  const version = useVaultVersionRow();
 
   // The lock state answers the Vault lock row: the shared gate, read again on focus and whenever a
   // write settles — the row's own page changes it.
@@ -69,14 +66,11 @@ export function SecurityScreen() {
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical contentInsetAdjustmentBehavior="automatic" style={styles.container} contentContainerStyle={styles.body}>
-      {/* What the vault may touch and pay, and the contract it runs. */}
+      {/* What the vault may touch and pay. Its contract's version is on Settings, after Security. */}
       <SettingsGroup>
         <SettingsRow icon="allowlist" title={t('mobile.settings.allow_list')} onPress={() => nav.navigate('VaultAssets')} />
-        <SettingsRow icon="whitelist" title={t('mobile.settings.whitelisted_addresses')} onPress={() => nav.navigate('VaultWhitelist')} />
         {/* No Guard row: the Overview's Guard button opens the same page, one tap from home. */}
-        {/* The vault's version and its auto-upgrade switches, the vault's and each protocol's. */}
-        {/* The vault's CONTRACT, said as such now that Settings also shows the app's own version. */}
-        <SettingsRow icon="upgrade" title={t('mobile.settings.contract_upgrade')} value={version.value} onPress={() => nav.navigate('VaultUpgrade')} last />
+        <SettingsRow icon="whitelist" title={t('mobile.settings.whitelisted_addresses')} onPress={() => nav.navigate('VaultWhitelist')} last />
       </SettingsGroup>
       {/* Who else may act for it, and handing it to another key. */}
       <SettingsGroup>

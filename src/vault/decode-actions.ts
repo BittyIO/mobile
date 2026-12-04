@@ -80,6 +80,8 @@ const VAULT_ABI = parseAbi([
   'function renounceOwnership()',
   'function useBittyAllowList(bool use)',
   'function updateRisk((uint256 timelock, uint256 sendDailyAllowance, uint256 marketTradeDailyLossAllowance) riskSettings)',
+  // Vault 1.3.0: a year of Bitty Premium.
+  'function buyPremium(address asset)',
   'function emergencyLock()',
   'function unlock()',
   'function foreverLock(uint256 escapeRecipientId)',

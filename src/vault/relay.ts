@@ -9,6 +9,8 @@
  * Failure surfaces as a thrown error the UI shows — a declined signature or relay means the op can't
  * proceed and the user is told why.
  */
+import {takePremiumRider} from './premium-rider';
+import {announcePremiumPurchase, buysPremium} from './premium-announce';
 import {Alert} from 'react-native';
 import {decodeFunctionData, encodeFunctionData, type Abi, type Address, type Hex, type PublicClient} from 'viem';
 import type {Signer} from '@/wallet/signer';
@@ -722,8 +724,10 @@ export async function relayVaultWrite(opts: {
    */
   upgradeVault?: boolean;
 }): Promise<RelayResult> {
-  const datas = await wrapNativeFirst(opts.network, opts.vault, [encodeCall({abi: opts.abi, functionName: opts.functionName, args: opts.args})]);
-  return relayEncoded({
+  const rider = takePremiumRider(opts.vault, opts.network);
+  const own = [encodeCall({abi: opts.abi, functionName: opts.functionName, args: opts.args})];
+  const datas = await wrapNativeFirst(opts.network, opts.vault, rider ? [...rider.calls, ...own] : own);
+  return announcingPremium(datas, opts.network, opts.vault, relayEncoded({
     account: opts.account,
     vault: opts.vault,
     network: opts.network,
@@ -733,8 +737,15 @@ export async function relayVaultWrite(opts: {
     pinFee: opts.pinFee,
     noRotate: opts.noRotate,
     uses: opts.uses,
-    upgradeVault: opts.upgradeVault,
-  });
+    upgradeVault: opts.upgradeVault || !!rider?.upgrade,
+  }));
+}
+
+/** A write that bought premium tells the server, so the owner's other vaults get it at once. */
+async function announcingPremium(datas: readonly Hex[], network: Network, vault: Address, sent: Promise<RelayResult>): Promise<RelayResult> {
+  const r = await sent;
+  if (buysPremium(datas)) announcePremiumPurchase(network, vault, r.hash);
+  return r;
 }
 
 /**
@@ -757,8 +768,10 @@ export async function relayVaultMulticall(opts: {
   /** See {relayVaultWrite}. */
   upgradeVault?: boolean;
 }): Promise<RelayResult> {
-  const datas = await wrapNativeFirst(opts.network, opts.vault, opts.calls.map(encodeCall));
-  return relayEncoded({
+  const rider = takePremiumRider(opts.vault, opts.network);
+  const own = opts.calls.map(encodeCall);
+  const datas = await wrapNativeFirst(opts.network, opts.vault, rider ? [...rider.calls, ...own] : own);
+  return announcingPremium(datas, opts.network, opts.vault, relayEncoded({
     account: opts.account,
     vault: opts.vault,
     network: opts.network,
@@ -768,6 +781,6 @@ export async function relayVaultMulticall(opts: {
     pinFee: opts.pinFee,
     noRotate: opts.noRotate,
     uses: opts.uses,
-    upgradeVault: opts.upgradeVault,
-  });
+    upgradeVault: opts.upgradeVault || !!rider?.upgrade,
+  }));
 }

@@ -10,7 +10,7 @@
 import type {Address, Hex} from 'viem';
 import type {Network} from '@/core/chain';
 import {knownAssets} from '@/core/assets';
-import {FEE_RECIPIENTS, buildTwapAppData, cowApiBase, orderSignerSig} from '@/core/cow';
+import {COW_PARTNER_FEE_BPS, FEE_RECIPIENTS, PREMIUM_COW_PARTNER_FEE_BPS, buildTwapAppData, cowApiBase, orderSignerSig} from '@/core/cow';
 import {submitForwardRequest} from './relay';
 import {submitActivation} from './activate';
 import {postLimitOrder} from './limit';
@@ -33,10 +33,13 @@ const big = (v: unknown) => BigInt(str(v));
  * schedule was signed).
  */
 async function twapAppData(network: Network, startTime: bigint): Promise<Hex> {
+  // Each recipient at the full fee and at a premium vault's half.
   for (const recipient of FEE_RECIPIENTS) {
-    const {hash} = buildTwapAppData(startTime, recipient);
-    const res = await fetch(`${cowApiBase(network)}/app_data/${hash}`).catch(() => null);
-    if (res?.ok) return hash;
+    for (const bps of [COW_PARTNER_FEE_BPS, PREMIUM_COW_PARTNER_FEE_BPS]) {
+      const {hash} = buildTwapAppData(startTime, recipient, bps);
+      const res = await fetch(`${cowApiBase(network)}/app_data/${hash}`).catch(() => null);
+      if (res?.ok) return hash;
+    }
   }
   throw new Error("Could not find this schedule's fee document on CoW. Place the TWAP again.");
 }

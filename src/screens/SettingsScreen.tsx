@@ -14,6 +14,8 @@ import {useCurrency, useDisplayCurrency, CURRENCIES, currencyLabel, type Currenc
 import Svg, {Circle, Path, Rect} from 'react-native-svg';
 import {useAppearance, APPEARANCES, useColors, useStyles, type Colors} from '@/theme';
 import {SettingsRow as Row, makeSettingsStyles} from '@/components/SettingsRow';
+import {usePremium} from '@/components/usePremium';
+import {useActiveVaultAddress} from '@/core/active-vault';
 import {APP_VERSION} from '@/core/app-version';
 import {fetchUpdateInfo, isNewer, promptUpdate} from '@/core/app-update';
 import {LegalSheet} from '@/components/LegalSheet';
@@ -65,7 +67,14 @@ export function SettingsScreen() {
   const headerHeight = useTransparentHeaderInset();
   const tabBarHeight = useBottomTabBarHeight();
   const styles = useStyles(makeStyles);
-  const walletOn = useWalletMode(useNetwork((s) => s.network));
+  const network = useNetwork((s) => s.network);
+  const walletOn = useWalletMode(network);
+  const vault = useActiveVaultAddress(network);
+  const premium = usePremium(walletOn ? null : vault, network);
+  // Premium is the owner's: bought on any network, it reads On here too. Greyed and closed only
+  // where this network has no premium at all and none was bought elsewhere.
+  const premiumHere = premium.on || !!premium.account || !!premium.status?.offered;
+  const premiumValue = premium.account ? t('mobile.premium.on') : premium.status ? t('mobile.premium.off') : undefined;
   const {appearance, setAppearance} = useAppearance();
   const c = useColors();
 
@@ -116,6 +125,18 @@ export function SettingsScreen() {
       automaticallyAdjustContentInsets={false}>
       {/* The vault's own settings. None in wallet mode: a wallet pays its own fee in the chain's coin
           and has no guard, so neither page has anything to say about it. */}
+      {/* Bitty Premium first, a section of its own: what the vault pays Bitty, halved for a year. */}
+      {walletOn ? null : (
+        <View style={[styles.group, !premiumHere && styles.off]}>
+          <Row
+            icon="premium"
+            title={t('mobile.premium.title')}
+            value={premiumHere ? premiumValue : t('mobile.premium.unavailable')}
+            onPress={premiumHere ? () => nav.navigate('Premium') : undefined}
+            last
+          />
+        </View>
+      )}
       {walletOn ? null : (
       <View style={styles.group}>
         {/* One row for the whole subject: which coins a fee may be billed to, and the float
@@ -127,9 +148,10 @@ export function SettingsScreen() {
             both already pushed the same screen, and splitting it only asked the user to decide
             which half they wanted before they could see either. The row now carries the page's
             own title, so the label they tap is the heading they land on. */}
-        {/* The vault's version lives under Security › Upgrade now, beside the switches that keep it
-            current. */}
-        <Row icon="security" title={t('mobile.app.security')} onPress={() => nav.navigate('VaultSecurity')} last />
+        <Row icon="security" title={t('mobile.app.security')} onPress={() => nav.navigate('VaultSecurity')} />
+        {/* The smart contracts' versions — the vault's and each protocol adapter's — and their
+            auto-upgrade switches, after Security. No number on the row: there is more than one. */}
+        <Row icon="upgrade" title={t('mobile.settings.contract_upgrade')} onPress={() => nav.navigate('VaultUpgrade')} last />
       </View>
       )}
 
@@ -192,6 +214,7 @@ export function SettingsScreen() {
 
 // The row and group styles live with the row itself; these are what only this page uses.
 const makeStyles = (c: Colors) => StyleSheet.create({
+  off: {opacity: 0.45},
   ...makeSettingsStyles(c),
   flex: {flex: 1, backgroundColor: c.bg},
   // paddingBottom is set inline from the tab bar's height; see the ScrollView.

@@ -1,4 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
+import type {Address} from 'viem';
 import {useWallet} from '@/wallet/store';
 import {useNetwork} from '@/core/network-store';
 import type {Network} from '@/core/chain';
@@ -47,6 +48,8 @@ export function useVaultVersionRow(): {
   reload: () => void;
   /** Mount this in the settings page: it is the confirmation the upgrade goes through. */
   sheet: React.ReactNode;
+  /** The upgrade on offer that this app can run, for Upgrade all; null when none or one is in flight. */
+  target: {newImpl: Address; from: string | null; to: string | null} | null;
 } {
   const {t} = useT();
   const getSigner = useWallet((s) => s.signer);
@@ -199,8 +202,9 @@ export function useVaultVersionRow(): {
 
   // Upgrading: the row says so and does nothing. Tapping it again would submit a second
   // upgrade to the same implementation.
-  if (working) return {value: t('mobile.settings.vault_upgrading'), upgradeable: false, confirming: true, checking: false, onPress, reload: load, sheet};
-  if (!up) return {upgradeable: false, confirming: false, checking, onPress, reload: load, sheet};
+  if (working) return {value: t('mobile.settings.vault_upgrading'), upgradeable: false, confirming: true, checking: false, onPress, reload: load, sheet, target: null};
+  if (!up) return {upgradeable: false, confirming: false, checking, onPress, reload: load, sheet, target: null};
+  const target = upgradeable && up.latest ? {newImpl: up.latest, from: up.currentVersion, to: up.latestVersion} : null;
   // Before activation the vault will be born on the guard's latest build, so that is its version.
   const shown = up.currentVersion ?? (!up.current ? up.latestVersion : null);
   const value = up.available && up.latestVersion ? `${shown ?? '?'} → ${up.latestVersion}` : shown ?? t('vault.upgrade_version_unknown');
@@ -227,5 +231,5 @@ export function useVaultVersionRow(): {
         : up.latestVersion
           ? t('mobile.settings.vault_no_new_version')
           : undefined;
-  return {value, sub, upgradeable, confirming: false, checking, onPress, reload: load, sheet};
+  return {value, sub, upgradeable, confirming: false, checking, onPress, reload: load, sheet, target};
 }

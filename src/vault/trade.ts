@@ -152,13 +152,14 @@ export async function quotePreview(o: {
     const amm = ammAdapters(o.network)[0];
     if (amm && (await ammSpeaksUniversal(amm, o.network))) {
       const amountIn = parseUnits(o.amount, sell.decimals);
+      // A preview: a service that did not answer shows no estimate, as no route does.
       const q = await fetchUniversalRoute({
         network: o.network,
         tokenIn: o.sellToken,
         tokenOut: o.buyToken,
         amountIn,
         slippageBps: o.slippageBps,
-      });
+      }).catch(() => null);
       if (!q) return null;
       return {fee: 0, est: formatUnits(q.receive, buy.decimals), guard: formatUnits(q.minReceive, buy.decimals)};
     }

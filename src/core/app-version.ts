@@ -29,6 +29,17 @@ const majorMinor = (v: string): [number, number] => {
  * runs vault 1.0.x (any patch) but not 1.1.0 or 2.0.0; app 1.1.0 runs both 1.0.x and 1.1.x.
  * The web's /api/ethereum/vaults/upgrade-target holds upgrades to the same rule.
  */
+/**
+ * Whether this app is a minor (or major) release ahead of the smart wallet: app 1.3.x on a 1.2.x
+ * smart wallet, not app 1.2.1 on 1.2.0. A patch adds nothing the app relies on, so only a newer
+ * minor is worth asking the owner to upgrade for (the Overview's upgrade card).
+ */
+export function appAheadOfVault(vaultVersion: string): boolean {
+  const [am, an] = majorMinor(APP_VERSION);
+  const [vm, vn] = majorMinor(vaultVersion);
+  return am > vm || (am === vm && an > vn);
+}
+
 export function vaultNeedsNewerApp(vaultVersion: string): boolean {
   const [am, an] = majorMinor(APP_VERSION);
   const [vm, vn] = majorMinor(vaultVersion);

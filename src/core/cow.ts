@@ -132,6 +132,8 @@ export const TWAP_TUPLE: AbiParameter = {
 // clone ({cowFeeRecipient}) rather than assumed: the 1.0.0 adapter pays the fee Safe, and 1.0.1 the
 // fee Safe's vault — and a vault may sit on either.
 const FEE_SAFE = '0x5837C8F4963F694C59e53445C070acb266187bF1';
+export const COW_PARTNER_FEE_BPS = 20; // 0.2%
+export const PREMIUM_COW_PARTNER_FEE_BPS = 10; // a premium vault's, from adapter 1.1.0
 const FEE_VAULT = '0xF0E7f6998B362BD15CF819C7EBfcaCe8865FECA0';
 const defaultRecipient = () => FEE_SAFE;
 
@@ -154,6 +156,7 @@ const COW_FEE_ABI = parseAbi([
   'function getClone(address protocol) view returns (address)',
   'function PARTNER_FEE_RECIPIENT() view returns (address)',
   'function protocolVersion() view returns (uint256)',
+  'function isPremium() view returns (bool)',
 ]);
 
 /** The build of the CoW code that will check the vault's orders (its clone, else the adapter). */
@@ -185,10 +188,13 @@ export async function cowAdapterFor(network: Network, vault: Address, intentProt
   return /^0x0+$/.test(clone) ? intentProtocol : clone;
 }
 
-export function buildLimitAppData(recipient: string = defaultRecipient()): {hash: `0x${string}`; fullAppData: string} {
+export function buildLimitAppData(
+  recipient: string = defaultRecipient(),
+  bps: number = COW_PARTNER_FEE_BPS,
+): {hash: `0x${string}`; fullAppData: string} {
   const fullAppData =
     '{"appCode":"BittyVault",' +
-    `"metadata":{"partnerFee":{"bps":20,"recipient":"${recipient}"}},` +
+    `"metadata":{"partnerFee":{"bps":${bps},"recipient":"${recipient}"}},` +
     '"version":"1.3.0"}';
   return {hash: keccak256(stringToHex(fullAppData)), fullAppData};
 }
@@ -198,7 +204,12 @@ export function buildLimitAppData(recipient: string = defaultRecipient()): {hash
  * so this is how history tells the two apart whichever adapter placed the order.
  */
 export const LIMIT_APP_DATA_HASHES = new Set(
-  [FEE_SAFE, FEE_VAULT].map((r) => buildLimitAppData(r).hash.toLowerCase()),
+  [FEE_SAFE, FEE_VAULT].flatMap((r) => [COW_PARTNER_FEE_BPS, PREMIUM_COW_PARTNER_FEE_BPS].map((b) => buildLimitAppData(r, b).hash.toLowerCase())),
+);
+
+/** The plain limit-order appData a premium vault's orders carry: their fee is half. */
+export const PREMIUM_LIMIT_APP_DATA_HASHES = new Set(
+  [FEE_SAFE, FEE_VAULT].map((r) => buildLimitAppData(r, PREMIUM_COW_PARTNER_FEE_BPS).hash.toLowerCase()),
 );
 
 // A TWAP's appData is salted by its start time (the on-chain block timestamp), carried in an
@@ -206,12 +217,26 @@ export const LIMIT_APP_DATA_HASHES = new Set(
 export function buildTwapAppData(
   salt: bigint,
   recipient: string = defaultRecipient(),
+  bps: number = COW_PARTNER_FEE_BPS,
 ): {hash: `0x${string}`; fullAppData: string} {
   const fullAppData =
     `{"appCode":"BittyVault","environment":"${salt.toString()}",` +
-    `"metadata":{"partnerFee":{"bps":20,"recipient":"${recipient}"}},` +
+    `"metadata":{"partnerFee":{"bps":${bps},"recipient":"${recipient}"}},` +
     '"version":"1.3.0"}';
   return {hash: keccak256(stringToHex(fullAppData)), fullAppData};
 }
 
-export const COW_PARTNER_FEE_BPS = 20; // 0.2%
+/**
+ * The partner fee the vault's CoW code will require of its next order: half for a premium vault on
+ * adapter 1.1.0+, which reads the vault's premium live when the order is checked. An older build
+ * knows nothing of premium and keeps the full fee.
+ */
+export async function cowFeeBps(network: Network, vault: Address, intentProtocol: Address): Promise<number> {
+  const [version, premium] = await Promise.all([
+    cowAdapterVersion(network, vault, intentProtocol).catch(() => 0n),
+    publicClientFor(network)
+      .readContract({address: vault, abi: COW_FEE_ABI, functionName: 'isPremium'})
+      .catch(() => false),
+  ]);
+  return premium && version >= 1_001_000n ? PREMIUM_COW_PARTNER_FEE_BPS : COW_PARTNER_FEE_BPS;
+}

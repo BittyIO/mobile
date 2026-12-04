@@ -45,10 +45,13 @@ export function riskZeroHintKey(field: RiskField, bridges = false): string | nul
 const HOUR = 3600n;
 const DAY = 86400n;
 
-/** A timelock as a person would say it: none, whole days when it is days, otherwise hours. */
+/** A timelock as a person would say it: none, whole days when it is days, minutes under an hour, otherwise hours. */
 export function fmtDuration(s: bigint, t: T): string {
   if (s === 0n) return t('vault.none');
+  if (s === DAY) return t('mobile.vault.duration_day');
   if (s % DAY === 0n) return t('mobile.vault.duration_days', {n: Number(s / DAY)});
+  if (s === 60n) return t('mobile.vault.duration_minute');
+  if (s < HOUR && s % 60n === 0n) return t('mobile.vault.duration_minutes', {n: Number(s / 60n)});
   const h = Number(s) / Number(HOUR);
   return t('mobile.vault.duration_hours', {n: Number.isInteger(h) ? h : Number(h.toFixed(2))});
 }

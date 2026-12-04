@@ -15,7 +15,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 SCHEME=Bitty
-BUNDLE_ID=io.bitty.wallet
+BUNDLE_ID=io.bitty.vault
 DERIVED=ios/build/release
 APP="$DERIVED/Build/Products/Release-iphoneos/$SCHEME.app"
 
@@ -40,7 +40,7 @@ fi
 # -allowProvisioningUpdates lets xcodebuild create and renew the signing profile itself, which the
 # Run button in Xcode has always done and the command line will not do unless asked. The team here
 # is a personal one, and its profiles last SEVEN DAYS — so without this the build works for a week
-# and then stops with "No profiles for 'io.bitty.wallet' were found", which looks like a project
+# and then stops with "No profiles for 'io.bitty.vault' were found", which looks like a project
 # misconfiguration and is really just the clock. Nothing is signed differently; Xcode is simply
 # allowed to fetch what it already would.
 echo "==> Building $SCHEME (Release) for $UDID"

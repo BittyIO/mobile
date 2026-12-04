@@ -55,9 +55,11 @@ import {runningVaultVersion} from '@/vault/vault-abi';
 import {useActiveAccount} from '@/core/account-mode';
 import {usdValue} from '@/core/prices';
 import {bridgeFromWallet, walletBridgeCost} from '@/wallet/bridge';
+import {FeeRate, PremiumIcon, usePremiumCheck} from '@/components/PremiumNudge';
 import {recordSent} from '@/wallet/sent-log';
 import {
   BRIDGE_FEE_BPS,
+  PREMIUM_BRIDGE_FEE_BPS,
   BRIDGE_PROTOCOL_NAME,
   BRIDGE_SINCE,
   BridgeQuoteError,
@@ -112,6 +114,11 @@ export function BridgeScreen() {
   const walletOn = active.kind === 'wallet';
   const activeVault = useActiveVaultAddress(network);
   const vault = walletOn ? null : activeVault;
+  // Premium halves Bitty's fee on a bridge (the vault's own; the wallet has none).
+  // Premium halves Bitty's fee on a bridge (the vault's own; the wallet has none): on already, or
+  // bought with this bridge from the box over Confirm.
+  const premium = usePremiumCheck(vault, network, walletOn);
+  const feeBps = premium.halved ? PREMIUM_BRIDGE_FEE_BPS : BRIDGE_FEE_BPS;
   const owner = useWallet((s) => s.address);
   const getSigner = useWallet((s) => s.signer);
   const assets = useAssetCatalog(network);
@@ -649,7 +656,7 @@ export function BridgeScreen() {
     setQuoting(true);
     const timer = setTimeout(() => {
       // Only the owner's own vault over there takes the origin owner; someone else is paid as named.
-      quoteBridge(network, route, raw, quoteTo, walletOn || dest.kind !== 'mine' ? zeroAddress : bridgeOriginOwner(network, route.to, owner as Address))
+      quoteBridge(network, route, raw, quoteTo, walletOn || dest.kind !== 'mine' ? zeroAddress : bridgeOriginOwner(network, route.to, owner as Address), feeBps)
         .then((q) => live && setQuote(q))
         .catch((e) => live && setQuoteErr(e instanceof BridgeQuoteError ? e : new BridgeQuoteError('quote_failed')))
         .finally(() => live && setQuoting(false));
@@ -660,7 +667,7 @@ export function BridgeScreen() {
       setQuoting(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [route, recipient, raw, network, quoteNonce, planKey, dest.kind, assetBad]);
+  }, [route, recipient, raw, network, quoteNonce, planKey, dest.kind, assetBad, feeBps]);
 
   // To leads: nudge the From amount by what the quote fell short or over, until it lands on the
   // typed amount. The fee hardly moves with the amount, so one or two steps settle it.
@@ -741,7 +748,8 @@ export function BridgeScreen() {
       const target: BridgeDest | undefined =
         dest.kind === 'address' && typed ? {kind: 'address', recipient: typed} : dest.kind === 'payee' && payee ? {kind: 'payee', id: payee.id} : undefined;
       if (dest.kind !== 'mine' && !target) return;
-      const hash = await bridgeFromVault({account, vault, network, adapter: bi.adapter, route, quote, stableCoin: bill.coin, pinFee: bill.pin, upgradeVault, withdrawals, dest: target});
+      premium.arm();
+      const hash = await bridgeFromVault({account, vault, network, adapter: bi.adapter, route, quote, stableCoin: bill.coin, pinFee: bill.pin, upgradeVault, withdrawals, dest: target}).finally(premium.disarm);
       tx.success(hash);
       setAmount('');
       resetFunding();
@@ -1123,9 +1131,15 @@ export function BridgeScreen() {
               <ProtocolChip name={BRIDGE_PROTOCOL_NAME} size={16} />
             </View>
             <View style={styles.feeLine}>
-              <Text style={styles.feeLabel}>
-                {t('mobile.bridge.bitty_fee')} <Text style={styles.feeValue}>{BRIDGE_FEE_BPS / 100}%</Text>
-              </Text>
+              {/* The fee, then the crown that buys premium with this bridge (or the crown in place of the
+                  label, once premium is on). */}
+              <View style={styles.feeLead}>
+                <Text style={styles.feeLabel}>
+                  {premium.on ? <PremiumIcon /> : t('mobile.bridge.bitty_fee')}{' '}
+                  <FeeRate style={styles.feeValue} full={`${BRIDGE_FEE_BPS / 100}%`} half={`${PREMIUM_BRIDGE_FEE_BPS / 100}%`} halved={premium.halved} />
+                </Text>
+                {premium.element}
+              </View>
               {quote && route && quote.fee > 0n ? <Text style={styles.feeValue}>{`${fmtRaw(quote.fee)} ${symOf(route)}`}</Text> : null}
             </View>
             {walletOn ? (
@@ -1418,6 +1432,7 @@ const makeStyles = (c: Colors) =>
     venue: {flexDirection: 'row', alignItems: 'center', gap: 6},
     venueLabel: {color: c.subtext, fontSize: 13},
     feeLine: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 4},
+    feeLead: {flexDirection: 'row', alignItems: 'center', flexShrink: 1},
     feeLabel: {color: c.subtext, fontSize: 13},
     feeValue: {color: c.text, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums']},
     inputRight: {textAlign: 'right', fontWeight: '600'},

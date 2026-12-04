@@ -1,3 +1,4 @@
+import {isTestnet} from '@/core/chain';
 import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
@@ -228,7 +229,8 @@ export function EarnScreen() {
   // A market paying nothing is not worth a row, unless the vault already holds a position there (it
   // still needs the Withdraw button). An APY that has not loaded yet is unknown, not zero, so it stays.
   // "Nothing" includes dust: Aave's cbBTC on Base pays under 0.01%, which is 0 to a depositor.
-  const MIN_APY = 0.05;
+  // Not on a testnet: its markets often pay nothing for want of borrowers, and are there to be tried.
+  const MIN_APY = isTestnet(network) ? 0 : 0.05;
   const rowsFor = (routes: Route[]): Row[] =>
     routes
       .map((route) => ({

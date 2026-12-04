@@ -18,7 +18,7 @@ import {useT} from '@/i18n';
  * Bridge, Earn and Trade wear the marks they wear everywhere else — the Overview's Bridge button and
  * the two tabs — so the switch reads as the thing it hides. In the settings rows' tinted square.
  */
-function ServiceIcon({name, tint}: {name: TabName; tint: string}) {
+export function ServiceIcon({name, tint}: {name: TabName; tint: string}) {
   return (
     <View style={[iconStyles.box, {backgroundColor: tint}]}>
       <TabIcon name={name} color="#fff" size={18} />

@@ -27,7 +27,7 @@ import {MoreIcon} from '@/components/TradeMenu';
 import {getPref, setPref} from '@/core/prefs';
 import {SettingsGroup, makeSettingsStyles} from '@/components/SettingsRow';
 import {useT} from '@/i18n';
-import {asShown} from '@/core/format';
+import {asShown, shortAddress} from '@/core/format';
 import {useColors, useStyles, type Colors, MONO} from '@/theme';
 
 /**
@@ -361,8 +361,8 @@ export function VaultListScreen() {
     return label(nextNumberOf(vaults, section, promised[section]));
   };
 
-  /** An address shortened to its first and last six: 0x111111…000000. */
-  const shortAddr = (a: string) => `${a.slice(0, 8)}…${a.slice(-6)}`;
+  /** An address shortened, as the network in front writes it: 0x111111…000000, or T… on Tron. */
+  const shortAddr = shortAddress;
   /**
    * Who a received vault came from, where this phone can tell: one of its own keys whose own vault
    * (the one the factory derives from it) this is. A vault from anyone else stays just "Received" —
@@ -608,7 +608,7 @@ export function VaultListScreen() {
         <View key={f.vault} style={[styles.vaultRow, !last(listed.length + received.length + i) && styles.rowDivider]}>
           <View style={styles.vaultText}>
             <View style={styles.addrLine}>
-              <Text style={[styles.addr, styles.addrText]}>{f.vault}</Text>
+              <Text style={[styles.addr, styles.addrText]}>{asShown(f.vault)}</Text>
               <CopyButton address={f.vault} />
             </View>
             <Text style={styles.goneText}>{t('mobile.vaults.pending_note')}</Text>

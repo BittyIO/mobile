@@ -1,4 +1,6 @@
 import React, {useEffect, useMemo, useState} from 'react';
+import {EarnFeeRate, PremiumIcon, usePremiumCheck} from '@/components/PremiumNudge';
+import {useYieldFeeRates} from '@/components/useYieldFeeRates';
 import {Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View} from 'react-native';
 import type {RouteProp} from '@react-navigation/native';
 import {useNavigation, useRoute} from '@react-navigation/native';
@@ -135,6 +137,9 @@ export function EarnActionScreen() {
    * itself (shown as its wrapped token) is what goes in.
    */
   const walletOn = bal.kind === 'wallet';
+  const premium = usePremiumCheck(bal.vault, network, walletOn);
+  const fee = useYieldFeeRates(walletOn ? null : bal.vault, network, protocol);
+  const feeHalved = premium.halved && fee.premium < fee.full;
   const [walletGas, setWalletGas] = useState<number | null>(null);
   useEffect(() => {
     setWalletGas(null);
@@ -437,6 +442,8 @@ export function EarnActionScreen() {
       const pinned = isDeposit ? feeCoinForSpend(network, reserve.coin, targetSymbol) : null;
       const billCoin = pinned ?? feeCoin;
       const pinFee = !!pinned;
+      // Premium ticked over Confirm (a deposit): bought in the same transaction, in front of it.
+      if (isDeposit) premium.arm();
       const h = withdrawals.length
         ? await depositFromSources({
             account: acct,
@@ -474,6 +481,7 @@ export function EarnActionScreen() {
         stableCoin: billCoin,
         pinFee,
       });
+      premium.disarm();
       tx.success(h);
       /**
        * Ledger every move this transaction made, so "earned" has a principal to measure against:
@@ -497,6 +505,7 @@ export function EarnActionScreen() {
       });
       setStatus('done');
     } catch (e) {
+      premium.disarm();
       const raw = String((e as Error)?.message ?? e);
       // A lending-pool refusal from the wallet path, where nothing named it on the way here.
       const pool = lendingPoolRevert(raw);
@@ -626,7 +635,21 @@ export function EarnActionScreen() {
         {walletOn ? (
           <ConfirmButton onPress={onSubmit} disabled={!canSubmit} style={styles.submit} fee={walletFeeUsd != null} networkFeeUsd={walletFeeUsd ?? undefined} />
         ) : (
-          <ConfirmButton onPress={onSubmit} disabled={!canSubmit} gas={feeGas} style={styles.submit} locked={isDeposit && !depositGate.allowed} />
+          <>
+            {/* Bitty's share of what it earns, last thing read before confirming: with the crown and the
+                full rate struck when premium is on, or bought with this deposit. */}
+            {isDeposit && fee.full > 0 ? (
+              <View style={styles.feeLine}>
+                {premium.on ? <PremiumIcon inline={false} /> : <Text style={styles.feeLabel}>{t('mobile.trade.bitty_fee')}</Text>}
+                {/* The rate, then the crown that buys premium with this deposit. */}
+                <View style={styles.feeLead}>
+                  <EarnFeeRate style={styles.feeLabel} full={fee.full / 100} half={fee.premium / 100} halved={feeHalved} />
+                  {premium.element}
+                </View>
+              </View>
+            ) : null}
+            <ConfirmButton onPress={onSubmit} disabled={!canSubmit} gas={feeGas} style={styles.submit} locked={isDeposit && !depositGate.allowed} />
+          </>
         )}
       </ScrollView>
       {/* Inside the form sheet, like the order form's own pickers: presented from outside it, a
@@ -683,6 +706,9 @@ export function EarnActionScreen() {
 }
 
 const makeStyles = (c: Colors) => StyleSheet.create({
+    feeLine: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4, marginTop: 8},
+    feeLabel: {fontSize: 13, color: c.subtext},
+    feeLead: {flexDirection: 'row', alignItems: 'center'},
     stopAuto: {gap: 6, marginTop: 4},
     stopAutoRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12},
     stopAutoLabel: {color: c.text, fontSize: 15, fontWeight: '600', flex: 1},

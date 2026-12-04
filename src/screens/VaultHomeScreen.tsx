@@ -6,6 +6,10 @@ import {FIT} from '@/core/text-scale';
 import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {checkVaultUpgrade} from '@/vault/manage';
+import {appAheadOfVault} from '@/core/app-version';
+import {useVaultVersionRow} from '@/components/useVaultVersionRow';
+import {autoUpgradeVault, useAutoUpgradeVersion} from '@/core/auto-upgrade-store';
 import {ActivityIndicator, Alert, Animated, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useFocusEffect, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
@@ -39,7 +43,7 @@ import {AccountSwitch} from '@/components/AccountSwitch';
 
 import {currentCatalog, useAssetCatalog, useCatalogSettled} from '@/core/asset-catalog';
 import {assetCategory, type AssetCategory} from '@/core/assets';
-import {isAssetsList, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
+import {isAssetsList, quietWhenEmpty, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
 import {getFlag, setFlag, getPref, setPref, HIDE_BALANCES, FEE_TIP_DISMISSED, feeTipSeenKey} from '@/core/prefs';
 import {GasIcon} from '@/components/GasIcon';
 import {useGuardLevel} from '@/vault/guard';
@@ -431,6 +435,9 @@ function Leg({
 
 /** Below this a position's earned is not shown, as on the Earn tab. */
 const MIN_EARNED_USD = 1;
+
+/** Upgrade cards closed since the app opened, by `${network}:${vault}:${version}`. */
+const UPGRADE_TIP_CLOSED = new Set<string>();
 
 export function VaultHomeScreen() {
   const headerHeight = useTransparentHeaderInset();
@@ -882,10 +889,10 @@ export function VaultHomeScreen() {
    */
   const hideEmptyNative = (r: Row) => isTronNetwork(network) && r.symbol === NATIVE[network].wrapped && r.total === 0;
   /**
-   * Empty rows Assets leaves off by default: WBTC in either account, and ETH too in the smart wallet
-   * (the vault), which is funded in dollars and pays its fees from them. Held, they show as always.
+   * Empty rows Assets leaves off by default ({quietWhenEmpty}) — unless the owner ticked them in the
+   * editor, which is a request to see them. Held, they show as always.
    */
-  const hideEmptyDefault = (r: Row) => r.total === 0 && (r.symbol === 'WBTC' || (!walletOn && r.symbol === 'WETH'));
+  const hideEmptyDefault = (r: Row, picked: Set<string>) => r.total === 0 && quietWhenEmpty(r.symbol, walletOn) && !picked.has(r.symbol);
   /**
    * Tron has no watch lists: Assets only, and only its two assets, TRX and USDT. The wallet shows
    * both even when empty; the vault keeps leaving an empty TRX off ({hideEmptyNative}).
@@ -894,13 +901,15 @@ export function VaultHomeScreen() {
   const tronAsset = (r: Row) => r.symbol === NATIVE[network].wrapped || r.symbol === 'USDT';
   const rowsForList = (listId: string): Row[] => {
     const held = isAssetsList(listId);
-    const starred = new Set(watch.lists.find((l) => l.id === listId)?.symbols ?? []);
+    const list = watch.lists.find((l) => l.id === listId);
+    const starred = new Set(list?.symbols ?? []);
+    const picked = new Set(list?.picked ?? []);
     // Settings › Services: crypto or stock assets switched off are left off every list — unless the
     // account holds some. A balance is never hidden by a display switch, and the total counts all.
     const visible = (tron
       ? rows.filter((r) => tronAsset(r) && (walletOn || !hideEmptyNative(r) || r.total > 0))
       : held
-        ? rows.filter((r) => (starred.has(r.symbol) && !hideEmptyNative(r) && !hideEmptyDefault(r)) || r.total > 0)
+        ? rows.filter((r) => (starred.has(r.symbol) && !hideEmptyNative(r) && !hideEmptyDefault(r, picked)) || r.total > 0)
         : rows.filter((r) => starred.has(r.symbol))
     ).filter((r) => assetShown(r) || r.total > 0);
     // A list of the user's own keeps the order they dragged it into: they chose what is on it,
@@ -978,6 +987,59 @@ export function VaultHomeScreen() {
   const feeTipSeen = useMemo(() => (feeTipKey ? getFlag(feeTipKey) : false), [feeTipKey, feeTipSeenTick]);
   const vaultEmpty = ready && !bal.error && !!bal.vault && distribution.held.length === 0;
   const showFeeTip = vaultEmpty && !feeTipNever && !feeTipSeen;
+
+  /**
+   * "Upgrade your smart wallet", at the top: the server offers a newer release this app runs, and
+   * the app is a minor release ahead of the smart wallet (app 1.3.x on 1.2.x; not 1.2.1 on 1.2.0).
+   *
+   * An app update reaches the phone on its own; the smart wallet stays on the release it was created
+   * or last upgraded on until its owner signs an upgrade. Each release the app is built for adds what
+   * the smart wallet can do, and on an older one those parts are off or refused — so the Overview
+   * says so where it is seen first, and a tap upgrades it after a confirmation. Only with Auto upgrade off. ✕ hides it until the app is
+   * next opened; it is back while the smart wallet is still behind.
+   */
+  // Tagged with the network and smart wallet it was read for: a switch shows nothing until the new
+  // one answers, rather than the last network's card.
+  // Tapped, the card upgrades in place: the same confirmation (version jump, what is new, fee, Face
+  // ID) and relayed upgrade as Settings › Smart contracts, without going there.
+  const upgradeRow = useVaultVersionRow();
+  const [upgradeDue, setUpgradeDue] = useState<{key: string; from: string | null; to: string | null} | null>(null);
+  const upgradeKey = bal.vault ? `${network}:${bal.vault.toLowerCase()}` : null;
+  useFocusEffect(
+    useCallback(() => {
+      if (walletOn || !bal.vault) {
+        setUpgradeDue(null);
+        return;
+      }
+      let live = true;
+      const key = `${network}:${bal.vault.toLowerCase()}`;
+      checkVaultUpgrade(bal.vault, network)
+        .then((u) => {
+          if (!live) return;
+          // No implementation read: the chain did not answer (or the smart wallet is not activated).
+          // Keep what was known for this one, so a failed read does not take the card away.
+          if (!u.current) return setUpgradeDue((cur) => (cur?.key === key ? cur : null));
+          const due = !!u.latest && !!u.latestVersion && !!u.currentVersion && appAheadOfVault(u.currentVersion);
+          setUpgradeDue({key, from: u.currentVersion, to: due ? u.latestVersion : null});
+        })
+        .catch(() => {});
+      return () => {
+        live = false;
+      };
+      // Read again when an upgrade from the card lands, so the card goes.
+    }, [walletOn, bal.vault, network, badgeNonce, upgradeRow.confirming]),
+  );
+  const [upgradeClosedTick, setUpgradeClosedTick] = useState(0);
+  // With Auto upgrade on (the default) the next write carries the upgrade in front of it
+  // (vault/auto-upgrade), so there is nothing to ask: only a smart wallet set to upgrade by hand.
+  useAutoUpgradeVersion((s) => s.v);
+  const autoOn = !!bal.vault && autoUpgradeVault(network, bal.vault);
+  const showUpgrade =
+    !autoOn && !!upgradeDue?.to && upgradeDue.key === upgradeKey && !UPGRADE_TIP_CLOSED.has(`${upgradeKey}:${upgradeDue.to}`);
+  const closeUpgrade = () => {
+    if (upgradeKey && upgradeDue?.to) UPGRADE_TIP_CLOSED.add(`${upgradeKey}:${upgradeDue.to}`);
+    setUpgradeClosedTick(upgradeClosedTick + 1);
+  };
   const closeFeeTip = () =>
     Alert.alert(t('mobile.home.fee_tip_close_title'), undefined, [
       {
@@ -1135,6 +1197,27 @@ export function VaultHomeScreen() {
       scrollIndicatorInsets={{top: headerHeight}}
       automaticallyAdjustContentInsets={false}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.text} colors={[c.accent]} />}>
+      {showUpgrade ? (
+        <Pressable onPress={upgradeRow.onPress} accessibilityRole="button" style={styles.feeTip}>
+          <View style={styles.feeTipIcon}>
+            <Svg width={20} height={20} viewBox="0 0 24 24">
+              <Path d="M12 19V5M5 12l7-7 7 7" stroke={c.accent} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+            </Svg>
+          </View>
+          <View style={styles.feeTipText}>
+            <Text style={styles.feeTipTitle}>{t('mobile.home.upgrade_tip_title')}</Text>
+            <Text style={styles.feeTipBody}>
+              {t(upgradeDue!.from ? 'mobile.home.upgrade_tip_body' : 'mobile.home.upgrade_tip_body_short', {from: upgradeDue!.from ?? '', to: upgradeDue!.to!})}
+            </Text>
+            <Text style={styles.upgradeTipLink}>{t(upgradeRow.confirming ? 'mobile.settings.vault_upgrading' : 'mobile.home.upgrade_tip_action')}</Text>
+          </View>
+          <Pressable onPress={closeUpgrade} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('common.close')} style={styles.feeTipClose}>
+            <Svg width={14} height={14} viewBox="0 0 24 24">
+              <Path d="M6 6l12 12M18 6L6 18" stroke={c.subtext} strokeWidth={2.4} strokeLinecap="round" />
+            </Svg>
+          </Pressable>
+        </Pressable>
+      ) : null}
       {showFeeTip ? (
         <View style={styles.feeTip} accessibilityRole="summary">
           <View style={styles.feeTipIcon}>
@@ -1377,6 +1460,8 @@ export function VaultHomeScreen() {
         networkLabel={networkLabel(network, t)}
         sub={t(account.kind === 'vault' ? 'mobile.home.your_vault_on' : 'mobile.home.your_wallet_on', {network: networkLabel(network, t)})}
       />
+      {/* The upgrade card's confirmation: the version jump, what is new, the fee, Face ID. */}
+      {upgradeRow.sheet}
     </ScrollView>
   );
 }
@@ -1398,6 +1483,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   feeTipTitle: {color: c.text, fontSize: 15, fontWeight: '700'},
   feeTipBody: {color: c.textMuted, fontSize: 13, lineHeight: 18},
   feeTipClose: {position: 'absolute', top: 14, right: 14, padding: 2},
+  upgradeTipLink: {color: c.accent, fontSize: 13, fontWeight: '600', marginTop: 2},
   totalHeader: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
   address: {color: c.subtext, fontSize: 13},
   // Clear of the figure above it: the card's own 6 alone left the two reading as one block.

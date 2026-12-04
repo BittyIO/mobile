@@ -11,7 +11,7 @@ import {sameGuardValues, type GuardValues} from '@/core/new-vault-defaults';
 import {valuesInForce} from '@/core/safety-levels';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {useNetwork} from '@/core/network-store';
-import {getRiskConfig, needsLimits, riskBoundsFor, updateRiskSettings} from '@/vault/risk';
+import {getRiskConfig, needsLimits, riskBoundsFor, takesShortDelay, updateRiskSettings} from '@/vault/risk';
 import {useVaultGate} from '@/vault/gate';
 import {NO_LIMIT} from '@/vault/capabilities';
 import {ConfirmButton} from '@/components/Button';
@@ -20,9 +20,12 @@ import {useColors, useStyles, type Colors} from '@/theme';
 import {noteCustomSent} from './GuardLevelScreen';
 
 const DAY = 86_400n;
-/** The choices: the timelock (none, or 1–30 days) and the amounts a daily limit may be. */
+/**
+ * The choices: the timelock (none, 1 and 10 minutes and an hour from vault {SHORT_DELAY_SINCE}, 1–30 days)
+ * and the amounts a daily limit may be.
+ */
 const CHOICES: Record<keyof GuardValues, bigint[]> = {
-  timelock: [0n, DAY, 3n * DAY, 5n * DAY, 7n * DAY, 14n * DAY, 30n * DAY],
+  timelock: [0n, 60n, 600n, 3600n, DAY, 3n * DAY, 5n * DAY, 7n * DAY, 14n * DAY, 30n * DAY],
   sendDailyAllowance: [0n, 100n, 500n, 1_000n, 5_000n, 10_000n, 100_000n, 1_000_000n, NO_LIMIT],
   marketTradeDailyLossAllowance: [0n, 100n, 500n, 1_000n, 5_000n, 10_000n, 100_000n, 1_000_000n, NO_LIMIT],
 };
@@ -63,7 +66,8 @@ export function GuardCustomScreen() {
   const version = useVaultGate().vaultVersion;
   const choicesFor = (f: keyof GuardValues) => {
     const b = riskBoundsFor(version, f);
-    return CHOICES[f].filter((v) => v >= b.min && v <= b.max);
+    // Under a day only where the vault takes it; before, a delay is none or a day or more.
+    return CHOICES[f].filter((v) => v >= b.min && v <= b.max && (f !== 'timelock' || v === 0n || v >= DAY || takesShortDelay(version)));
   };
   const vw = useVaultWrite(() => nav.goBack());
   const {busy, ready} = vw;

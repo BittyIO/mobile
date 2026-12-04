@@ -5,19 +5,23 @@ import {Sheet} from '@/components/Sheet';
 import {useVaultGate} from '@/vault/gate';
 import {useNetwork} from '@/core/network-store';
 import {isTronNetwork} from '@/core/chain';
-import {isOpenRiskVersion} from '@/vault/risk';
+import {isOpenRiskVersion, takesShortDelay} from '@/vault/risk';
 import {versionAtLeast} from '@/vault/capabilities';
 import {BRIDGE_SINCE} from '@/vault/bridge';
 import {useStyles, type Colors} from '@/theme';
 import {GuardShield} from '@/components/GuardShield';
 import {RISK_TITLE, fmtRiskValue, riskHintKey, riskWhyKey} from '@/components/riskFormat';
-import {GUARD_LEVELS, GUARD_LEVEL_LIST, guardShieldOf, guardValuesFor, type GuardLevel, type GuardValues} from '@/core/new-vault-defaults';
+import {GUARD_LEVEL_LIST, TRIAL_VALUES, guardShieldOf, guardValuesFor, type GuardLevel, type GuardValues} from '@/core/new-vault-defaults';
 import {useT} from '@/i18n';
 
-export type GuardChoice = GuardLevel | 'custom';
+export type GuardChoice = GuardLevel | 'trial' | 'custom';
 
 /**
  * The Guard levels as choices, each with its shield, on Guard › Guard level (with Custom).
+ *
+ * From vault {SHORT_DELAY_SINCE}, "Try it" sits between None and Low: a 1-minute delay
+ * ({TRIAL_VALUES}), so a first look at the delay is not a day's commitment. Chosen, it shows its
+ * values like any level, and nothing more.
  */
 export function GuardLevelRows({
   selected,
@@ -40,16 +44,20 @@ export function GuardLevelRows({
   const {t} = useT();
   // A vault before 1.1.1 refuses a 0 timelock, so None is not offered on it. Highest ($0 limits,
   // taken from 1.0.5) is offered on Tron's older vaults; elsewhere only from 1.1.1.
-  const open = isOpenRiskVersion(useVaultGate().vaultVersion);
+  const version = useVaultGate().vaultVersion;
+  const open = isOpenRiskVersion(version);
   const tron = isTronNetwork(useNetwork((s) => s.network));
-  const levels = open ? GUARD_LEVEL_LIST : GUARD_LEVEL_LIST.filter((l) => l !== 0 && (l !== 4 || tron));
+  const levels: GuardChoice[] = open ? [...GUARD_LEVEL_LIST] : GUARD_LEVEL_LIST.filter((l) => l !== 0 && (l !== 4 || tron));
+  // Try it after None, where a first-timer starts.
+  if (takesShortDelay(version)) levels.splice(levels.indexOf(0) + 1, 0, 'trial');
   const choices: GuardChoice[] = custom ? [...levels, 'custom'] : levels;
+  const valuesOf = (l: GuardChoice): GuardValues => (l === 'custom' ? custom! : l === 'trial' ? TRIAL_VALUES : guardValuesFor(l, open));
   return (
     <>
       {choices.map((l, i) => (
         <OptionRow
           key={String(l)}
-          leading={<GuardShield level={guardShieldOf(l === 'custom' ? custom! : guardValuesFor(l, open))} size={30} />}
+          leading={<GuardShield level={guardShieldOf(valuesOf(l))} trial={l === 'trial'} size={30} />}
           title={t(`mobile.vault.guard_level_${l}`)}
           // The security delay beside the name; the panel under the chosen level has the two limits.
           // Who each level is for, beside its name — Highest is for earning only.
@@ -57,7 +65,7 @@ export function GuardLevelRows({
           // The chosen level shows what it sets, under its name.
           below={
             <Expand open={selected === l}>
-              <LevelValues values={l === 'custom' ? custom! : guardValuesFor(l, open)} />
+              <LevelValues values={valuesOf(l)} />
             </Expand>
           }
           // Under the title, past the 30-point shield and the row's 12-point gap.
@@ -94,15 +102,22 @@ function Expand({open, children}: {open: boolean; children: React.ReactNode}) {
 
 const expandStyles = StyleSheet.create({measure: {position: 'absolute', top: 0, left: 0, right: 0}});
 
-/** A security delay as "7 days" with the number in blue (hours for an odd custom one; none is 0 days). */
+/**
+ * A security delay as "7 days" with the number in blue: minutes under an hour (Try it's 1), hours for
+ * an odd custom one; none is 0 days.
+ */
 function DelayDays({seconds}: {seconds: bigint}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const days = seconds % 86_400n === 0n;
-  const n = days ? Number(seconds / 86_400n) : Number((Number(seconds) / 3600).toFixed(2));
+  const minutes = !days && seconds < 3600n && seconds % 60n === 0n;
+  const n = days ? Number(seconds / 86_400n) : minutes ? Number(seconds / 60n) : Number((Number(seconds) / 3600).toFixed(2));
   // The unit's own wording around the number, so each language keeps its order ("7 days", "7 天").
   const MARK = '\u0001';
-  const [before, after = ''] = t(days ? 'mobile.vault.duration_days' : 'mobile.vault.duration_hours', {n: MARK}).split(MARK);
+  // One is said on its own ("1 minute", "1 day"): its number still in blue.
+  const key = days ? (n === 1 ? 'mobile.vault.duration_day' : 'mobile.vault.duration_days') : minutes ? (n === 1 ? 'mobile.vault.duration_minute' : 'mobile.vault.duration_minutes') : 'mobile.vault.duration_hours';
+  const said = t(key, {n: MARK});
+  const [before, after = ''] = (said.includes(MARK) ? said : said.replace('1', MARK)).split(MARK);
   return (
     <>
       {before}
