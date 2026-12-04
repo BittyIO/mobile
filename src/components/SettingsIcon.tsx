@@ -24,6 +24,7 @@ export type SettingsIconName =
   | 'delegation'
   | 'ownership'
   | 'multisig'
+  | 'premium'
   | 'stableCoinAsGas'
   | 'dailyLimit'
   | 'sendNew'
@@ -68,6 +69,8 @@ export const TINT: Record<SettingsIconName, string> = {
   ownership: '#FF2D55',
   // Several owners signing together: its own mint, apart from Ownership's single key.
   multisig: '#00C7BE',
+  // Gold: the one row that is paid for.
+  premium: '#FFB800',
   stableCoinAsGas: '#AF52DE',
   dailyLimit: '#FF9500',
   sendNew: '#5AC8FA',
@@ -185,6 +188,12 @@ export function SettingsIcon({name, size = 29, round = false}: {name: SettingsIc
             <Circle cx={9} cy={7} r={4} {...c} />
             <Path d="M22 21v-2a4 4 0 0 0-3-3.87" {...c} />
             <Path d="M16 3.13a4 4 0 0 1 0 7.75" {...c} />
+          </>
+        ) : name === 'premium' ? (
+          // lucide Crown: premium, halving Bitty's fees.
+          <>
+            <Path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" {...c} />
+            <Path d="M5 21h14" {...c} />
           </>
         ) : name === 'eth' ? (
           // Ether's diamond: the native coin the Legacy ETH row wraps.

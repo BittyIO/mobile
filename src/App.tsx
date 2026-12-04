@@ -162,6 +162,8 @@ export type RootStackParamList = {
   GeneralWallet: undefined;
   /** Settings › Services: which parts of the app show. See {ServicesScreen}. */
   Services: undefined;
+  /** Settings › Premium, and every "half the fee with Premium" line. See {PremiumScreen}. */
+  Premium: undefined;
   /** Network fee › Pay from vault / Pay from owner wallet: each way's own settings. */
   NetworkFeeVault: undefined;
   NetworkFeeOwner: undefined;
@@ -646,6 +648,7 @@ function Root() {
           options={({route}) => ({title: networkLabel(route.params.network, t)})}
         />
         <Stack.Screen name="Services" getComponent={() => require('@/screens/ServicesScreen').ServicesScreen} options={{title: t('mobile.services.title')}} />
+        <Stack.Screen name="Premium" getComponent={() => require('@/screens/PremiumScreen').PremiumScreen} options={{title: t('mobile.premium.title')}} />
         <Stack.Screen
           name="GeneralWallet"
           getComponent={() => require('@/screens/GeneralWalletScreen').GeneralWalletScreen}
