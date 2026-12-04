@@ -203,7 +203,7 @@ type UpgradeTarget = {
  * server decides which release this app version may be given (web
  * /api/ethereum/vaults/upgrade-target).
  */
-async function fetchUpgradeTarget(network: Network): Promise<UpgradeTarget | null> {
+export async function fetchUpgradeTarget(network: Network): Promise<UpgradeTarget | null> {
   try {
     const app = encodeURIComponent(APP_VERSION.replace(/^v/, ''));
     const res = await apiFetch(apiUrl(`/api/ethereum/vaults/upgrade-target?app=${app}`, network), undefined, 15_000);

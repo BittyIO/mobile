@@ -26,6 +26,7 @@ import {phrases} from './phrases';
 import {safemode} from './safemode';
 import {account} from './account';
 import {services} from './services';
+import {premium} from './premium';
 
 export const MOBILE_STRINGS: Record<string, MobileTable> = {
   settings,
@@ -49,4 +50,5 @@ export const MOBILE_STRINGS: Record<string, MobileTable> = {
   safemode,
   account,
   services,
+  premium,
 };
