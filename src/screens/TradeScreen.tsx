@@ -35,7 +35,7 @@ import {useVaultBalances} from '@/vault/useVaultBalances';
 import {useVaultPositions} from '@/vault/useVaultPositions';
 import {positionToken} from '@/vault/position-token';
 import {susdsRate} from '@/vault/yielding';
-import {LIMIT_APP_DATA_HASHES, cowSupported} from '@/core/cow';
+import {LIMIT_APP_DATA_HASHES, PREMIUM_LIMIT_APP_DATA_HASHES, cowSupported} from '@/core/cow';
 import {activeAccount, useWalletMode} from '@/core/account-mode';
 import {usePrices} from '@/vault/usePrices';
 import {getFlag, setFlag, getPref, setPref, SHOW_OTHER_ORDERS, LAST_PAIR, lastPairKey} from '@/core/prefs';
@@ -92,6 +92,8 @@ import {useT} from '@/i18n';
 import {currentCatalog, useAssetCatalog} from '@/core/asset-catalog';
 import {useAssetPick} from '@/core/asset-pick';
 import {activeVaultAddress, useActiveVaultAddress} from '@/core/active-vault';
+import {FeeRate, PremiumIcon, usePremiumCheck} from '@/components/PremiumNudge';
+import {buyPremiumAndWait} from '@/vault/premium';
 import {useAllowancesOff} from '@/vault/risk';
 import {GateHint} from '@/components/LockNotice';
 import {capability} from '@/vault/capabilities';
@@ -681,6 +683,7 @@ export function TradeScreen() {
    * locks, allowances, fee float or positions apply; TWAP needs a smart account and is the vault's.
    */
   const walletOn = useWalletMode(network);
+  // Premium halves Bitty's fee on a market trade, a limit order and a TWAP (the vault's; not the wallet's).
   // A locked vault cancels nothing (nor will the orderbook take an off-chain cancel from it): the
   // Cancel stays, dimmed, and says why and when the order runs out on its own.
   const cancelGate = capability('cancelIntentOrder', vaultGate);
@@ -843,6 +846,12 @@ export function TradeScreen() {
   // `intent`, but a new one goes to `placeIntent`, which names it only while it is still open.
   const cowIntent = adapterByName(network, 'CoW Swap');
   const uxIntent = cowIntent ? null : uniswapXAdapter(network);
+  // On already, or bought with this trade from the box over Confirm. A UniswapX limit order (no CoW
+  // on the chain) knows nothing of premium, so neither applies to it.
+  const premiumCheck = usePremiumCheck(tradeVault, network, walletOn);
+  const premiumApplies = mode === 'Market' || !!cowIntent;
+  const premium = {...premiumCheck, buying: premiumCheck.buying && premiumApplies, halved: premiumCheck.on || (premiumCheck.buying && premiumApplies)};
+  const feeRate = premium.on ? PARTNER_FEE / 2 : PARTNER_FEE;
   const intent = cowIntent ?? uxIntent;
   const placeIntent = cowIntent ?? (uxIntent && uniswapXOpen(network, vaultGate.vaultVersion) ? uxIntent : null);
 
@@ -2105,14 +2114,21 @@ export function TradeScreen() {
       }
 
       if (mode === 'Market') {
-        if (withdrawCalls.length) {
-          const {setup, swap} = await buildMarketSell({network, vault, sellToken, buyToken, sellAmount: amount, slippageBps: slippage});
-          const {hash} = await relayVaultMulticall({account: acct, vault, network, calls: [...withdrawCalls, ...setup, swap], stableCoin: feeCoin, pinFee});
-          tx.success(hash);
-        } else {
-          // marketSell bundles any required allowlist setup ahead of the swap; exact-in, works both sides.
-          const {hash} = await marketSell({account: acct, vault, network, sellToken, buyToken, sellAmount: amount, slippageBps: slippage, stableCoin: feeCoin, pinFee});
-          tx.success(hash);
+        // Premium ticked over Confirm: bought in the same transaction, in front of the swap, so the
+        // swap already pays the premium fee.
+        premium.arm();
+        try {
+          if (withdrawCalls.length) {
+            const {setup, swap} = await buildMarketSell({network, vault, sellToken, buyToken, sellAmount: amount, slippageBps: slippage});
+            const {hash} = await relayVaultMulticall({account: acct, vault, network, calls: [...withdrawCalls, ...setup, swap], stableCoin: feeCoin, pinFee});
+            tx.success(hash);
+          } else {
+            // marketSell bundles any required allowlist setup ahead of the swap; exact-in, works both sides.
+            const {hash} = await marketSell({account: acct, vault, network, sellToken, buyToken, sellAmount: amount, slippageBps: slippage, stableCoin: feeCoin, pinFee});
+            tx.success(hash);
+          }
+        } finally {
+          premium.disarm();
         }
       } else {
         if (!placeIntent) throw new Error(t('mobile.trade.cow_unavailable'));
@@ -2150,6 +2166,11 @@ export function TradeScreen() {
 
         // Asked of the chain, not of a Set that empties on restart: an unlimited allowance is
         // already there after the first order, and approving it again costs a relay fee for nothing.
+        // Premium ticked over Confirm, on a CoW order: bought first, on its own, and waited for — the
+        // order is a signature CoW checks against the vault's premium when it is posted.
+        if (premium.buying && cowIntent && premium.coin) {
+          await buyPremiumAndWait({account: acct, vault, network, coin: premium.coin, upgradeVault: !premium.status?.supported});
+        }
         const needApprove = await needsRelayerApproval({vault, network, intentProtocol: orderIntent, token: payToken});
         await prepareIntent({account: acct, vault, network, intentProtocol: orderIntent, tokens: [payToken, buyToken], approveToken: needApprove ? payToken : undefined, stableCoin: feeCoin});
         // Minimum received (what the user wants), in the receive leg's units. Falls back to the
@@ -3326,7 +3347,9 @@ export function TradeScreen() {
       const isBuy = buysBase(o.sellToken, o.buyToken);
       // Price stated in the quote leg.
       const px0 = isBuy ? sellNum / buyNum : buyNum / sellNum;
-      const px = px0 / (o.kind === 'buy' ? 1 + PARTNER_FEE : 1 - PARTNER_FEE);
+      // A premium vault's order carries half the fee, in its own appData.
+      const orderFee = o.appData && PREMIUM_LIMIT_APP_DATA_HASHES.has(o.appData.toLowerCase()) ? PARTNER_FEE / 2 : PARTNER_FEE;
+      const px = px0 / (o.kind === 'buy' ? 1 + orderFee : 1 - orderFee);
       /**
        * An OPEN row starts expanded; everything else starts shut.
        *
@@ -4074,19 +4097,26 @@ export function TradeScreen() {
             {(() => {
               const quoteNotional =
                 (shownSide === 'buy' ? Number(amount) : Number(receiveInput)) || 0;
-              const fee = quoteNotional * PARTNER_FEE;
+              const fee = quoteNotional * (premium.halved ? PARTNER_FEE / 2 : PARTNER_FEE);
               return (
-                <View style={[styles.quoteLine, styles.feeLine]}>
-                  <Text style={styles.quoteLabel}>
-                    {t('mobile.trade.bitty_fee')}{' '}
-                    <Text style={styles.quoteValue}>{(PARTNER_FEE * 100).toFixed(1)}%</Text>
-                  </Text>
-                  {fee > 0 ? (
-                    <Text style={styles.quoteValue}>
-                      {fmtFee(fee)} {displaySymbol(quoteSym)}
-                    </Text>
-                  ) : null}
-                </View>
+                <>
+                  <View style={[styles.quoteLine, styles.feeLine]}>
+                    {/* The fee, then the crown that buys premium with this trade (or the crown in place of
+                        the label, once premium is on). */}
+                    <View style={styles.feeLead}>
+                      <Text style={styles.quoteLabel}>
+                        {premium.on ? <PremiumIcon /> : t('mobile.trade.bitty_fee')}{' '}
+                        <FeeRate style={styles.quoteValue} full={`${(PARTNER_FEE * 100).toFixed(1)}%`} half={`${((PARTNER_FEE / 2) * 100).toFixed(1)}%`} halved={premium.halved} />
+                      </Text>
+                      {premiumApplies ? premiumCheck.element : null}
+                    </View>
+                    {fee > 0 ? (
+                      <Text style={styles.quoteValue}>
+                        {fmtFee(fee)} {displaySymbol(quoteSym)}
+                      </Text>
+                    ) : null}
+                  </View>
+                </>
               );
             })()}
 
@@ -4277,6 +4307,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   quoteLine: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10},
   // The Bitty-fee line sits just above the confirm button; a little breathing room on each side.
   feeLine: {paddingHorizontal: 4, marginTop: 2, marginBottom: 2},
+  feeLead: {flexDirection: 'row', alignItems: 'center', flexShrink: 1},
   // A line whose value sits with its label rather than in the right-hand column.
   quoteLineTight: {justifyContent: 'flex-start'},
   quoteLabel: {color: c.subtext, fontSize: 13},

@@ -12,7 +12,7 @@
 import {encodeAbiParameters, parseAbi, parseUnits, type Address, type Hex} from 'viem';
 import type {Signer} from '@/wallet/signer';
 import {apiFetch, CHAIN_ID, publicClientFor, type Network} from '@/core/chain';
-import {BALANCE_ERC20, COW_PARTNER_FEE_BPS, GPV2_SETTLEMENT, KIND_BUY, KIND_SELL, LIMIT_APP_DATA_HASHES, ORDER_712_TYPES, ORDER_TUPLE, VAULT_ORDER_712_TYPES, VAULT_ORDER_SINCE, buildLimitAppData, cowAdapterVersion, cowApiBase, cowFeeRecipient, cowSupported, orderSignerSig, vaultOrderDomain} from '@/core/cow';
+import {BALANCE_ERC20, GPV2_SETTLEMENT, KIND_BUY, KIND_SELL, LIMIT_APP_DATA_HASHES, ORDER_712_TYPES, ORDER_TUPLE, VAULT_ORDER_712_TYPES, VAULT_ORDER_SINCE, buildLimitAppData, cowAdapterVersion, cowFeeBps, cowApiBase, cowFeeRecipient, cowSupported, orderSignerSig, vaultOrderDomain} from '@/core/cow';
 import {VAULT_INTENT_ABI} from '@/core/abi';
 import {intentAdapters} from '@/core/protocols';
 import {assetMeta} from '@/core/assets';
@@ -21,7 +21,6 @@ import {buildSetupCalls} from './trade-setup';
 import {vaultImplVersion} from './manage';
 import {fetchUniswapXOrders, uniswapXAdapter} from './uniswapx';
 
-const FEE_BPS = BigInt(COW_PARTNER_FEE_BPS);
 
 export type CowOrder = {
   uid: string;
@@ -67,9 +66,12 @@ export async function placeLimitOrder(o: {
   const sellDec = assetMeta(o.network, o.sellToken).decimals;
   const buyDec = assetMeta(o.network, o.buyToken).decimals;
   const validTo = Math.floor(Date.now() / 1000) + o.validSeconds;
-  const {hash: appData, fullAppData} = buildLimitAppData(await cowFeeRecipient(o.network, o.vault, o.intentProtocol));
+  // The partner fee is the vault's rate now: half for a premium vault (see core/cow cowFeeBps).
+  const [recipient, bps] = await Promise.all([cowFeeRecipient(o.network, o.vault, o.intentProtocol), cowFeeBps(o.network, o.vault, o.intentProtocol)]);
+  const {hash: appData, fullAppData} = buildLimitAppData(recipient, bps);
+  const FEE_BPS = BigInt(bps);
 
-  // Fee adjust for the 0.2% partner fee: a sell discounts the min received; a buy grosses up the max spent.
+  // Fee adjust for the partner fee: a sell discounts the min received; a buy grosses up the max spent.
   let sellAmount = parseUnits(o.sellAmount, sellDec);
   let buyAmount = parseUnits(o.buyAmount, buyDec);
   if (o.kind === 'sell') buyAmount = buyAmount - (buyAmount * FEE_BPS) / BigInt(10000);

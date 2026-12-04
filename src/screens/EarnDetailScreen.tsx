@@ -52,6 +52,8 @@ import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
 import {useAssetCatalog} from '@/core/asset-catalog';
 import {GateHint, LockIcon, useLockLevel} from '@/components/LockNotice';
+import {EarnFeeRate, PremiumIcon, usePremiumCheck} from '@/components/PremiumNudge';
+import {useYieldFeeRates} from '@/components/useYieldFeeRates';
 import {useCapability} from '@/vault/gate';
 
 /**
@@ -208,15 +210,15 @@ export function EarnDetailScreen() {
    * Builds before 1.2.0 take the fee when the position is withdrawn, and the sheet says so; the
    * 1.2.0 builds do not, so for them it does not. Null until the build's version is read.
    */
-  const [feeBps, setFeeBps] = useState(0);
+  // Premium halves the share of what is earned while it is on (adapter 1.3.0+).
+  const premium = usePremiumCheck(bal.vault, network, walletOn);
+  // Bitty's share, and a premium vault's (the same where the build has no premium rate).
+  const {full: feeBps, premium: premiumBps} = useYieldFeeRates(bal.vault, network, protocol, `${pos.positions?.length}:${apyNonce}`);
   const [feeAtWithdraw, setFeeAtWithdraw] = useState<boolean | null>(null);
   useEffect(() => {
     let live = true;
     // With Auto upgrade on, the next call upgrades an old clone first, so the rate is the new build's.
     const next = bal.vault ? plannedProtocolUpgrade(bal.vault, network, protocol) : null;
-    (next ? fetchYieldFees(null, network, [next]).then((m) => m.get(next.toLowerCase()) ?? 0) : fetchYieldFees(bal.vault, network, [protocol as Address]).then((m) => m.get(protocol.toLowerCase()) ?? 0))
-      .then((bps) => live && setFeeBps(bps))
-      .catch(() => live && setFeeBps(0));
     // The build the fee is charged by: the one Auto upgrade moves the clone to, else this one.
     publicClientFor(network)
       .readContract({address: (next ?? protocol) as Address, abi: ADAPTER_ABI, functionName: 'protocolVersion'})
@@ -226,7 +228,9 @@ export function EarnDetailScreen() {
       live = false;
     };
   }, [bal.vault, network, protocol, asset, pos.positions, apyNonce]);
-  const feePct = feeBps / 100;
+  // Premium on, or bought with the next deposit: the premium rate, the full one struck beside it.
+  const feeHalved = premium.halved && premiumBps < feeBps;
+  const feePct = (feeHalved && premium.on ? premiumBps : feeBps) / 100;
   const [feeInfo, setFeeInfo] = useState(false);
 
   // ── auto-yield ────────────────────────────────────────────────────────
@@ -466,10 +470,15 @@ export function EarnDetailScreen() {
         {/* Said, not left out: Bitty's share of what this earns - 0% on an adapter older than the
             fee - and, once there is one, what the position owes, paid when it is withdrawn. */}
         <View style={styles.row}>
-          <Text style={styles.rowLabel}>{t('mobile.trade.bitty_fee')}</Text>
+          {premium.on ? <PremiumIcon size={17} inline={false} /> : <Text style={styles.rowLabel}>{t('mobile.trade.bitty_fee')}</Text>}
           <View style={styles.feeValue}>
             <Text style={styles.rowValue}>
-              <Amount v={feeBps > 0 ? t('mobile.earn.fee_of_earnings', {pct: feePct}) : '0%'} size={15} />
+              {feeBps > 0 && feeHalved ? (
+                // Premium on, or bought with the next deposit (the box over its Confirm).
+                <EarnFeeRate full={feeBps / 100} half={premiumBps / 100} halved />
+              ) : (
+                <Amount v={feeBps > 0 ? t('mobile.earn.fee_of_earnings', {pct: feePct}) : '0%'} size={15} />
+              )}
             </Text>
             {/* What the fee is, in a sheet: the line under the card said it, and crowded it. */}
             {feeBps > 0 ? (
@@ -623,6 +632,7 @@ function Row({label, value, tone}: {label: string; value: string; tone?: 'good'}
 const makeStyles = (c: Colors) =>
   StyleSheet.create({
     headerBtn: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
+    nudge: {paddingHorizontal: 0, paddingBottom: 4},
     container: {flex: 1, backgroundColor: c.bg},
     body: {flexGrow: 1, padding: 16, paddingBottom: 32, gap: 12},
     head: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: 4},

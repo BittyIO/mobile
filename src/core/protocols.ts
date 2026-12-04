@@ -69,6 +69,10 @@ const PROTOCOLS: Record<Network, Record<string, ProtocolInfo>> = {
   // deployments of the real protocols, because Sepolia's public Aave is capped, its Lido queue is
   // paused, and it has no Sky. The older Aave and Lido builds still point at those public ones.
   sepolia: {
+    // 1.3.0 builds (2026-12-02): premium vaults pay the premium yield fee.
+    '0x97d2181b49231ceb627d0bb732d1a1710c819e58': {name: 'Aave V3', category: 'lending'},
+    '0x4fbb20c9e7a2ea514c215e504d261dcd2ef1c123': {name: 'Lido', category: 'staking'},
+    '0x4156e9c69908dbbc12d13b0dd933adfe97cb11d4': {name: 'Sky', category: 'staking'},
     '0xe812d49872b7f800339e16ef5a95f9f5bf280a27': {name: 'Aave V3', category: 'lending'},
     // Lido 1.2.1 (2026-12-01): 1.2.0 withdrawals reverted on a vault first staked through the public Lido.
     '0x0d694583dab8e1f02bb1db57e4cc20b0be6d4bf5': {name: 'Lido', category: 'staking'},

@@ -9,7 +9,7 @@ import type {Signer} from '@/wallet/signer';
 import {apiFetch, apiUrl, CHAIN_ID, type Network} from '@/core/chain';
 import {
   BALANCE_ERC20,
-  COW_PARTNER_FEE_BPS,
+  cowFeeBps,
   GPV2_SETTLEMENT,
   KIND_SELL,
   ORDER_TUPLE,
@@ -24,7 +24,6 @@ import {VAULT_INTENT_ABI} from '@/core/abi';
 import {assetMeta} from '@/core/assets';
 import {relayVaultWrite} from './relay';
 
-const FEE_BPS = BigInt(COW_PARTNER_FEE_BPS);
 
 /**
  * Place a TWAP: sell `totalSell` of `sellToken` over `parts` slices, `partDuration` seconds apart, for
@@ -44,14 +43,16 @@ export async function placeTwap(o: {
 }): Promise<number> {
   const chainId = CHAIN_ID[o.network];
   const startTime = Math.floor(Date.now() / 1000);
-  const recipient = await cowFeeRecipient(o.network, o.vault, o.intentProtocol);
-  const {hash: appData, fullAppData} = buildTwapAppData(BigInt(startTime), recipient);
+  // Every part carries the vault's partner fee now: half for a premium vault (core/cow cowFeeBps).
+  const [recipient, bps] = await Promise.all([cowFeeRecipient(o.network, o.vault, o.intentProtocol), cowFeeBps(o.network, o.vault, o.intentProtocol)]);
+  const {hash: appData, fullAppData} = buildTwapAppData(BigInt(startTime), recipient, bps);
+  const FEE_BPS = BigInt(bps);
 
   const sellDec = assetMeta(o.network, o.sellToken).decimals;
   const buyDec = assetMeta(o.network, o.buyToken).decimals;
   const partsBig = BigInt(o.parts);
   const sellAmountPerPart = parseUnits(o.totalSell, sellDec) / partsBig;
-  // Per-part min, discounted for the 0.2% partner fee.
+  // Per-part min, discounted for the partner fee.
   let buyAmountPerPart = parseUnits(o.totalMinBuy, buyDec) / partsBig;
   buyAmountPerPart = buyAmountPerPart - (buyAmountPerPart * FEE_BPS) / BigInt(10000);
 
