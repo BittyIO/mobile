@@ -6,6 +6,9 @@ import {FIT} from '@/core/text-scale';
 import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {checkVaultUpgrade} from '@/vault/manage';
+import {appAheadOfVault} from '@/core/app-version';
+import {autoUpgradeVault, useAutoUpgradeVersion} from '@/core/auto-upgrade-store';
 import {ActivityIndicator, Alert, Animated, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useFocusEffect, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
@@ -431,6 +434,9 @@ function Leg({
 
 /** Below this a position's earned is not shown, as on the Earn tab. */
 const MIN_EARNED_USD = 1;
+
+/** Upgrade cards closed since the app opened, by `${network}:${vault}:${version}`. */
+const UPGRADE_TIP_CLOSED = new Set<string>();
 
 export function VaultHomeScreen() {
   const headerHeight = useTransparentHeaderInset();
@@ -980,6 +986,55 @@ export function VaultHomeScreen() {
   const feeTipSeen = useMemo(() => (feeTipKey ? getFlag(feeTipKey) : false), [feeTipKey, feeTipSeenTick]);
   const vaultEmpty = ready && !bal.error && !!bal.vault && distribution.held.length === 0;
   const showFeeTip = vaultEmpty && !feeTipNever && !feeTipSeen;
+
+  /**
+   * "Upgrade your smart wallet", at the top: the server offers a newer release this app runs, and
+   * the app is a minor release ahead of the smart wallet (app 1.3.x on 1.2.x; not 1.2.1 on 1.2.0).
+   *
+   * An app update reaches the phone on its own; the smart wallet stays on the release it was created
+   * or last upgraded on until its owner signs an upgrade. Each release the app is built for adds what
+   * the smart wallet can do, and on an older one those parts are off or refused — so the Overview
+   * says so where it is seen first, and a tap opens the upgrade page. Only with Auto upgrade off. ✕ hides it until the app is
+   * next opened; it is back while the smart wallet is still behind.
+   */
+  // Tagged with the network and smart wallet it was read for: a switch shows nothing until the new
+  // one answers, rather than the last network's card.
+  const [upgradeDue, setUpgradeDue] = useState<{key: string; from: string | null; to: string | null} | null>(null);
+  const upgradeKey = bal.vault ? `${network}:${bal.vault.toLowerCase()}` : null;
+  useFocusEffect(
+    useCallback(() => {
+      if (walletOn || !bal.vault) {
+        setUpgradeDue(null);
+        return;
+      }
+      let live = true;
+      const key = `${network}:${bal.vault.toLowerCase()}`;
+      checkVaultUpgrade(bal.vault, network)
+        .then((u) => {
+          if (!live) return;
+          // No implementation read: the chain did not answer (or the smart wallet is not activated).
+          // Keep what was known for this one, so a failed read does not take the card away.
+          if (!u.current) return setUpgradeDue((cur) => (cur?.key === key ? cur : null));
+          const due = !!u.latest && !!u.latestVersion && !!u.currentVersion && appAheadOfVault(u.currentVersion);
+          setUpgradeDue({key, from: u.currentVersion, to: due ? u.latestVersion : null});
+        })
+        .catch(() => {});
+      return () => {
+        live = false;
+      };
+    }, [walletOn, bal.vault, network, badgeNonce]),
+  );
+  const [upgradeClosedTick, setUpgradeClosedTick] = useState(0);
+  // With Auto upgrade on (the default) the next write carries the upgrade in front of it
+  // (vault/auto-upgrade), so there is nothing to ask: only a smart wallet set to upgrade by hand.
+  useAutoUpgradeVersion((s) => s.v);
+  const autoOn = !!bal.vault && autoUpgradeVault(network, bal.vault);
+  const showUpgrade =
+    !autoOn && !!upgradeDue?.to && upgradeDue.key === upgradeKey && !UPGRADE_TIP_CLOSED.has(`${upgradeKey}:${upgradeDue.to}`);
+  const closeUpgrade = () => {
+    if (upgradeKey && upgradeDue?.to) UPGRADE_TIP_CLOSED.add(`${upgradeKey}:${upgradeDue.to}`);
+    setUpgradeClosedTick(upgradeClosedTick + 1);
+  };
   const closeFeeTip = () =>
     Alert.alert(t('mobile.home.fee_tip_close_title'), undefined, [
       {
@@ -1137,6 +1192,27 @@ export function VaultHomeScreen() {
       scrollIndicatorInsets={{top: headerHeight}}
       automaticallyAdjustContentInsets={false}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.text} colors={[c.accent]} />}>
+      {showUpgrade ? (
+        <Pressable onPress={() => nav.navigate('VaultUpgrade')} accessibilityRole="button" style={styles.feeTip}>
+          <View style={styles.feeTipIcon}>
+            <Svg width={20} height={20} viewBox="0 0 24 24">
+              <Path d="M12 19V5M5 12l7-7 7 7" stroke={c.accent} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+            </Svg>
+          </View>
+          <View style={styles.feeTipText}>
+            <Text style={styles.feeTipTitle}>{t('mobile.home.upgrade_tip_title')}</Text>
+            <Text style={styles.feeTipBody}>
+              {t(upgradeDue!.from ? 'mobile.home.upgrade_tip_body' : 'mobile.home.upgrade_tip_body_short', {from: upgradeDue!.from ?? '', to: upgradeDue!.to!})}
+            </Text>
+            <Text style={styles.upgradeTipLink}>{t('mobile.home.upgrade_tip_action')}</Text>
+          </View>
+          <Pressable onPress={closeUpgrade} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('common.close')} style={styles.feeTipClose}>
+            <Svg width={14} height={14} viewBox="0 0 24 24">
+              <Path d="M6 6l12 12M18 6L6 18" stroke={c.subtext} strokeWidth={2.4} strokeLinecap="round" />
+            </Svg>
+          </Pressable>
+        </Pressable>
+      ) : null}
       {showFeeTip ? (
         <View style={styles.feeTip} accessibilityRole="summary">
           <View style={styles.feeTipIcon}>
@@ -1400,6 +1476,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   feeTipTitle: {color: c.text, fontSize: 15, fontWeight: '700'},
   feeTipBody: {color: c.textMuted, fontSize: 13, lineHeight: 18},
   feeTipClose: {position: 'absolute', top: 14, right: 14, padding: 2},
+  upgradeTipLink: {color: c.accent, fontSize: 13, fontWeight: '600', marginTop: 2},
   totalHeader: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
   address: {color: c.subtext, fontSize: 13},
   // Clear of the figure above it: the card's own 6 alone left the two reading as one block.
