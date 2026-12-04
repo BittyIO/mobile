@@ -195,6 +195,9 @@ const ACTION_CATEGORY: Record<string, ActionCategory> = {
   clearDelegates: 'settings',
   useBittyAllowList: 'settings',
   updatePayoutOperator: 'settings',
+  // Bitty Premium: with the vault's settings, unless it rode in front of a trade, bridge or deposit.
+  buyPremium: 'settings',
+  '0x9b1c338b': 'settings',
   emergencyLock: 'settings',
   foreverLock: 'settings',
   unlock: 'settings',

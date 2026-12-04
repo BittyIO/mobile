@@ -120,7 +120,20 @@ export function classify(
   // after it. The feed lists a transaction's legs newest log first, so the first match is the relay
   // fee — ponytail: relies on that order (the feed carries no logIndex); match by amount if it changes.
   const fee = legs.find((l) => l.direction === 'out' && isRelayFeeCollector(network, l.counterparty)) ?? null;
-  const core = legs.filter((l) => l !== fee);
+  /**
+   * Bitty Premium, bought in this transaction (vault 1.3.0 `buyPremium`, alone or riding in front of
+   * a trade, bridge or deposit): its payment goes to Bitty's fee collector too, so it is taken out
+   * before anything else reads the legs, and told as its own part — a year of premium, and what it
+   * cost — rather than as money sent to a stranger or half of a swap.
+   */
+  // By name, or by selector (0x9b1c338b) where the server has stored it unnamed: its decoder does
+  // not know the 1.3.0 call yet, and keeps an unknown relayed call by its first four bytes.
+  const premiumCall = op.actions?.find((a) => a.name === 'buyPremium' || a.name === '0x9b1c338b');
+  const premiumAsset = premiumCall ? lc(String(premiumCall.args.asset ?? '')) : '';
+  const premiumLeg = premiumCall
+    ? legs.find((l) => l !== fee && l.direction === 'out' && isRelayFeeCollector(network, l.counterparty) && (!premiumAsset || lc(l.assetAddress) === premiumAsset)) ?? null
+    : null;
+  const core = legs.filter((l) => l !== fee && l !== premiumLeg);
 
   const swapLegs = splitMarketSwap(core);
   const swapSet = new Set(swapLegs);
@@ -166,6 +179,7 @@ export function classify(
   };
   // What the parts turned out to be, for the tab this row belongs to.
   const kinds = {stake: false, supply: false, sent: false, received: false};
+  if (premiumCall) parts.push({title: t('mobile.premium.subscribed'), swap: null, legs: premiumLeg ? [premiumLeg] : []});
   if (swap) {
     // A swap against the CoW settlement contract is a limit or TWAP order being filled by a solver —
     // its own transaction, separate from the approval that was relayed earlier. Side is read off the
