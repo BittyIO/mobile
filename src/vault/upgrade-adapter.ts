@@ -10,7 +10,7 @@
  */
 import {encodeFunctionData, parseAbi, type Address, type Hex} from 'viem';
 import {publicClientFor, type Network} from '@/core/chain';
-import {ADAPTER_ABI, VAULT_UPGRADE_ABI} from '@/core/abi';
+import {ADAPTER_ABI, VAULT_MANAGE_ABI, VAULT_UPGRADE_ABI} from '@/core/abi';
 import {isNamedProtocol, protocolMeta} from '@/core/protocols';
 import {vaultGuard} from '@/core/vault-contracts';
 import {relayVaultWrite} from './relay';
@@ -125,6 +125,40 @@ export async function adapterStatuses(vault: Address, network: Network): Promise
       },
     ];
   });
+}
+
+/**
+ * Everything behind, upgraded in ONE relayed multicall (Settings › Smart contracts › Upgrade all):
+ * the smart wallet first — `multicall` runs each call through the vault's own address, so every call
+ * after `upgrade` already runs on the new code, as an auto upgrade riding an operation does — then
+ * each adapter, its clone moved and its allow-list entry swapped as {upgradeAdapter} does.
+ */
+export async function upgradeAll(o: {
+  account: Acct;
+  vault: Address;
+  network: Network;
+  /** The smart wallet's new implementation, or null when it is current. */
+  vaultImpl: Address | null;
+  adapters: readonly AdapterUpgrade[];
+  stableCoin: Address;
+}): Promise<Hex> {
+  const calls: Hex[] = [];
+  if (o.vaultImpl) calls.push(encodeFunctionData({abi: VAULT_MANAGE_ABI, functionName: 'upgrade', args: [o.vaultImpl]}));
+  for (const u of o.adapters) {
+    calls.push(encodeFunctionData({abi: VAULT_UPGRADE_ABI, functionName: 'upgradeProtocol', args: [u.oldProtocol, u.newImpl]}));
+    const removeOld = u.oldProtocol.toLowerCase() !== u.newImpl.toLowerCase() ? [u.oldProtocol] : [];
+    calls.push(encodeFunctionData({abi: VAULT_UPGRADE_ABI, functionName: 'updateProtocols', args: [[u.newImpl], removeOld]}));
+  }
+  const {hash} = await relayVaultWrite({
+    account: o.account,
+    vault: o.vault,
+    network: o.network,
+    abi: VAULT_UPGRADE_ABI,
+    functionName: 'multicall',
+    args: [calls],
+    stableCoin: o.stableCoin,
+  });
+  return hash;
 }
 
 /**

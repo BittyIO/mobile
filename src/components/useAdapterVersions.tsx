@@ -41,6 +41,8 @@ export function useAdapterVersions(): {
   checking: string | null;
   versionFor: (address: string) => string | null;
   upgrades: AdapterUpgradeRow[];
+  /** Read every adapter again: after Upgrade all lands. */
+  reload: () => void;
   sheet: React.ReactNode;
 } {
   const {t} = useT();
@@ -142,5 +144,5 @@ export function useAdapterVersions(): {
       },
     ];
   });
-  return {statuses, recheck, checking, versionFor, upgrades, sheet};
+  return {statuses, recheck, checking, versionFor, upgrades, reload: load, sheet};
 }

@@ -8,6 +8,7 @@ import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {checkVaultUpgrade} from '@/vault/manage';
 import {appAheadOfVault} from '@/core/app-version';
+import {useVaultVersionRow} from '@/components/useVaultVersionRow';
 import {autoUpgradeVault, useAutoUpgradeVersion} from '@/core/auto-upgrade-store';
 import {ActivityIndicator, Alert, Animated, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useFocusEffect, useNavigation} from '@react-navigation/native';
@@ -994,11 +995,14 @@ export function VaultHomeScreen() {
    * An app update reaches the phone on its own; the smart wallet stays on the release it was created
    * or last upgraded on until its owner signs an upgrade. Each release the app is built for adds what
    * the smart wallet can do, and on an older one those parts are off or refused — so the Overview
-   * says so where it is seen first, and a tap opens the upgrade page. Only with Auto upgrade off. ✕ hides it until the app is
+   * says so where it is seen first, and a tap upgrades it after a confirmation. Only with Auto upgrade off. ✕ hides it until the app is
    * next opened; it is back while the smart wallet is still behind.
    */
   // Tagged with the network and smart wallet it was read for: a switch shows nothing until the new
   // one answers, rather than the last network's card.
+  // Tapped, the card upgrades in place: the same confirmation (version jump, what is new, fee, Face
+  // ID) and relayed upgrade as Settings › Smart contracts, without going there.
+  const upgradeRow = useVaultVersionRow();
   const [upgradeDue, setUpgradeDue] = useState<{key: string; from: string | null; to: string | null} | null>(null);
   const upgradeKey = bal.vault ? `${network}:${bal.vault.toLowerCase()}` : null;
   useFocusEffect(
@@ -1022,7 +1026,8 @@ export function VaultHomeScreen() {
       return () => {
         live = false;
       };
-    }, [walletOn, bal.vault, network, badgeNonce]),
+      // Read again when an upgrade from the card lands, so the card goes.
+    }, [walletOn, bal.vault, network, badgeNonce, upgradeRow.confirming]),
   );
   const [upgradeClosedTick, setUpgradeClosedTick] = useState(0);
   // With Auto upgrade on (the default) the next write carries the upgrade in front of it
@@ -1193,7 +1198,7 @@ export function VaultHomeScreen() {
       automaticallyAdjustContentInsets={false}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.text} colors={[c.accent]} />}>
       {showUpgrade ? (
-        <Pressable onPress={() => nav.navigate('VaultUpgrade')} accessibilityRole="button" style={styles.feeTip}>
+        <Pressable onPress={upgradeRow.onPress} accessibilityRole="button" style={styles.feeTip}>
           <View style={styles.feeTipIcon}>
             <Svg width={20} height={20} viewBox="0 0 24 24">
               <Path d="M12 19V5M5 12l7-7 7 7" stroke={c.accent} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none" />
@@ -1204,7 +1209,7 @@ export function VaultHomeScreen() {
             <Text style={styles.feeTipBody}>
               {t(upgradeDue!.from ? 'mobile.home.upgrade_tip_body' : 'mobile.home.upgrade_tip_body_short', {from: upgradeDue!.from ?? '', to: upgradeDue!.to!})}
             </Text>
-            <Text style={styles.upgradeTipLink}>{t('mobile.home.upgrade_tip_action')}</Text>
+            <Text style={styles.upgradeTipLink}>{t(upgradeRow.confirming ? 'mobile.settings.vault_upgrading' : 'mobile.home.upgrade_tip_action')}</Text>
           </View>
           <Pressable onPress={closeUpgrade} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('common.close')} style={styles.feeTipClose}>
             <Svg width={14} height={14} viewBox="0 0 24 24">
@@ -1455,6 +1460,8 @@ export function VaultHomeScreen() {
         networkLabel={networkLabel(network, t)}
         sub={t(account.kind === 'vault' ? 'mobile.home.your_vault_on' : 'mobile.home.your_wallet_on', {network: networkLabel(network, t)})}
       />
+      {/* The upgrade card's confirmation: the version jump, what is new, the fee, Face ID. */}
+      {upgradeRow.sheet}
     </ScrollView>
   );
 }
