@@ -127,9 +127,10 @@ export function SettingsScreen() {
             both already pushed the same screen, and splitting it only asked the user to decide
             which half they wanted before they could see either. The row now carries the page's
             own title, so the label they tap is the heading they land on. */}
-        {/* The vault's version lives under Security › Upgrade now, beside the switches that keep it
-            current. */}
-        <Row icon="security" title={t('mobile.app.security')} onPress={() => nav.navigate('VaultSecurity')} last />
+        <Row icon="security" title={t('mobile.app.security')} onPress={() => nav.navigate('VaultSecurity')} />
+        {/* The smart contracts' versions — the vault's and each protocol adapter's — and their
+            auto-upgrade switches, after Security. No number on the row: there is more than one. */}
+        <Row icon="upgrade" title={t('mobile.settings.contract_upgrade')} onPress={() => nav.navigate('VaultUpgrade')} last />
       </View>
       )}
 

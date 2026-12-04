@@ -6,8 +6,11 @@ import {useColors, useIsDark} from '@/theme';
 /** Each level its own fill: None none at all (an outline), Low silver, Basic yellow, High blue, Highest black. */
 const FILL: Record<ShieldKind, string> = {0: 'none', 1: '#C0C0C0', 2: '#FFCC00', 3: '#0E85FF', 4: '#000000'};
 
-/** Guard's shield-check (Overview's Guard icon), filled with its level's colour, `size` tall. */
-export function GuardShield({level, size = 28}: {level: ShieldKind; size?: number}) {
+/**
+ * Guard's shield-check (Overview's Guard icon), filled with its level's colour, `size` tall.
+ * `trial`: Try it's — None's empty shield with a dashed edge, a delay set but no protection yet.
+ */
+export function GuardShield({level, size = 28, trial = false}: {level: ShieldKind; size?: number; trial?: boolean}) {
   const dark = useIsDark();
   const c = useColors();
   // None is the empty shield, as Overview's Guard icon draws it: outline and check in the accent, nothing filled.
@@ -21,6 +24,7 @@ export function GuardShield({level, size = 28}: {level: ShieldKind; size?: numbe
         fill={FILL[level]}
         stroke={edge}
         strokeWidth={empty ? 2 : 1.5}
+        strokeDasharray={trial ? '2.6 2.4' : undefined}
         strokeLinejoin="round"
       />
       <Path d="m9 12 2 2 4-4" fill="none" stroke={empty ? c.accent : '#fff'} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />

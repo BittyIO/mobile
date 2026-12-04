@@ -46,7 +46,7 @@ export function CopyAddress({
   const stroke = {stroke: copied ? c.success : c.subtext, strokeWidth: 2, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const};
   const text = (
     <Text style={[styles.text, textStyle]} numberOfLines={numberOfLines}>
-      {label ?? address}
+      {label ?? asShown(address)}
     </Text>
   );
   const icon = (

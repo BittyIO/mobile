@@ -124,7 +124,7 @@ export function OwnershipScreen() {
         </View>
         {owner ? (
           <View style={styles.addressLine}>
-            <Text style={[styles.address, styles.addressText]}>{owner}</Text>
+            <Text style={[styles.address, styles.addressText]}>{asShown(owner)}</Text>
             <CopyButton address={displayAddress(network, owner)} />
           </View>
         ) : owner === undefined ? (

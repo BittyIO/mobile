@@ -9,7 +9,9 @@ import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
 import {fetchSecurityHistory, fetchTimelockHistory, getPendingChanges, getRiskConfig, updateRiskSettings, type PendingChange, type SecurityHistoryItem, type TimelockHistoryItem} from '@/vault/risk';
 import {getStableCoinAsGasConfig, setStableCoinAsGasCoins} from '@/vault/stableCoinAsGas';
-import {removeWhitelisted} from '@/vault/payments';
+import {removeWhitelisted, type PayeeChain} from '@/vault/payments';
+import {asShown} from '@/core/format';
+import {displayAddress} from '@/core/address';
 import {cancelPendingAssetManager, getAssetManager} from '@/vault/delegate';
 import {cancelOwnershipTransfer} from '@/vault/ownership';
 import {useVaultWrite} from '@/components/useVaultWrite';
@@ -28,7 +30,7 @@ import {keyPathOf} from '@/wallet/rotation-store';
 import {useNetwork} from '@/core/network-store';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {recipientName, useRecipientNames} from '@/core/recipient-names';
-import type {Network} from '@/core/chain';
+import {CHAIN_ID, type Network} from '@/core/chain';
 import type {Address} from 'viem';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
@@ -105,9 +107,26 @@ export function pendingValue(p: PendingChange, t: T): string {
       const fmt = (v: bigint) => `$${Number(v).toLocaleString()}`;
       return p.from === undefined ? fmt(p.value) : `${fmt(p.from)} → ${fmt(p.value)}`;
     }
+    case 'whitelistAdd':
+    case 'whitelistRemove':
+      return payeeShown(p.address, p.chain);
     default:
-      return p.address;
+      // The network in front's own form: T… on Tron.
+      return asShown(p.address);
   }
+}
+
+/**
+ * A payee's address as the network it is paid on writes it: one here (or of unknown chain) as this
+ * network does, T… on Tron; one for another network as that one does; one for every EVM network as 0x….
+ */
+export function payeeShown(address: string, chain?: PayeeChain): string {
+  if (chain === 'evm') return address;
+  if (typeof chain === 'number') {
+    const n = (Object.keys(CHAIN_ID) as Network[]).find((k) => CHAIN_ID[k] === chain);
+    return n ? displayAddress(n, address) : address;
+  }
+  return asShown(address);
 }
 
 /** The history's icons, the pending row's ring size. */

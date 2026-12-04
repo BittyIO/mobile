@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useLayoutEffect, useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useFocusEffect, useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {RootStackParamList} from '@/App';
-import {getRiskConfig, isOpenRiskVersion, needsLimits, riskBoundsFor, updateRiskSettings, useAllowsZeroAllowance, type RiskConfig} from '@/vault/risk';
+import {getRiskConfig, isOpenRiskVersion, needsLimits, riskBoundsFor, takesShortDelay, updateRiskSettings, useAllowsZeroAllowance, type RiskConfig} from '@/vault/risk';
 import {useCapability, useVaultGate} from '@/vault/gate';
 import {NO_LIMIT, versionAtLeast} from '@/vault/capabilities';
 import {BRIDGE_SINCE} from '@/vault/bridge';
@@ -123,7 +123,15 @@ export function RiskValueScreen() {
   // crashed on the changed hook count.
   const zeroAllowed = useAllowsZeroAllowance(vault, network);
   const zeroOk = open || ((zeroAllowed || (risk != null && !risk.read)) && !isTimelock);
-  const presets: readonly bigint[] = open ? OPEN_PRESETS[field] : zeroOk ? [0n, ...PRESETS[field]] : PRESETS[field];
+  // From 1.3.1 the timelock may be under a day: 1 and 10 minutes and an hour beside none, to try it out.
+  const short = isTimelock && takesShortDelay(vaultVersion);
+  const presets: readonly bigint[] = open
+    ? short
+      ? [0n, 60n, 600n, HOUR, ...PRESETS.timelock]
+      : OPEN_PRESETS[field]
+    : zeroOk
+      ? [0n, ...PRESETS[field]]
+      : PRESETS[field];
   const known = riskBoundsFor(open ? '1.1.1' : null, field);
   const bounds = {min: zeroOk ? 0n : known.min, max: known.max};
   // A 1.1.0 vault's loss limit also covers bridges, and its explanations say so.
@@ -147,8 +155,8 @@ export function RiskValueScreen() {
     const v = isTimelock ? BigInt(Math.round(n * Number(HOUR))) : BigInt(Math.floor(n));
     // Outside the bounds the vault would refuse it, so it cannot be picked.
     if (v < bounds.min || v > bounds.max) return null;
-    // A timelock is none or at least a day (RiskTimelockTooShort).
-    if (isTimelock && v > 0n && v < DAY) return null;
+    // Before 1.3.1 a timelock is none or at least a day (RiskTimelockTooShort).
+    if (isTimelock && !short && v > 0n && v < DAY) return null;
     return v;
   };
   const parsed = customValue();
@@ -156,7 +164,9 @@ export function RiskValueScreen() {
 
   // The accepted range, in the unit typed: hours for the timelock, whole USD for the allowances.
   const range = isTimelock
-    ? open
+    ? short
+      ? `0–${Number(bounds.max / HOUR)}`
+      : open
       ? `0, ${Number(DAY / HOUR)}–${Number(bounds.max / HOUR)}`
       : `${Number(bounds.min / HOUR)}–${Number(bounds.max / HOUR)}`
     : `${Number(bounds.min).toLocaleString()}–${Number(bounds.max).toLocaleString()}`;

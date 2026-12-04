@@ -39,7 +39,7 @@ import {AccountSwitch} from '@/components/AccountSwitch';
 
 import {currentCatalog, useAssetCatalog, useCatalogSettled} from '@/core/asset-catalog';
 import {assetCategory, type AssetCategory} from '@/core/assets';
-import {isAssetsList, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
+import {isAssetsList, quietWhenEmpty, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
 import {getFlag, setFlag, getPref, setPref, HIDE_BALANCES, FEE_TIP_DISMISSED, feeTipSeenKey} from '@/core/prefs';
 import {GasIcon} from '@/components/GasIcon';
 import {useGuardLevel} from '@/vault/guard';
@@ -882,10 +882,10 @@ export function VaultHomeScreen() {
    */
   const hideEmptyNative = (r: Row) => isTronNetwork(network) && r.symbol === NATIVE[network].wrapped && r.total === 0;
   /**
-   * Empty rows Assets leaves off by default: WBTC in either account, and ETH too in the smart wallet
-   * (the vault), which is funded in dollars and pays its fees from them. Held, they show as always.
+   * Empty rows Assets leaves off by default ({quietWhenEmpty}) — unless the owner ticked them in the
+   * editor, which is a request to see them. Held, they show as always.
    */
-  const hideEmptyDefault = (r: Row) => r.total === 0 && (r.symbol === 'WBTC' || (!walletOn && r.symbol === 'WETH'));
+  const hideEmptyDefault = (r: Row, picked: Set<string>) => r.total === 0 && quietWhenEmpty(r.symbol, walletOn) && !picked.has(r.symbol);
   /**
    * Tron has no watch lists: Assets only, and only its two assets, TRX and USDT. The wallet shows
    * both even when empty; the vault keeps leaving an empty TRX off ({hideEmptyNative}).
@@ -894,13 +894,15 @@ export function VaultHomeScreen() {
   const tronAsset = (r: Row) => r.symbol === NATIVE[network].wrapped || r.symbol === 'USDT';
   const rowsForList = (listId: string): Row[] => {
     const held = isAssetsList(listId);
-    const starred = new Set(watch.lists.find((l) => l.id === listId)?.symbols ?? []);
+    const list = watch.lists.find((l) => l.id === listId);
+    const starred = new Set(list?.symbols ?? []);
+    const picked = new Set(list?.picked ?? []);
     // Settings › Services: crypto or stock assets switched off are left off every list — unless the
     // account holds some. A balance is never hidden by a display switch, and the total counts all.
     const visible = (tron
       ? rows.filter((r) => tronAsset(r) && (walletOn || !hideEmptyNative(r) || r.total > 0))
       : held
-        ? rows.filter((r) => (starred.has(r.symbol) && !hideEmptyNative(r) && !hideEmptyDefault(r)) || r.total > 0)
+        ? rows.filter((r) => (starred.has(r.symbol) && !hideEmptyNative(r) && !hideEmptyDefault(r, picked)) || r.total > 0)
         : rows.filter((r) => starred.has(r.symbol))
     ).filter((r) => assetShown(r) || r.total > 0);
     // A list of the user's own keeps the order they dragged it into: they chose what is on it,

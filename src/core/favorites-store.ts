@@ -36,7 +36,31 @@ export type WatchList = {
    * screen — "Stocks", "股票" — and only a name the owner types is stored.
    */
   preset?: 'stocks';
+  /**
+   * What the owner ticked themselves, on "Assets". A seeded default that {quietWhenEmpty} leaves
+   * off while empty (WBTC, the smart wallet's ETH) shows once it is in here: a tick is a request to
+   * see the row, and it was ticked in the editor yet missing from the Overview.
+   */
+  picked?: string[];
 };
+
+/**
+ * Seeded onto "Assets" but left off it while empty, unless the owner ticked it ({WatchList.picked}):
+ * WBTC in either account, and ETH in the smart wallet, which is funded in dollars and pays its fees
+ * from them. Held, they show as always.
+ */
+export const quietWhenEmpty = (symbol: string, walletOn: boolean): boolean =>
+  symbol === 'WBTC' || (!walletOn && symbol === 'WETH');
+
+/**
+ * Whether `symbol` is on `list` as the owner sees it — ticked in the editor, a row when empty. A
+ * quiet default on "Assets" counts only once picked, so the editor never shows a tick for a row
+ * the Overview leaves off.
+ */
+export function listHas(list: WatchList | undefined, symbol: string, walletOn: boolean): boolean {
+  if (!list || !list.symbols.includes(symbol)) return false;
+  return !isAssetsList(list.id) || !quietWhenEmpty(symbol, walletOn) || !!list.picked?.includes(symbol);
+}
 
 const store = new MMKV({id: 'bitty.favorites'});
 const listsKey = (n: Network, v: number) => `lists:${n}:v${v}`;
@@ -133,8 +157,11 @@ type State = {
    * rather than somewhere arbitrary in the middle.
    */
   order: Record<string, string[]>;
-  /** Star or unstar, on the list in front. */
-  toggle: (network: Network, symbol: string) => void;
+  /**
+   * Star or unstar, on the list in front. `on`: whether it reads as starred now ({listHas}) — a
+   * quiet default is in the list yet reads off, and a tap on it stars it rather than removing it.
+   */
+  toggle: (network: Network, symbol: string, on?: boolean) => void;
   setOrder: (network: Network, symbols: string[]) => void;
   select: (network: Network, id: string) => void;
   /** Append an empty list and put it in front. Returns its id. */
@@ -210,13 +237,17 @@ export const useFavorites = create<State>((set, get) => {
     active,
     order,
 
-    toggle: (network, symbol) => {
+    toggle: (network, symbol, on) => {
       const cur = activeList(network);
       if (!cur) return;
-      const symbols = cur.symbols.includes(symbol)
-        ? cur.symbols.filter((s) => s !== symbol)
-        : [...cur.symbols, symbol];
-      const next = (get().lists[network] ?? []).map((l) => (l.id === cur.id ? {...l, symbols} : l));
+      const has = on ?? cur.symbols.includes(symbol);
+      const others = cur.symbols.filter((s) => s !== symbol);
+      const symbols = has ? others : [...others, symbol];
+      const rest = (cur.picked ?? []).filter((s) => s !== symbol);
+      const picked = has ? rest : [...rest, symbol];
+      const next = (get().lists[network] ?? []).map((l) =>
+        l.id === cur.id ? {...l, symbols, ...(picked.length ? {picked} : {picked: undefined})} : l,
+      );
       persist(network, next);
       set({lists: {...get().lists, [network]: next}});
     },

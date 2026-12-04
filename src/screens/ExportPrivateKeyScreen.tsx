@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import {asShown} from '@/core/format';
 import {Alert, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useRoute, type RouteProp} from '@react-navigation/native';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -64,7 +65,7 @@ export function ExportPrivateKeyScreen() {
       contentContainerStyle={styles.body}>
       <SettingsGroup>
         <View style={styles.box}>
-          <Text style={styles.addrLabel}>{params.address}</Text>
+          <Text style={styles.addrLabel}>{asShown(params.address)}</Text>
           <Text style={styles.warn}>{t('mobile.phrases.export_warning')}</Text>
         </View>
       </SettingsGroup>

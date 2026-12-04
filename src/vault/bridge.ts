@@ -198,7 +198,10 @@ async function readBridge(network: Network, assets: Asset[]): Promise<BridgeInfo
     allowFailure: true,
   });
   const fact = (i: number) => facts[i]?.result as unknown;
-  const adapter = protocols.find((_, i) => Number(fact(2 * i)) === PROTOCOL_BRIDGE && fact(2 * i + 1) === false);
+  // The newest registered, as the guard catalog picks (core/guard-catalog): a replacement build is
+  // registered after the one it follows, which stays listed when it is not deprecated.
+  const live = protocols.map((p, i) => ({p, i})).filter(({i}) => Number(fact(2 * i)) === PROTOCOL_BRIDGE && fact(2 * i + 1) === false);
+  const adapter = live.length ? live[live.length - 1].p : undefined;
   if (!adapter) return null;
 
   const [spokePool, adapterVersion] = await Promise.all([

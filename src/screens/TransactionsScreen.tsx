@@ -25,6 +25,7 @@ import {GasIcon} from '@/components/GasIcon';
 import {splitMarketSwap, netTrade, isReceiptToken, STAKE_TOKENS, SUPPLY_TOKENS, STAKE_COUNTERPARTY, SUPPLY_COUNTERPARTY, isRelayFeeCollector} from '@/vault/market-trades';
 import {fmtNum, fmtShort, displaySymbol, shortAddress} from '@/core/format';
 import {EXPLORER_TX, isTronNetwork, NATIVE, type Network} from '@/core/chain';
+import {evmToTron} from '@/tron/address';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
 import {asUnderlying, bridgeDestination, categoryForActions, defiMoveFromActions, defiMovesFromActions, describeActions, earnProtocolName, ordersBySetup, stakeClaimFromActions, orderTrade, swapFromActions} from '@/vault/tx-actions';
@@ -60,6 +61,15 @@ function fmtDate(ts: string | null, locale: string): string {
 }
 
 const lc = (s?: string | null) => (s ?? '').toLowerCase();
+/** An address on Tron in its T… form, as Tronscan writes it; anywhere else, as it is. */
+const tronForm = (network: Network, a: string) => {
+  if (!isTronNetwork(network) || !/^0x[0-9a-fA-F]{40}$/.test(a)) return a;
+  try {
+    return evmToTron(a);
+  } catch {
+    return a;
+  }
+};
 
 // One transaction can be a multicall of several vault functions (withdraw from Sky, then market-sell
 // the proceeds). Each shows in full, as its own titled part, rather than one title with stray legs.
@@ -323,6 +333,7 @@ export function classify(
 
 function Leg({r, counterparty, via}: {r: TransferRow; counterparty?: Part['counterparty']; via?: string}) {
   const {t} = useT();
+  const network = useNetwork((s) => s.network);
   const styles = useStyles(makeStyles);
   const out = r.direction === 'out';
   return (
@@ -340,7 +351,7 @@ function Leg({r, counterparty, via}: {r: TransferRow; counterparty?: Part['count
       {counterparty ? (
         <View style={styles.counterparty}>
           <Text style={styles.counterpartyText} numberOfLines={1}>
-            {t(counterparty.direction === 'to' ? 'mobile.home.to_address' : 'mobile.home.from_address', {address: shortAddress(counterparty.address)})}
+            {t(counterparty.direction === 'to' ? 'mobile.home.to_address' : 'mobile.home.from_address', {address: shortAddress(tronForm(network, counterparty.address))})}
           </Text>
         </View>
       ) : via ? (

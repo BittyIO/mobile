@@ -42,7 +42,7 @@ import {bornVault, NEW_VAULT_DEFAULTS_VERSION, NEW_VAULT_LOSS_ALLOWANCE} from '.
 import {relayVaultWrite} from './relay';
 import {MAX_DAILY_ALLOWANCE, NO_LIMIT, OPEN_RISK_SINCE, versionAtLeast} from './capabilities';
 import {readPendingChanges} from './pending-changes';
-import {fetchWhitelist} from './payments';
+import {fetchWhitelist, type PayeeChain} from './payments';
 
 type Acct = Parameters<typeof relayVaultWrite>[0]['account'];
 
@@ -78,6 +78,16 @@ export function riskBoundsFor(version: string | null | undefined, field: RiskFie
   }
   return field === 'timelock' ? {min: 0n, max: RISK_BOUNDS.timelock.max} : {min: 0n, max: MAX_DAILY_ALLOWANCE};
 }
+
+/**
+ * The first vault release that takes a security delay shorter than a day: from it, any delay from 0
+ * to 30 days (MIN_RISK_TIMELOCK became LEGACY_RISK_TIMELOCK, no longer a floor). Before it, a delay
+ * is none or 1 to 30 days (RiskTimelockTooShort).
+ */
+export const SHORT_DELAY_SINCE = '1.3.1';
+
+/** Whether a vault on `version` takes a delay under a day (a few minutes, to try the delay out). */
+export const takesShortDelay = (version: string | null | undefined): boolean => versionAtLeast(version, SHORT_DELAY_SINCE);
 
 /** Whether `value` is one the vault refuses for `field`, on an open release, under TimelockNeedsLimits. */
 export function needsLimits(values: Record<RiskField, bigint>): boolean {
@@ -353,7 +363,8 @@ export type PendingChange =
   | {kind: RiskField | 'gasBudgetDaily' | 'maxFeePerOp'; value: bigint; at: bigint; from?: bigint}
   | {kind: 'newOwner'; address: Address; at: bigint}
   | {kind: 'newAssetManager'; address: Address; perms: number; at: bigint}
-  | {kind: 'whitelistAdd' | 'whitelistRemove'; address: Address; at: bigint; id: string};
+  /** `chain`: where the payee is paid (vault/payments), which decides how its address is written. */
+  | {kind: 'whitelistAdd' | 'whitelistRemove'; address: Address; at: bigint; id: string; chain?: PayeeChain};
 
 /**
  * Everything in flight, soonest first: the vault's own `pendingChanges()` slot read, plus the address
@@ -382,9 +393,9 @@ export async function getPendingChanges(vault: Address, network: Network): Promi
   }
   for (const e of book) {
     if (e.status === WHITELIST_STATUS.pending && e.effectiveAt)
-      out.push({kind: 'whitelistAdd', address: e.recipientAddress as Address, at: BigInt(e.effectiveAt), id: e.id});
+      out.push({kind: 'whitelistAdd', address: e.recipientAddress as Address, at: BigInt(e.effectiveAt), id: e.id, chain: e.chain});
     if (e.status === WHITELIST_STATUS.removalQueued && e.removeAt)
-      out.push({kind: 'whitelistRemove', address: e.recipientAddress as Address, at: BigInt(e.removeAt), id: e.id});
+      out.push({kind: 'whitelistRemove', address: e.recipientAddress as Address, at: BigInt(e.removeAt), id: e.id, chain: e.chain});
   }
   // A change whose time has come is in force, not pending, whatever the read says: the vault applies
   // it lazily, on its next write, and its delegate slot keeps answering with the old entry until then
@@ -507,6 +518,36 @@ export async function fetchSecurityHistory(vault: Address, network: Network): Pr
         return [{kind: r.kind, from: BigInt(r.from), value: BigInt(r.value), ...meta}];
       return [];
     });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where the vault keeps its own count of today's plain sends. No view returns it, so it is read
+ * straight from storage: {VaultStorage} sits at the ERC-7201 root `bitty.storage.vault.main`, and
+ * the pair `ownerSendPeriodStart` (uint64, low 8 bytes) · `ownerSentInPeriod` (uint128, the 16
+ * above) packs into the struct's eighth slot — after the head slot, two mappings, the three
+ * {RiskConfig} slots and `nextWhitelistedRecipientId`. Fields are only ever appended, so the slot
+ * holds on every release; the one after it is the trade-loss pair, which a live vault confirms.
+ */
+const SEND_PERIOD_SLOT = `0x${(0x17e3e73c9899a2a21e7ae5b2fc286a77d4903c0979f27baf0730ce5db138e400n + 7n).toString(16).padStart(64, '0')}` as Hex;
+const DAY = 86_400;
+
+/**
+ * What plain sends have used of the daily allowance: dollars (each stablecoin counted at one, as
+ * the vault meters them) and when that period ends, in unix seconds. The vault's period is 24 hours
+ * from the first send in it, not a calendar day, so once it has run the count reads 0 — as the
+ * vault itself resets it at the next send. Null when the read fails.
+ */
+export async function readSentToday(vault: Address, network: Network): Promise<{usd: number; resetsAt: number | null} | null> {
+  try {
+    const word = await publicClientFor(network).getStorageAt({address: vault, slot: SEND_PERIOD_SLOT});
+    const w = word ? BigInt(word) : 0n;
+    const start = Number(w & 0xffffffffffffffffn);
+    const sent = (w >> 64n) & ((1n << 128n) - 1n);
+    if (start === 0 || Date.now() / 1000 >= start + DAY) return {usd: 0, resetsAt: null};
+    return {usd: Number(sent) / 1e18, resetsAt: start + DAY};
   } catch {
     return null;
   }
