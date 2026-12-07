@@ -6,7 +6,8 @@
  * Every fee-charging adapter asks it and picks its premium rate:
  *   - market trade (Uniswap, adapter 1.1.0+): 0.2% → 0.1%
  *   - limit and TWAP orders (CoW, adapter 1.1.0+): partner fee 0.2% → 0.1%, carried in the appData
- *   - bridge (Across, adapter 1.3.0+): the fee ceiling 0.2% → 0.1%; the app sets the fee, so it asks 0.1%
+ *   - bridge (Across, adapter 1.3.0+): the app sets the fee, 0.1% up to $5 → 0.05% up to $2.50, under
+ *     the adapter's ceiling (0.2%, a premium vault's 0.1%)
  *   - earn (Aave, Sky, Lido, adapter 1.3.0+): 5% → 2.5% of the gain earned while premium
  *
  * Bought on one network, it reaches the owner's vaults on the others as a premium pass (vault 1.3.2+,
@@ -38,8 +39,8 @@ export const PREMIUM_PASS_SINCE = '1.3.2';
 /** What each fee is, without premium and with it, in basis points. */
 export const SWAP_FEE_BPS = 20;
 export const PREMIUM_SWAP_FEE_BPS = 10;
-export const BRIDGE_FEE_BPS_NORMAL = 20;
-export const PREMIUM_BRIDGE_FEE_BPS = 10;
+export const BRIDGE_FEE_BPS_NORMAL = 10;
+export const PREMIUM_BRIDGE_FEE_BPS = 5;
 export const COW_FEE_BPS = 20;
 export const PREMIUM_COW_FEE_BPS = 10;
 export const YIELD_FEE_BPS = 500;

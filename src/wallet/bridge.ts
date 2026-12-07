@@ -5,7 +5,7 @@
  * The routes and the quote are the vault's: the guard's routes (which tokens cross, what arrives,
  * the most a crossing may cost) and Across's quote checked against them (`quoteBridge`). What the
  * adapter does on the vault's behalf, the wallet does in its own transactions:
- *  1. Bitty's fee (`BRIDGE_FEE_BPS`, 0.2%) to the adapter's own fee recipient — the address the
+ *  1. Bitty's fee (`BRIDGE_FEE_BPS`, 0.1% up to $5) to the adapter's own fee recipient — the address the
  *     vault's bridge pays, read from the adapter so Tron's (its own) is right too;
  *  2. for the chain's coin, any of it the wallet holds wrapped is unwrapped first (balances show the
  *     coin and its wrapped token as one figure); for a token, the SpokePool's allowance;

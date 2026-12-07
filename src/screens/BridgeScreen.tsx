@@ -59,7 +59,10 @@ import {FeeRate, PremiumIcon, usePremiumCheck} from '@/components/PremiumNudge';
 import {recordSent} from '@/wallet/sent-log';
 import {
   BRIDGE_FEE_BPS,
+  BRIDGE_FEE_CAP_USD,
+  bridgeFeeCap,
   PREMIUM_BRIDGE_FEE_BPS,
+  PREMIUM_BRIDGE_FEE_CAP_USD,
   BRIDGE_PROTOCOL_NAME,
   BRIDGE_SINCE,
   BridgeQuoteError,
@@ -330,6 +333,17 @@ export function BridgeScreen() {
   // A balance under a cent (0.000074 USDT, ETH dust a withdrawal left) gets no line and no row.
   const prices = usePrices(network, 0, useMemo(() => routesTo.map((r) => r.asset.symbol), [routesTo]));
   const worthOf = (r: BridgeRoute, n: number) => worthShowing(n, r.asset.symbol, prices, r.asset.kind === 'stable');
+  /**
+   * Bitty's fee stops at a dollar cap: in the coin's own units for this route. A stablecoin's is
+   * fixed; another coin's moves with its price, read to two figures so the quote is not asked again
+   * on every tick.
+   */
+  const capPrice = route ? prices.get(route.asset.symbol) : undefined;
+  const capPriceRounded = capPrice ? Number(capPrice.toPrecision(2)) : undefined;
+  const feeCap = useMemo(
+    () => (route ? bridgeFeeCap(network, route, premium.halved ? PREMIUM_BRIDGE_FEE_CAP_USD : BRIDGE_FEE_CAP_USD, capPriceRounded) : null),
+    [network, route, premium.halved, capPriceRounded],
+  );
   /**
    * The positions of a coin a bridge can draw on. Not Lido's: its withdrawal is a queue that pays
    * out days later, so there is nothing there to bridge in the same transaction.
@@ -656,7 +670,7 @@ export function BridgeScreen() {
     setQuoting(true);
     const timer = setTimeout(() => {
       // Only the owner's own vault over there takes the origin owner; someone else is paid as named.
-      quoteBridge(network, route, raw, quoteTo, walletOn || dest.kind !== 'mine' ? zeroAddress : bridgeOriginOwner(network, route.to, owner as Address), feeBps)
+      quoteBridge(network, route, raw, quoteTo, walletOn || dest.kind !== 'mine' ? zeroAddress : bridgeOriginOwner(network, route.to, owner as Address), feeBps, feeCap)
         .then((q) => live && setQuote(q))
         .catch((e) => live && setQuoteErr(e instanceof BridgeQuoteError ? e : new BridgeQuoteError('quote_failed')))
         .finally(() => live && setQuoting(false));
@@ -667,7 +681,7 @@ export function BridgeScreen() {
       setQuoting(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [route, recipient, raw, network, quoteNonce, planKey, dest.kind, assetBad, feeBps]);
+  }, [route, recipient, raw, network, quoteNonce, planKey, dest.kind, assetBad, feeBps, feeCap]);
 
   // To leads: nudge the From amount by what the quote fell short or over, until it lands on the
   // typed amount. The fee hardly moves with the amount, so one or two steps settle it.
@@ -1136,7 +1150,12 @@ export function BridgeScreen() {
               <View style={styles.feeLead}>
                 <Text style={styles.feeLabel}>
                   {premium.on ? <PremiumIcon /> : t('mobile.bridge.bitty_fee')}{' '}
-                  <FeeRate style={styles.feeValue} full={`${BRIDGE_FEE_BPS / 100}%`} half={`${PREMIUM_BRIDGE_FEE_BPS / 100}%`} halved={premium.halved} />
+                  <FeeRate
+                    style={styles.feeValue}
+                    full={`${BRIDGE_FEE_BPS / 100}% ≤ $${BRIDGE_FEE_CAP_USD}`}
+                    half={`${PREMIUM_BRIDGE_FEE_BPS / 100}% ≤ $${PREMIUM_BRIDGE_FEE_CAP_USD}`}
+                    halved={premium.halved}
+                  />
                 </Text>
                 {premium.element}
               </View>

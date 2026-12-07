@@ -3,7 +3,7 @@ export type TermsBlock = {type: 'p'; text: string} | {type: 'ul' | 'ol'; items: 
 export type TermsSection = {title: string; blocks: TermsBlock[]};
 
 /** When these Terms last changed. Shown at the top; change it with the text. */
-export const TERMS_UPDATED = '2026-11-16';
+export const TERMS_UPDATED = '2026-12-07';
 
 /**
  * Bitty's Terms of Use, as structured text: a section per heading, its paragraphs and lists in
@@ -178,7 +178,7 @@ export const TERMS: TermsSection[] = [
           "**Estimates only.** Fees, quotes, prices and amounts shown before you sign are estimates. The final fee depends on the network at the time and may be higher.",
           "**Paid by you.** You may pay gas from your own wallet instead. That transaction is between you and the network.",
           "**No guarantee of service.** The relayer may decline, delay or stop serving any transaction, network or vault, for example if your vault cannot pay or its fee limit is reached. It never sends from your wallet without your choice.",
-          "**Bitty fees.** We charge 0.2% of each market trade, limit order, TWAP order and bridge, taken in the transaction and shown before you sign. We charge nothing else beyond the network fee repayment above. We may change our fees with notice in the apps; a change never applies to a transaction you already signed.",
+          "**Bitty fees.** We charge 0.2% of each market trade, limit order and TWAP order, and 0.1% of each bridge up to $5 a bridge, taken in the transaction and shown before you sign. We charge nothing else beyond the network fee repayment above. We may change our fees with notice in the apps; a change never applies to a transaction you already signed.",
           "**Third-party fees.** Exchanges, order networks and protocols charge their own fees. We are not responsible for them.",
           "**Taxes.** You are responsible for any taxes on your use of the Services."
         ]
