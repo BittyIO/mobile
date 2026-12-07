@@ -11,6 +11,7 @@ import {Amount} from '@/components/Amount';
 import {useActiveFeePayer} from '@/vault/useFeePayer';
 import {isActivated, keyCanActivate, planKeyActivation, priceActivation} from '@/vault/activate';
 import {useWallet} from '@/wallet/store';
+import {useVaults} from '@/core/vault-store';
 import {useAssetCatalog} from '@/core/asset-catalog';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {useT} from '@/i18n';
@@ -180,13 +181,14 @@ export function ActivationFees({gas, label}: {gas: bigint; label: string}) {
   const network = useNetwork((s) => s.network);
   const {payer} = useActiveFeePayer(network);
   const owner = useWallet((s) => s.address);
+  const isSafe = useVaults((s) => !!s.vaults.find((v) => v.index === s.activeIndex)?.safe);
   const stable = useAssetCatalog(network).find((a) => a.kind === 'stable');
   const [price, setPrice] = useState<{trx: boolean; activation: string; op: string | null} | null>(null);
   const tick = useRefreshTick();
   const priceKey = useRef('');
   useEffect(() => {
     let live = true;
-    const k = `${network}|${payer}|${owner}|${stable?.address}|${gas}`;
+    const k = `${network}|${payer}|${owner}|${stable?.address}|${gas}|${isSafe}`;
     // A refresh keeps the figures up until the new ones are in.
     if (priceKey.current !== k) setPrice(null);
     priceKey.current = k;
@@ -201,7 +203,7 @@ export function ActivationFees({gas, label}: {gas: bigint; label: string}) {
         const op = await quoteTronRelayFeeSun(network, gas);
         return {trx: true, activation: `${formatNative(network, key.costSun)} ${sym0}`, op: op == null ? null : `${formatNative(network, op)} ${sym0}`};
       }
-      const p = await priceActivation({owner: owner as `0x${string}`, network, stableCoin: stable.address, allowlistEnabled: false, capped: false});
+      const p = await priceActivation({owner: owner as `0x${string}`, network, stableCoin: stable.address, allowlistEnabled: false, capped: false, safe: isSafe});
       const sym = NATIVE[network].symbol;
       if (payer === 'owner') {
         const op = await quoteOwnerFeeWei(network, gas);
@@ -218,7 +220,7 @@ export function ActivationFees({gas, label}: {gas: bigint; label: string}) {
     return () => {
       live = false;
     };
-  }, [network, payer, owner, stable?.address, gas, tick]);
+  }, [network, payer, owner, stable?.address, gas, tick, isSafe]);
   return (
     <View style={styles.split}>
       <View style={styles.activation}>

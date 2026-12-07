@@ -36,6 +36,12 @@ export type SafeInfo = {
   fallbackHandler: Address | null;
   supported: boolean;
   problems: ('unsupported-version' | 'no-fallback-handler')[];
+  /**
+   * False for a Safe on another network and not yet on this one: its owners and threshold are the
+   * ones its creation names, and the relayer deploys it in the same transaction as its vault's
+   * activation (see vault/activate {SAFE_DEPLOY_GAS}). Absent means deployed.
+   */
+  deployed?: boolean;
 };
 
 /** A payload being signed by a Safe's owners, as the API reports it. */

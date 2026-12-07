@@ -149,6 +149,16 @@ const ACTIVATION_DEADLINE_SECONDS = 600;
 const DECIMALS_ABI = parseAbi(['function decimals() view returns (uint8)']);
 
 /**
+ * A Safe 1.4.1 proxy deployment (`createProxyWithNonce`) through Multicall3: 290k on Arbitrum for a
+ * 2-of-2 Safe, plus Multicall3's own cost and room for more owners. The server prices it from its own
+ * estimate and accepts the signed fee within a band of that.
+ */
+const SAFE_DEPLOY_GAS = BigInt(320_000);
+
+/** Bitty's fee collector vault (the contracts' BITTY_FEE_COLLECTOR): its activation fee would be paid to itself. */
+const BITTY_FEE_COLLECTOR = '0xf0e7f6998b362bd15cf819c7ebfcace8865feca0';
+
+/**
  * The gas the chain BILLS for a call (after refunds), from eth_simulateV1 — what the server prices
  * by (web lib/billed-gas). Null where the node cannot simulate; the caller then estimates.
  */
@@ -287,6 +297,11 @@ export async function priceActivation(o: {
   stableCoin: Address;
   allowlistEnabled: boolean;
   calls?: readonly Hex[];
+  /**
+   * The owner is a Safe. Not on this network yet, the relayer deploys it in the activation's own
+   * transaction (web activateExec), and that deployment is part of the fee.
+   */
+  safe?: boolean;
   /** Hold the fee to the vault's per-operation cap (the vault pays). Off when the owner key pays, which no cap applies to. */
   capped?: boolean;
 }): Promise<ActivationPrice> {
@@ -299,6 +314,14 @@ export async function priceActivation(o: {
     args: [o.owner],
   });
   const {coin, weth} = await activationCoin(o.network, vault, o.stableCoin);
+  // A Safe owner not deployed here yet: deployed by the relayer in the same transaction.
+  const deploysSafe =
+    !!o.safe &&
+    !isTronNetwork(o.network) &&
+    (await client
+      .getCode({address: o.owner})
+      .then((c) => !c || c === '0x')
+      .catch(() => false));
 
   const feedAddress = ETH_USD_FEED[o.network];
   const [gasPrice, ethUsd, decimals] = await Promise.all([
@@ -333,7 +356,7 @@ export async function priceActivation(o: {
         }))) + SIGNED_ACTIVATION_OVERHEAD_GAS
     );
   };
-  const gasUnits = await gasOf(calls);
+  const gasUnits = (await gasOf(calls)) + (deploysSafe ? SAFE_DEPLOY_GAS : BigInt(0));
   const nativeDecimals = NATIVE[o.network].decimals;
   // Priced as a relayed operation is: at cost plus the margin in the wrapped native coin, or converted
   // at the feed's price into the stable coin. The server prices it again and accepts it within a band.
@@ -341,9 +364,12 @@ export async function priceActivation(o: {
   // at the rental's price (web activateExec): the same price, from its quote (/api/vaults/relay/quote).
   // The burn where the server cannot say; it accepts the signed fee within a band of its own quote.
   const feePrice = isTronNetwork(o.network) ? ((await relayEnergyPrice(o.network, gasUnits))?.price ?? gasPrice) : gasPrice;
-  const feeAmount = weth
-    ? activationFeeNative(gasUnits, feePrice)
-    : relayFeeUnits(gasUnits, feePrice, ethUsd, Number(decimals), BigInt(0), nativeDecimals);
+  // Bitty's fee collector would pay its fee to itself: none is asked, and the relayer fronts the gas.
+  const feeAmount = vault.toLowerCase() === BITTY_FEE_COLLECTOR
+    ? BigInt(0)
+    : weth
+      ? activationFeeNative(gasUnits, feePrice)
+      : relayFeeUnits(gasUnits, feePrice, ethUsd, Number(decimals), BigInt(0), nativeDecimals);
 
   // Over the vault's per-operation cap the activation cannot be paid, however the vault is funded:
   // said now, in dollars, before anything is signed — not as the relayer's refusal afterwards.
@@ -381,6 +407,7 @@ export async function activateVault(o: {
     stableCoin: o.stableCoin,
     allowlistEnabled: o.allowlistEnabled,
     calls: o.calls,
+    safe: !!o.account.isContract,
   });
 
   const domain = {
@@ -415,6 +442,7 @@ export async function activateVault(o: {
     // The factory refuses the activation after it.
     deadline,
     signature,
+    safe: !!o.account.isContract,
   });
   return {hash, vault, feeAmount};
 }
@@ -541,6 +569,8 @@ export async function submitActivation(o: {
   calls: readonly Hex[];
   deadline: bigint;
   signature: Hex;
+  /** The owner is a Safe: the relayer deploys it first, in the same transaction, if it is not on this network yet. */
+  safe?: boolean;
 }): Promise<{hash: Hex; vault: Address}> {
   let res: Response;
   try {
@@ -557,6 +587,7 @@ export async function submitActivation(o: {
         allowlistEnabled: o.allowlistEnabled,
         calls: o.calls,
         deadline: o.deadline.toString(),
+        ...(o.safe ? {deploySafe: true} : {}),
       }),
     });
   } catch {

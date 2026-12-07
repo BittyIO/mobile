@@ -447,7 +447,7 @@ async function viaRelayer(opts: EncodedWrite): Promise<RelayResult> {
  */
 async function activationTooHighTogether(opts: EncodedWrite): Promise<boolean> {
   try {
-    await priceActivation({owner: opts.account.address, network: opts.network, stableCoin: opts.stableCoin, allowlistEnabled: false, calls: opts.activationCalls});
+    await priceActivation({owner: opts.account.address, network: opts.network, stableCoin: opts.stableCoin, allowlistEnabled: false, calls: opts.activationCalls, safe: !!opts.account.isContract});
     return false;
   } catch (e) {
     return e instanceof ActivationFeeTooHigh;
