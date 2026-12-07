@@ -79,6 +79,8 @@ export async function finishSafeMessage(network: Network, status: SafeMessageSta
         calls: (m.calls ?? []) as Hex[],
         deadline: big(m.deadline),
         signature,
+        // Always a Safe here: deployed by the relayer in the same transaction if not on this network yet.
+        safe: true,
       });
       return {kind: 'tx', hash};
     }
