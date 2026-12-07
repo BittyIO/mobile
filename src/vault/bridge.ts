@@ -37,13 +37,36 @@ const MAX_COST_BPS = 300;
 /** The protocol behind the adapter this app drives (Across), as the Bridge tab names it. */
 export const BRIDGE_PROTOCOL_NAME = 'Across';
 /**
- * Bitty's fee on a bridge: 0.2%, as on a trade (Terms section 7). Taken out of the amount by the
- * adapter before the deposit, so what arrives is quoted on the rest; the adapter refuses more than
- * its `MAX_FEE_BPS` (also 0.2%), and rounding down keeps this at or under it.
+ * Bitty's fee on a bridge: 0.1%, never more than $5 (Terms section 7). Across itself takes about
+ * 0.01%, so a flat 0.2% made Bitty most of what a large bridge cost. Taken out of the amount by the
+ * adapter before the deposit, so what arrives is quoted on the rest. The adapter refuses more than
+ * its `MAX_FEE_BPS` (0.2%) and is indifferent to less, so the rate and the cap are the app's to set.
  */
-export const BRIDGE_FEE_BPS = 20;
-/** A premium vault's: the Across adapter 1.3.0 holds it to `PREMIUM_MAX_FEE_BPS`, 0.1%. */
-export const PREMIUM_BRIDGE_FEE_BPS = 10;
+export const BRIDGE_FEE_BPS = 10;
+/** A premium vault's: half, under the Across adapter 1.3.0's `PREMIUM_MAX_FEE_BPS` (0.1%). */
+export const PREMIUM_BRIDGE_FEE_BPS = 5;
+/** The most Bitty takes on one bridge, in US dollars; premium halves it too. */
+export const BRIDGE_FEE_CAP_USD = 5;
+export const PREMIUM_BRIDGE_FEE_CAP_USD = 2.5;
+
+/**
+ * The cap in `route`'s input units: a stablecoin at $1, any other coin at `priceUsd`. Null when the
+ * coin has no price yet, and the fee is then the rate alone — never more than it would have been.
+ */
+export function bridgeFeeCap(network: Network, route: BridgeRoute, capUsd: number, priceUsd?: number | null): bigint | null {
+  const dec = route.native ? NATIVE[network].decimals : route.asset.decimals;
+  const usd = route.native || route.asset.kind !== 'stable' ? priceUsd : 1;
+  if (!usd || !(usd > 0)) return null;
+  // In millionths of a dollar first, so a coin's fraction is not rounded away.
+  const micros = BigInt(Math.round((capUsd / usd) * 1e6));
+  return (micros * 10n ** BigInt(dec)) / 1_000_000n;
+}
+
+/** Bitty's fee on `amount`: `bps` of it, no more than `cap` when one is known. */
+export function bridgeFeeOf(amount: bigint, bps: number, cap: bigint | null): bigint {
+  const fee = (amount * BigInt(bps)) / 10_000n;
+  return cap != null && fee > cap ? cap : fee;
+}
 
 const GUARD_ABI = parseAbi([
   'function getProtocols() view returns (address[])',
@@ -358,8 +381,10 @@ export async function quoteBridge(
    * (1.3.0+) refuses more. Lower is accepted by every build, so a premium vault always asks it.
    */
   feeBps: number = BRIDGE_FEE_BPS,
+  /** {bridgeFeeCap}: the most the fee may be, in input units; none caps it at the rate alone. */
+  feeCap: bigint | null = null,
 ): Promise<BridgeQuote> {
-  const fee = (amount * BigInt(feeBps)) / 10_000n;
+  const fee = bridgeFeeOf(amount, feeBps, feeCap);
   const deposit = amount - fee;
   const q = new URLSearchParams({
     inputToken: route.inputToken,
