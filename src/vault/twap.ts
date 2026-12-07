@@ -6,7 +6,7 @@
  */
 import {encodeAbiParameters, parseUnits, type Address, type Hex} from 'viem';
 import type {Signer} from '@/wallet/signer';
-import {apiFetch, apiUrl, CHAIN_ID, type Network} from '@/core/chain';
+import {apiFetch, apiUrl, CHAIN_ID, publicClientFor, type Network} from '@/core/chain';
 import {
   BALANCE_ERC20,
   cowFeeBps,
@@ -23,6 +23,7 @@ import {
 import {VAULT_INTENT_ABI} from '@/core/abi';
 import {assetMeta} from '@/core/assets';
 import {relayVaultWrite} from './relay';
+import {runTwapCancellation} from './twap-cancellation';
 
 
 /**
@@ -195,22 +196,25 @@ export type TwapSchedule = {
   twapId: string;
 };
 
-/** The vault's TWAP schedules (all statuses) from the server. Used to list + cancel. */
-export async function fetchTwapSchedules(vault: Address, network: Network): Promise<TwapSchedule[]> {
+/** The vault's TWAP schedules (all statuses) from the server. A status check can retain cached rows on read failure. */
+export async function fetchTwapSchedules(vault: Address, network: Network, throwOnError = false): Promise<TwapSchedule[]> {
   try {
     const res = await apiFetch(apiUrl(`/api/ethereum/vaults/twap/${vault}`, network));
-    if (!res.ok) return [];
+    if (!res.ok) {
+      if (throwOnError) throw new Error(`TWAP schedule read failed (HTTP ${res.status}).`);
+      return [];
+    }
     const j = (await res.json()) as {data?: TwapSchedule[]};
     return j.data ?? [];
-  } catch {
+  } catch (e) {
+    if (throwOnError) throw e;
     return [];
   }
 }
 
 /**
- * Cancel a TWAP schedule: invalidate its currently-open part order(s) on-chain (gasless) so nothing
- * more settles, then tell the server cron to stop posting future parts. `openPartUids` are the open CoW
- * orders whose appData matches the schedule (the caller filters these from the live order list).
+ * Cancel the currently-open parts on-chain, wait for their receipt, then ask the server to stop
+ * the schedule. A DELETE failure does not say whether the server applied the request.
  */
 export async function cancelTwap(o: {
   account: Signer;
@@ -220,9 +224,13 @@ export async function cancelTwap(o: {
   appData: string;
   openPartUids: Hex[];
   stableCoin: Address;
+  onPartsSubmitted?: (hash: Hex) => void;
+  onPartsConfirmed?: () => void;
+  onScheduleRequest?: () => void;
 }): Promise<void> {
-  if (o.openPartUids.length > 0) {
-    await relayVaultWrite({
+  await runTwapCancellation({
+    openPartUids: o.openPartUids,
+    submitParts: async () => (await relayVaultWrite({
       account: o.account,
       vault: o.vault,
       network: o.network,
@@ -230,10 +238,13 @@ export async function cancelTwap(o: {
       functionName: 'cancelIntentOrders',
       args: [o.intentProtocol, o.openPartUids],
       stableCoin: o.stableCoin,
-    });
-  }
-  // Stop the cron from posting the not-yet-posted parts (idempotent).
-  await fetch(apiUrl(`/api/ethereum/vaults/twap/${o.vault}?appData=${o.appData}`, o.network), {
-    method: 'DELETE',
-  }).catch(() => {});
+    })).hash,
+    waitForReceipt: (hash) => publicClientFor(o.network).waitForTransactionReceipt({hash: hash as Hex, timeout: 180_000}),
+    deleteSchedule: () => fetch(apiUrl(`/api/ethereum/vaults/twap/${o.vault}?appData=${o.appData}`, o.network), {
+      method: 'DELETE',
+    }),
+    onSubmitted: (hash) => o.onPartsSubmitted?.(hash as Hex),
+    onPartsConfirmed: o.onPartsConfirmed,
+    onDeleteStarted: o.onScheduleRequest,
+  });
 }

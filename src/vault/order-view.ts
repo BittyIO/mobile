@@ -8,6 +8,7 @@
  */
 import type {CowOrder} from './limit';
 import type {TwapSchedule} from './twap';
+import type {TwapStopState} from './twap-cancellation';
 
 /** Where an order sits. Both lists bucket by this; the Trade screen shows only two of the three. */
 export type OrderBucket = 'open' | 'finished' | 'cancelled';
@@ -200,10 +201,8 @@ export function twapFilledAt(
 /**
  * How a SCHEDULE ended, when that is worth naming — the one place that decides it.
  *
- * A TWAP has no status of its own: the server's is written by the cron that posts its parts, and
- * that cron has no reason to run again once it stops, so a schedule can sit at `active` long
- * after it is over. What is true is the window and the slots: called off, or the window closed
- * on slots that never filled.
+ * The server status can lag a successful stop request, so a locally accepted DELETE also counts.
+ * A cancelled part alone does not: it says nothing about whether future slots were stopped.
  *
  * Deliberately NOT keyed on the bucket. A schedule whose window has passed is expired whether or
  * not the bucketing has caught up with it, and the row's pill disagreeing with the row's own date
@@ -213,6 +212,7 @@ export function twapFilledAt(
  * schedule, and "Expired" against a row that already dropped its fraction reads as a failure.
  */
 export function twapEnded(g: TwapGroup): 'cancelled' | 'expired' | null {
+  if (g.stopUnconfirmed) return null;
   if (g.bucket === 'cancelled') return 'cancelled';
   return g.schedule.windowEnd * 1000 < Date.now() && g.filled < g.total ? 'expired' : null;
 }
@@ -260,6 +260,7 @@ export function twapVerdict(
   g: TwapGroup,
   t: Translate,
 ): {label: string; tone: 'gray' | 'amber' | 'green'} | null {
+  if (g.stopUnconfirmed) return {label: t('mobile.trade.twap_stop_unconfirmed'), tone: 'amber'};
   const over = twapEnded(g);
   if (over === 'cancelled') return {label: t('vault.cancelled'), tone: 'gray'};
   if (over === 'expired') return {label: t('vault.expired'), tone: 'amber'};
@@ -278,8 +279,12 @@ export type TwapGroup = {
   /** From the SCHEDULE, not from the parts present: slots still to be posted count too. */
   total: number;
   openUids: string[];
+  /** Current parts or the stop request have an uncertain outcome; no repeat DELETE is offered. */
+  stopUnconfirmed: boolean;
   bucket: OrderBucket;
 };
+
+export const twapCanCancel = (g: TwapGroup): boolean => g.bucket === 'open' && !g.stopUnconfirmed;
 
 /**
  * Split a flat order list into the plain orders and one group per TWAP schedule.
@@ -293,6 +298,7 @@ export function splitTwapGroups(
   orders: CowOrder[],
   twaps: Map<string, TwapSchedule>,
   cancelled?: Set<string>,
+  stopStates?: Map<string, TwapStopState>,
 ): {plain: CowOrder[]; groups: TwapGroup[]} {
   const plain: CowOrder[] = [];
   const byAppData = new Map<string, CowOrder[]>();
@@ -335,6 +341,14 @@ export function splitTwapGroups(
      * state, not an open one.
      */
     const over = openUids.length === 0 && (ordered.length >= total || schedule.windowEnd * 1000 < Date.now());
+    const localStop = stopStates?.get(appData);
+    const stopAccepted = st.includes('cancel') || localStop === 'confirmed';
+    const partCancelled = parts.some((p) => effectiveStatus(p, cancelled).toLowerCase().includes('cancel'));
+    // Cancelling a part UID proves only that part is invalid. It does not prove the backend
+    // accepted the schedule stop, even when CoW has already indexed the on-chain cancellation.
+    const stopUnconfirmed = !over && (stopAccepted
+      ? openUids.length > 0
+      : partCancelled || localStop === 'pending' || localStop === 'unconfirmed');
     groups.push({
       appData,
       schedule,
@@ -343,22 +357,9 @@ export function splitTwapGroups(
       filled: parts.filter((p) => effectiveStatus(p, cancelled).toLowerCase().includes('fulfil')).length,
       total,
       openUids,
-      /**
-       * Cancelled if the SERVER says so, or if any slot does.
-       *
-       * The server's word alone was not enough. A schedule's status is written by the cron that
-       * posts its parts, and cancelling a TWAP does not go through that cron — it invalidates the
-       * open uids on chain — so the record went on saying `active` while the thing was over. The
-       * slots meanwhile all read cancelled the moment CoW indexed the invalidation, and with none
-       * of them open the schedule fell through to `over` and was filed under Finished: a TWAP
-       * three fills into ten that the user had called off showed as a schedule that had run its
-       * course, with no pill and the wrong date line.
-       *
-       * One cancelled slot is enough, because a cancel takes every open slot at once — the filled
-       * ones stay filled, so a part-filled schedule is exactly the case this gets right.
-       */
+      stopUnconfirmed,
       bucket:
-        st.includes('cancel') || parts.some((p) => effectiveStatus(p, cancelled).toLowerCase().includes('cancel'))
+        stopUnconfirmed ? 'open' : stopAccepted
           ? 'cancelled'
           : over
             ? 'finished'

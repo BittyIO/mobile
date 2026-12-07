@@ -109,10 +109,10 @@ export function showTx(
         stop();
       });
     },
-    error: (detail?: string) => {
+    error: (detail?: string, allowSoft = true) => {
       stop();
       // Signed and waiting for the multisig's other owners: done for now, not failed.
-      const soft = softMessage(detail);
+      const soft = allowSoft ? softMessage(detail) : null;
       useToasts.getState().update(id, soft ? {kind: 'success', detail: soft} : {kind: 'error', detail});
     },
     /**

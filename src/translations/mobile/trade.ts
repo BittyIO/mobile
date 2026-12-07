@@ -83,6 +83,8 @@ export const trade: MobileTable = {
     pay_to_sell: 'Sell {{pay}} for {{receive}}',
     others: 'Others',
     cancelling: 'Cancelling…',
+    twap_stop_unconfirmed: 'Stop unconfirmed',
+    check_twap_status: 'Check status',
     cancelling_all: 'Cancelling all…',
     no_open_orders: 'No open orders.',
     no_finished_orders: 'No finished orders.',

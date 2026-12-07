@@ -14,7 +14,7 @@
     "pods": "cd ios && pod install",
     "tsc": "tsc --noEmit",
     "lint": "eslint src",
-    "test": "node --test test/capabilities.test.mjs"
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@react-native-clipboard/clipboard": "^1.16.1",

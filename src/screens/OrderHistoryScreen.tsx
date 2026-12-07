@@ -33,6 +33,8 @@ import {
 } from '@/vault/order-view';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {fetchTwapSchedules, type TwapSchedule} from '@/vault/twap';
+import {twapStopKey, type TwapStopState} from '@/vault/twap-cancellation';
+import {getPref} from '@/core/prefs';
 import {useWallet} from '@/wallet/store';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
@@ -260,7 +262,12 @@ export function OrderHistoryScreen() {
    */
   const entries = useMemo<Entry[]>(() => {
     const named = orders.filter((o) => isKnownAsset(network, o.sellToken) && isKnownAsset(network, o.buyToken));
-    const {plain, groups} = splitTwapGroups(named, twaps);
+    const stopStates = new Map<string, TwapStopState>();
+    if (vault) for (const appData of twaps.keys()) {
+      const state = getPref(twapStopKey(network, vault, appData));
+      if (state === 'pending' || state === 'unconfirmed' || state === 'confirmed') stopStates.set(appData, state);
+    }
+    const {plain, groups} = splitTwapGroups(named, twaps, undefined, stopStates);
     const out: Entry[] = [
       ...plain.map((o): Entry => ({
         kind: 'order',
@@ -288,7 +295,7 @@ export function OrderHistoryScreen() {
       })),
     ];
     return out.sort((a, b) => b.at - a.at);
-  }, [orders, trades, twaps, attempts, network]);
+  }, [orders, trades, twaps, attempts, network, vault]);
 
   /**
    * The assets an entry is about — one leg each side, as the user would name them.

@@ -61,6 +61,7 @@ import {placeUniswapXLimit, uniswapXAdapter, uniswapXOpen, UniswapXNoQuoteError}
 import {placeLimitOrder, prepareIntent, cancelLimitOrders, fetchRecentOrders, type CowOrder} from '@/vault/limit';
 import {cancelledAt, cancelledAtAny, recordCancelled} from '@/vault/cancel-log';
 import {placeTwap, fetchTwapSchedules, cancelTwap, type TwapSchedule} from '@/vault/twap';
+import {TwapCancellationError, twapStopKey, type TwapStopState} from '@/vault/twap-cancellation';
 import {
   effectiveStatus,
   fmtIn,
@@ -74,6 +75,7 @@ import {
   fmtExpiry,
   orderBucket,
   splitTwapGroups,
+  twapCanCancel,
   statusPill,
   type OrderBucket,
   type TwapGroup,
@@ -1257,6 +1259,13 @@ export function TradeScreen() {
    * and therefore how far along the TWAP is — can only come from the record kept at placement.
    */
   const [twaps, setTwaps] = useState<Map<string, TwapSchedule>>(() => new Map());
+  const [twapStopRevision, setTwapStopRevision] = useState(0);
+  const saveTwapStop = (appData: string, value: TwapStopState | null) => {
+    const vault = activeVaultAddress(network);
+    if (!vault) return;
+    setPref(twapStopKey(network, vault, appData), value ?? '');
+    setTwapStopRevision((n) => n + 1);
+  };
 
   const refreshOrders = () => {
     if (!owner) return;
@@ -1278,9 +1287,16 @@ export function TradeScreen() {
         setCancelAt(new Map());
       });
     if (walletOn) return setTwaps(new Map());
-    fetchTwapSchedules(vault, network)
+    fetchTwapSchedules(vault, network, true)
       .then((rows) => setTwaps(new Map(rows.map((r) => [r.appData.toLowerCase(), r]))))
-      .catch(() => setTwaps(new Map()));
+      .catch(() => {}); // Keep the last schedule view when a read fails.
+  };
+  const checkTwapStatus = () => {
+    const vault = activeVaultAddress(network);
+    if (!vault) return;
+    fetchTwapSchedules(vault, network, true)
+      .then((rows) => setTwaps(new Map(rows.map((r) => [r.appData.toLowerCase(), r]))))
+      .catch((e) => showToast('error', t('mobile.trade.twap_stop_unconfirmed'), String((e as Error)?.message ?? e)));
   };
   // Orders cancelled in this session, applied over the orderbook until it catches up.
   const [cancelledUids, setCancelledUids] = useState<Set<string>>(() => new Set());
@@ -2413,10 +2429,16 @@ export function TradeScreen() {
    */
   const {plainOrders, twapGroups} = useMemo(
     () => {
-      const {plain, groups} = splitTwapGroups(namedOrders, twaps, cancelledUids);
+      const vault = activeVaultAddress(network);
+      const stopStates = new Map<string, TwapStopState>();
+      if (vault) for (const appData of twaps.keys()) {
+        const state = getPref(twapStopKey(network, vault, appData));
+        if (state === 'pending' || state === 'unconfirmed' || state === 'confirmed') stopStates.set(appData, state);
+      }
+      const {plain, groups} = splitTwapGroups(namedOrders, twaps, cancelledUids, stopStates);
       return {plainOrders: plain, twapGroups: groups};
     },
-    [namedOrders, twaps, cancelledUids],
+    [namedOrders, twaps, cancelledUids, network, twapStopRevision],
   );
 
   /**
@@ -2507,11 +2529,23 @@ export function TradeScreen() {
         appData: g.appData,
         openPartUids: g.openUids as `0x${string}`[],
         stableCoin: pickFeeCoin(),
+        onPartsSubmitted: () => saveTwapStop(g.appData, 'pending'),
+        onPartsConfirmed: () => markCancelled(g.openUids),
+        onScheduleRequest: () => saveTwapStop(g.appData, 'pending'),
       });
-      markCancelled(g.openUids);
+      saveTwapStop(g.appData, 'confirmed');
+      tx.success();
       refreshOrders();
     } catch (e) {
-      tx.error(String((e as Error)?.message ?? e));
+      if (e instanceof TwapCancellationError) {
+        // Neither path sent DELETE, so another attempt cannot repeat that request.
+        if (e.stage === 'parts_reverted' || e.stage === 'parts_submit') saveTwapStop(g.appData, null);
+        else saveTwapStop(g.appData, 'unconfirmed');
+      }
+      // A Safe signature may be filed without a transaction or DELETE. Keep this two-step
+      // cancellation visibly incomplete even though other writes treat that as a soft success.
+      tx.error(String((e as Error)?.message ?? e), false);
+      refreshOrders();
     } finally {
       setCancellingTwap(null);
     }
@@ -3184,7 +3218,7 @@ export function TradeScreen() {
        * sheet to see whether a fill came in above or below it, and the slots still to come
        * gave no hint of what they were waiting for.
        */
-      const canCancel = g.bucket === 'open' && !!intent;
+      const canCancel = twapCanCancel(g) && !!intent;
       /**
        * A finished schedule states what it DID; a running one states what it is for.
        *
@@ -3303,7 +3337,11 @@ export function TradeScreen() {
           })}
           onDetails={() => setTwapInfo(g.appData)}
           cancel={
-            canCancel ? (
+            g.stopUnconfirmed ? (
+              <Pressable onPress={checkTwapStatus} hitSlop={8}>
+                <Text style={styles.cancelInline}>{t('mobile.trade.check_twap_status')}</Text>
+              </Pressable>
+            ) : canCancel ? (
               <Pressable
                 onPress={() =>
                   !cancelGate.allowed
