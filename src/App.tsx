@@ -1,10 +1,11 @@
 import {useService} from '@/core/services-store';
 import {NETWORK_FEATURES, isTronNetwork} from '@/core/chain';
 import React, {useEffect} from 'react';
-import {ActivityIndicator, Platform, StatusBar, StyleSheet, View} from 'react-native';
+import {ActivityIndicator, Linking, Platform, StatusBar, StyleSheet, View} from 'react-native';
 import {SafeAreaProvider, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {NavigationContainer, DarkTheme, DefaultTheme} from '@react-navigation/native';
 import {navigationRef} from '@/core/open-link';
+import {codeFromUrl, setReferralFromLink} from '@/vault/referral';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {VaultOnly} from '@/components/VaultOnly';
@@ -465,6 +466,19 @@ function Root() {
     // Pick up anything still in flight from a previous run: a relayed transaction outlives the app.
     resumePending();
   }, [init]);
+
+  // A referral link (bitty.io/r/CODE) that opened the app, at launch or while running: its code is
+  // only kept on the phone for the activation (vault/referral), nothing is opened. The first link's
+  // code stays for good: a later link with another code changes nothing.
+  useEffect(() => {
+    const take = (url: string | null) => {
+      const code = url ? codeFromUrl(url) : null;
+      if (code) setReferralFromLink(code);
+    };
+    Linking.getInitialURL().then(take).catch(() => {});
+    const sub = Linking.addEventListener('url', (e) => take(e.url));
+    return () => sub.remove();
+  }, []);
 
   if (status === 'unknown') {
     return (

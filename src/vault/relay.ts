@@ -9,6 +9,7 @@
  * Failure surfaces as a thrown error the UI shows — a declined signature or relay means the op can't
  * proceed and the user is told why.
  */
+import {claimPendingReferral} from '@/vault/referral';
 import {takePremiumRider} from './premium-rider';
 import {announcePremiumPurchase, buysPremium} from './premium-announce';
 import {Alert} from 'react-native';
@@ -371,6 +372,8 @@ async function withHandover(opts: EncodedWrite): Promise<EncodedWrite> {
 async function viaOwner(opts: EncodedWrite): Promise<RelayResult> {
   const {account, vault, network} = opts;
   if (!(await isActivated(vault, network))) {
+    // A friend's referral code rides on the activation (vault/referral).
+    await claimPendingReferral({account, vault, network});
     const {hash} = await activateVaultDirect({account, network, allowlistEnabled: false, calls: opts.activationCalls});
     await publicClientFor(network).waitForTransactionReceipt({hash});
     return {hash};
@@ -387,6 +390,8 @@ async function viaRelayer(opts: EncodedWrite): Promise<RelayResult> {
   // `calls` batch, so deploy + init + the op all happen in one signed, gasless call. The relayer takes
   // the activation fee FROM the vault — its stable coin, or its ETH from v1.0.3 — so it must hold some.
   if (!(await isActivated(vault, network))) {
+    // A friend's referral code rides on the activation (vault/referral).
+    await claimPendingReferral({account, vault, network});
     // On Tron, where the key holds the TRX for it: the key activates the vault itself on rented energy,
     // the operation riding on it — the cheapest way (vault/activate planKeyActivation). Paid in TRX
     // from the key, so the per-operation cap does not apply.
