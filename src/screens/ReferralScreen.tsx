@@ -58,7 +58,12 @@ export function ReferralScreen() {
   }
   const code = status.code;
   const months = String(status.months);
-  const history = status.history ?? [];
+  // This year's invites: the friends rewarded in the last 365 days (as the server counts them), then
+  // those still waiting for their activation, oldest first; the rest of the cap is open.
+  const yearAgo = Date.now() / 1000 - 365 * 24 * 60 * 60;
+  const history = [...(status.history ?? [])].reverse();
+  const used = [...history.filter((h) => h.rewarded && h.grantedAt != null && h.grantedAt > yearAgo), ...history.filter((h) => h.grantedAt == null)];
+  const slots = Array.from({length: status.cap}, (_, i) => used[i] ?? null);
   const day = (s: number) => new Date(s * 1000).toLocaleDateString(language);
 
   const copy = () => {
@@ -73,7 +78,7 @@ export function ReferralScreen() {
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical contentInsetAdjustmentBehavior="automatic" style={styles.container} contentContainerStyle={styles.body}>
-      <SettingsGroup label={t('mobile.premium.ref_code')} labelInfo={() => setAbout(true)}>
+      <SettingsGroup label={t('mobile.premium.ref_code')}>
         <View style={styles.card}>
           <Text style={styles.code} selectable>
             {code}
@@ -86,41 +91,26 @@ export function ReferralScreen() {
               <ShareGlyph color={c.onAccent} />
             </Pressable>
           </View>
-          <Text style={styles.offer}>{t('mobile.premium.ref_offer', {cap: String(status.cap), months})}</Text>
         </View>
+        {/* The friend's code this smart wallet was activated with, bottom right. */}
+        {status.claimed ? <Text style={styles.by}>{t('mobile.premium.ref_by', {code: status.claimed.code})}</Text> : null}
       </SettingsGroup>
 
-      {/* How many of the year's invites are used: 4 a year, 3 months each. */}
-      <SettingsGroup>
-        <Row icon="referral" title={t('mobile.premium.ref_invites')} value={`${status.rewarded} / ${status.cap}`} chevron={false} last />
+      {/* The year's invites, one row each: used (when), waiting for the friend's activation, or open. */}
+      <SettingsGroup label={t('mobile.premium.ref_invites')} labelInfo={() => setAbout(true)}>
+        {slots.map((h, i) => (
+          <Row
+            key={i}
+            icon="referral"
+            title={t('mobile.premium.ref_slot', {n: String(i + 1)})}
+            value={!h ? t('mobile.premium.ref_slot_open') : h.grantedAt == null ? t('mobile.premium.ref_h_waiting') : day(h.grantedAt)}
+            chevron={false}
+            last={i === slots.length - 1}
+          />
+        ))}
       </SettingsGroup>
-
-      {/* The friend's code this smart wallet was activated with, if any. */}
-      {status.claimed ? (
-        <SettingsGroup>
-          <Row icon="referral" title={t('mobile.premium.ref_used')} value={status.claimed.code} chevron={false} last />
-        </SettingsGroup>
-      ) : null}
-
-      <SettingsGroup label={t('mobile.premium.ref_history')}>
-        {history.length === 0 ? (
-          <Text style={styles.empty}>{t('mobile.premium.ref_history_empty')}</Text>
-        ) : (
-          history.map((h, i) => (
-            <Row
-              key={`${h.claimedAt}-${i}`}
-              icon="referral"
-              title={t('mobile.premium.ref_h_friend')}
-              sub={day(h.grantedAt ?? h.claimedAt)}
-              value={h.grantedAt == null ? t('mobile.premium.ref_h_waiting') : h.rewarded ? t('mobile.premium.ref_h_added', {months}) : t('mobile.premium.ref_h_capped')}
-              chevron={false}
-              last={i === history.length - 1}
-            />
-          ))
-        )}
-      </SettingsGroup>
-      <Sheet visible={about} title={t('mobile.premium.ref_title')} onClose={() => setAbout(false)}>
-        <Text style={styles.about}>{t('mobile.premium.ref_note', {months, cap: String(status.cap), used: String(status.rewarded)})}</Text>
+      <Sheet visible={about} title={t('mobile.premium.ref_invites')} onClose={() => setAbout(false)}>
+        <Text style={styles.about}>{t('mobile.premium.ref_offer', {cap: String(status.cap), months})}</Text>
       </Sheet>
     </ScrollView>
   );
@@ -134,14 +124,13 @@ const makeStyles = (c: Colors) =>
     card: {alignItems: 'center', gap: 24, paddingVertical: 28, paddingHorizontal: 16},
     code: {fontFamily: MONO, fontSize: 32, fontWeight: '400', letterSpacing: 3, color: c.text},
     actions: {flexDirection: 'row', gap: 28},
-    offer: {fontSize: 14, lineHeight: 20, color: c.subtext, textAlign: 'center', paddingHorizontal: 8},
+    by: {alignSelf: 'flex-end', fontSize: 13, color: c.subtext, paddingHorizontal: 16, paddingBottom: 12, marginTop: -8},
     round: {width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center'},
     roundSoft: {backgroundColor: c.accentSoft},
     roundFill: {backgroundColor: c.accent},
     pressed: {opacity: 0.6},
     note: {fontSize: 13, lineHeight: 18, color: c.subtext},
     about: {fontSize: 15, lineHeight: 22, color: c.text, paddingHorizontal: 4, paddingBottom: 24},
-    empty: {fontSize: 15, color: c.subtext, padding: 16},
   });
 
 const stroke = (color: string) => ({stroke: color, strokeWidth: 2, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const});
