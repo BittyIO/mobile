@@ -38,7 +38,8 @@ export type SettingsIconName =
   | 'newKey'
   | 'wallet'
   | 'upgrade'
-  | 'referral';
+  | 'referral'
+  | 'friend';
 
 // iOS Settings row icons: a white glyph on a small rounded square, one tint per row. Glyphs follow
 // the lucide set the web uses (Globe, Coins, Wrench, Shield, Key, Lock, Zap, Users, Fuel, CalendarClock, Receipt), drawn on a
@@ -89,6 +90,8 @@ export const TINT: Record<SettingsIconName, string> = {
   upgrade: '#0E85FF',
   // Invite a friend: a gift, both sides get Premium time.
   referral: '#FF375F',
+  // A friend invited with the referral code: a person.
+  friend: '#32ADE6',
 };
 
 /** `round` draws it in a circle rather than the rounded square of a Settings row (the header's lock). */
@@ -199,6 +202,12 @@ export function SettingsIcon({name, size = 29, round = false}: {name: SettingsIc
             <Path d="M12 8v13" {...c} />
             <Path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" {...c} />
             <Path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" {...c} />
+          </>
+        ) : name === 'friend' ? (
+          // lucide User: one friend invited with the code.
+          <>
+            <Circle cx={12} cy={8} r={4} {...c} />
+            <Path d="M20 21a8 8 0 0 0-16 0" {...c} />
           </>
         ) : name === 'premium' ? (
           // lucide Crown: premium, halving Bitty's fees.
