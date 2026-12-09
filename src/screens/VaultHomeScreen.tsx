@@ -172,6 +172,7 @@ function AssetList({
   rows,
   loading,
   error,
+  showRowsOnError,
   hidden,
   onTrade,
   onReorder,
@@ -183,6 +184,8 @@ function AssetList({
   rows: Row[];
   loading: boolean;
   error: string | null;
+  /** A prior complete read or saved snapshot can stay visible beside the read error. */
+  showRowsOnError: boolean;
   /** The eye above the total is off: every figure that is the user's own is masked. */
   hidden: boolean;
   /**
@@ -225,9 +228,8 @@ function AssetList({
 
   return (
     <View style={styles.listCard}>
-      {error ? (
-        <Text style={styles.err}>{error}</Text>
-      ) : loading ? (
+      {error ? <Text style={styles.err}>{error}</Text> : null}
+      {error && !showRowsOnError ? null : loading ? (
         <ActivityIndicator color={c.accent} style={{paddingVertical: 20}} />
       ) : rows.length === 0 ? (
         <Text style={styles.note}>{t('vault.no_assets')}</Text>
@@ -718,15 +720,16 @@ export function VaultHomeScreen() {
     }
   }, [snapKey]);
   React.useEffect(() => {
-    if (!ready || !snapKey) return;
+    // The readiness latch also opens on timeout or a balance/position read error. Do not cache those rows.
+    if (!ready || !settledNow || !bal.current || !bal.balances || bal.loading || bal.error || pos.loading || pos.error || !snapKey) return;
     try {
       setPref(snapKey, JSON.stringify(rowsLive));
     } catch {
       // Storage unavailable: the next launch simply waits, as it did before.
     }
-  }, [ready, snapKey, rowsLive]);
-  const showingSnapshot = !ready && !!snapshot;
-  const rows = ready || !snapshot ? rowsLive : snapshot;
+  }, [ready, settledNow, bal.current, bal.balances, bal.loading, bal.error, pos.loading, pos.error, snapKey, rowsLive]);
+  const showingSnapshot = (!ready || (!!bal.error && !bal.balances)) && !!snapshot;
+  const rows = showingSnapshot && snapshot ? snapshot : rowsLive;
 
   /**
    * Tapping an asset's name opens Trade on a pair for it.
@@ -1432,6 +1435,7 @@ export function VaultHomeScreen() {
                     // A watch list shows market data, not balances, and does not.
                     loading={isAssetsList(l.id) ? !ready && !showingSnapshot && !bal.error : bal.loading && !bal.balances}
                     error={bal.error}
+                    showRowsOnError={!!bal.balances || showingSnapshot}
                     hidden={hidden}
                     markets={!isAssetsList(l.id)}
                     reorder={!isAssetsList(l.id)}

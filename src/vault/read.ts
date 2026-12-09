@@ -47,7 +47,8 @@ export function balanceOfSymbol(
 
 /**
  * Read the vault's native + ERC-20 balances. One multicall for the tokens plus one getBalance for
- * native ETH. A token whose call fails is reported as zero rather than failing the whole read.
+ * native ETH. A failed read rejects rather than becoming zero; the shared balance store keeps its
+ * last complete result and records the error.
  */
 export async function readVaultBalances(
   vault: Address,
@@ -72,31 +73,24 @@ export async function readVaultBalances(
     return true;
   });
 
-  const readEach = () =>
-    Promise.all(
-      assets.map((a) =>
-        client
-          .readContract({address: a.address, abi: erc20Abi, functionName: 'balanceOf', args: [vault]})
-          .then((v) => v as bigint)
-          .catch(() => 0n),
-      ),
-    );
+  const readOne = (a: (typeof assets)[number]) =>
+    client.readContract({address: a.address, abi: erc20Abi, functionName: 'balanceOf', args: [vault]}).then((v) => v as bigint);
 
-  const native = await client.getBalance({address: vault}).catch(() => 0n);
+  const native = await client.getBalance({address: vault});
 
   // Prefer one multicall, but some RPCs (seen on Base) don't run aggregate3 cleanly and return an error
   // or all-empty — which would wrongly show every balance as 0. Fall back to individual reads then.
-  let raws: bigint[];
-  try {
-    const results = await client.multicall({
+  const results = await client
+    .multicall({
       contracts: assets.map((a) => ({address: a.address, abi: erc20Abi, functionName: 'balanceOf' as const, args: [vault] as const})),
       allowFailure: true,
-    });
-    raws = results.map((r) => (r.status === 'success' ? (r.result as bigint) : 0n));
-    if (raws.every((v) => v === 0n)) raws = await readEach();
-  } catch {
-    raws = await readEach();
-  }
+    })
+    .catch(() => null);
+  // A failed subcall may be local to one token. Retry only that token, keeping the other results.
+  // An all-zero multicall is also checked individually, as before, for RPCs that return all-empty.
+  const raws: bigint[] = !results || results.every((r) => r.status !== 'success' || r.result === 0n)
+    ? await Promise.all(assets.map(readOne))
+    : await Promise.all(results.map((r, i) => (r.status === 'success' ? (r.result as bigint) : readOne(assets[i]))));
 
   // Native ETH counts as WETH (TRX as WTRX on Tron: NATIVE.wrapped). A live vault wraps ETH the moment it arrives (receive()), and a vault
   // that is not deployed yet wraps whatever sits at its predicted address during initialize, before
