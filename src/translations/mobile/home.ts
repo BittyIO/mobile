@@ -165,7 +165,7 @@ export const home: MobileTable = {
     fee_tip_i_know: "了解",
     fee_tip_never: "今後表示しない",
     fee_tip_title: "{{coin}} なしで始められます",
-    fee_tip_body: "ステーブルコインを入金すれば、Vault はそこからネットワーク手数料を支払います",
+    fee_tip_body: "ステーブルコインを入金すれば、スマートウォレットはそこからネットワーク手数料を支払います",
     watch_list: 'ウォッチリスト',
     watch_list_n: 'ウォッチリスト #{{n}}',
     stocks_list: '株式',

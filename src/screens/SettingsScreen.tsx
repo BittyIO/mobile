@@ -15,6 +15,7 @@ import Svg, {Circle, Path, Rect} from 'react-native-svg';
 import {useAppearance, APPEARANCES, useColors, useStyles, type Colors} from '@/theme';
 import {SettingsRow as Row, makeSettingsStyles} from '@/components/SettingsRow';
 import {usePremium} from '@/components/usePremium';
+import {PREMIUM_SALE} from '@/vault/premium';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {APP_VERSION} from '@/core/app-version';
 import {fetchUpdateInfo, isNewer, promptUpdate} from '@/core/app-update';
@@ -73,7 +74,9 @@ export function SettingsScreen() {
   const premium = usePremium(walletOn ? null : vault, network);
   // Premium is the owner's: bought on any network, it reads On here too. Greyed and closed only
   // where this network has no premium at all and none was bought elsewhere.
-  const premiumHere = premium.on || !!premium.account || !!premium.status?.offered;
+  const premiumHere = premium.on || !!premium.account || (PREMIUM_SALE && !!premium.status?.offered);
+  // Where it is not sold (iOS) the row is only for an owner who already has premium.
+  const premiumRow = PREMIUM_SALE || premium.on || !!premium.account;
   const premiumValue = premium.account ? t('mobile.premium.on') : premium.status ? t('mobile.premium.off') : undefined;
   const {appearance, setAppearance} = useAppearance();
   const c = useColors();
@@ -126,7 +129,7 @@ export function SettingsScreen() {
       {/* The vault's own settings. None in wallet mode: a wallet pays its own fee in the chain's coin
           and has no guard, so neither page has anything to say about it. */}
       {/* Bitty Premium first, a section of its own: what the vault pays Bitty, halved for a year. */}
-      {walletOn ? null : (
+      {walletOn || !premiumRow ? null : (
         <View style={[styles.group, !premiumHere && styles.off]}>
           <Row
             icon="premium"

@@ -35,6 +35,8 @@ import {upgradeSent, withAutoUpgrades} from './auto-upgrade';
 import {REVERT_REASON} from './capabilities';
 import {fetchAttempts} from './attempts';
 
+const tr = (key: string) => translate(useLanguage.getState().language, key);
+
 /** One vault call, unencoded — used to compose a multicall. */
 export type VaultCall = {abi: Abi; functionName: string; args?: readonly unknown[]};
 
@@ -429,8 +431,7 @@ async function viaRelayer(opts: EncodedWrite): Promise<RelayResult> {
       if (e instanceof RelayerUnfunded) throw new VaultFeeRefused(e.message);
       const detail = (e as Error)?.message ?? String(e);
       throw new VaultFeeRefused(
-        'Your vault needs to be activated first; the network fee is paid from a stablecoin (USDT, USDC…) or ETH in the vault. ' +
-          'Send some to your vault address (Overview → Receive), then try again.\n\n(' +
+        tr('mobile.app.activate_first') + '\n\n(' +
           detail +
           ')',
       );

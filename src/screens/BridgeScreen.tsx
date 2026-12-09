@@ -1152,8 +1152,8 @@ export function BridgeScreen() {
                   {premium.on ? <PremiumIcon /> : t('mobile.bridge.bitty_fee')}{' '}
                   <FeeRate
                     style={styles.feeValue}
-                    full={`${BRIDGE_FEE_BPS / 100}% ≤ $${BRIDGE_FEE_CAP_USD}`}
-                    half={`${PREMIUM_BRIDGE_FEE_BPS / 100}% ≤ $${PREMIUM_BRIDGE_FEE_CAP_USD}`}
+                    full={`${BRIDGE_FEE_BPS / 100}%`}
+                    half={`${PREMIUM_BRIDGE_FEE_BPS / 100}%`}
                     halved={premium.halved}
                   />
                 </Text>

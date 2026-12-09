@@ -280,7 +280,7 @@ export const actions: MobileTable = {
     activate: 'スマートウォレットを有効化',
     approve_intent: '{{token}} を承認',
     limit_order: '指値注文',
-    by_asset_manager: 'この操作はあなたではなく、Vault の代理人が署名しました。',
+    by_asset_manager: 'この操作はあなたではなく、スマートウォレットの代理人が署名しました。',
     cancel_intent: '指値注文をキャンセル',
     cancel_intents: '指値注文 {{count}} 件をキャンセル',
     enable_service: '{{name}} を有効化',

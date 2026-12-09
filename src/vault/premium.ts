@@ -16,6 +16,7 @@
  * Paid in a guard stablecoin (the guard's yearly price in whole dollars, $99 if unset) or the chain's
  * wrapped coin at the guard's feed. Bought while premium, the year adds after the current end.
  */
+import {Platform} from 'react-native';
 import {create} from 'zustand';
 import {encodeFunctionData, keccak256, parseAbi, stringToHex, type Address, type Hex} from 'viem';
 import {MMKV} from 'react-native-mmkv';
@@ -32,6 +33,13 @@ import {runningVaultVersion, forgetVaultVersion} from './vault-abi';
 import {versionAtLeast} from './capabilities';
 import {fetchUpgradeTarget} from './manage';
 
+/**
+ * Whether this app sells premium. Not the iOS app: App Store rules want a feature unlocked in an iOS
+ * app bought through Apple's in-app purchase. iOS still honours premium bought elsewhere (web, Android):
+ * the halved fees, its crown and the Settings page saying until when.
+ */
+export const PREMIUM_SALE = Platform.OS !== 'ios';
+
 export const PREMIUM_SINCE = '1.3.0';
 /** The first release that takes a premium pass: premium bought on another network reaches it. */
 export const PREMIUM_PASS_SINCE = '1.3.2';
@@ -39,8 +47,8 @@ export const PREMIUM_PASS_SINCE = '1.3.2';
 /** What each fee is, without premium and with it, in basis points. */
 export const SWAP_FEE_BPS = 20;
 export const PREMIUM_SWAP_FEE_BPS = 10;
-export const BRIDGE_FEE_BPS_NORMAL = 10;
-export const PREMIUM_BRIDGE_FEE_BPS = 5;
+export const BRIDGE_FEE_BPS_NORMAL = 20;
+export const PREMIUM_BRIDGE_FEE_BPS = 10;
 export const COW_FEE_BPS = 20;
 export const PREMIUM_COW_FEE_BPS = 10;
 export const YIELD_FEE_BPS = 500;

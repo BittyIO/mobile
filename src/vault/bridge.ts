@@ -37,17 +37,16 @@ const MAX_COST_BPS = 300;
 /** The protocol behind the adapter this app drives (Across), as the Bridge tab names it. */
 export const BRIDGE_PROTOCOL_NAME = 'Across';
 /**
- * Bitty's fee on a bridge: 0.1%, never more than $5 (Terms section 7). Across itself takes about
- * 0.01%, so a flat 0.2% made Bitty most of what a large bridge cost. Taken out of the amount by the
- * adapter before the deposit, so what arrives is quoted on the rest. The adapter refuses more than
- * its `MAX_FEE_BPS` (0.2%) and is indifferent to less, so the rate and the cap are the app's to set.
+ * Bitty's fee on a bridge: 0.2%, never more than $20 (Terms section 7). Taken out of the amount by
+ * the adapter before the deposit, so what arrives is quoted on the rest. The adapter refuses more
+ * than its `MAX_FEE_BPS` (0.2%) and is indifferent to less, so the dollar cap is the app's to set.
  */
-export const BRIDGE_FEE_BPS = 10;
-/** A premium vault's: half, under the Across adapter 1.3.0's `PREMIUM_MAX_FEE_BPS` (0.1%). */
-export const PREMIUM_BRIDGE_FEE_BPS = 5;
+export const BRIDGE_FEE_BPS = 20;
+/** A premium vault's: half, the Across adapter 1.3.0's `PREMIUM_MAX_FEE_BPS` (0.1%). */
+export const PREMIUM_BRIDGE_FEE_BPS = 10;
 /** The most Bitty takes on one bridge, in US dollars; premium halves it too. */
-export const BRIDGE_FEE_CAP_USD = 5;
-export const PREMIUM_BRIDGE_FEE_CAP_USD = 2.5;
+export const BRIDGE_FEE_CAP_USD = 20;
+export const PREMIUM_BRIDGE_FEE_CAP_USD = 10;
 
 /**
  * The cap in `route`'s input units: a stablecoin at $1, any other coin at `priceUsd`. Null when the
