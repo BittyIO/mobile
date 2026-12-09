@@ -78,22 +78,24 @@ export function ReferralScreen() {
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical contentInsetAdjustmentBehavior="automatic" style={styles.container} contentContainerStyle={styles.body}>
-      <SettingsGroup label={t('mobile.premium.ref_code')}>
-        <View style={styles.card}>
-          <Text style={styles.code} selectable>
-            {code}
-          </Text>
-          <View style={styles.actions}>
-            <Pressable onPress={copy} style={({pressed}) => [styles.round, styles.roundSoft, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={copied ? t('common.copied') : t('common.copy')}>
-              <CopyGlyph color={copied ? c.success : c.accent} done={copied} />
-            </Pressable>
-            <Pressable onPress={share} style={({pressed}) => [styles.round, styles.roundFill, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={t('mobile.premium.ref_share')}>
-              <ShareGlyph color={c.onAccent} />
-            </Pressable>
-          </View>
-        </View>
-        {/* The friend's code this smart wallet was activated with, bottom right. */}
-        {status.claimed ? <Text style={styles.by}>{t('mobile.premium.ref_by', {code: status.claimed.code})}</Text> : null}
+      {/* The code, copied from its row; the friend's code this smart wallet was activated with below. */}
+      <SettingsGroup footer={status.claimed ? t('mobile.premium.ref_by', {code: status.claimed.code}) : undefined}>
+        <Row
+          icon="referral"
+          title={t('mobile.premium.ref_code')}
+          right={
+            <View style={styles.inline}>
+              <Text style={styles.code} selectable>
+                {code}
+              </Text>
+              <Pressable onPress={copy} hitSlop={10} style={({pressed}) => pressed && styles.pressed} accessibilityRole="button" accessibilityLabel={copied ? t('common.copied') : t('common.copy')}>
+                <CopyGlyph color={copied ? c.success : c.accent} done={copied} />
+              </Pressable>
+            </View>
+          }
+          chevron={false}
+          last
+        />
       </SettingsGroup>
 
       {/* The year's invites, one row each: used (when), waiting for the friend's activation, or open. */}
@@ -103,7 +105,17 @@ export function ReferralScreen() {
             key={i}
             icon="referral"
             title={t('mobile.premium.ref_slot', {n: String(i + 1)})}
-            value={!h ? t('mobile.premium.ref_slot_open') : h.grantedAt == null ? t('mobile.premium.ref_h_waiting') : day(h.grantedAt)}
+            value={h ? (h.grantedAt == null ? t('mobile.premium.ref_h_waiting') : day(h.grantedAt)) : undefined}
+            right={
+              h ? undefined : (
+                <Pressable onPress={share} hitSlop={10} style={({pressed}) => pressed && styles.pressed} accessibilityRole="button" accessibilityLabel={t('mobile.premium.ref_share')}>
+                  <View style={styles.inline}>
+                    <Text style={styles.open}>{t('mobile.premium.ref_slot_open')}</Text>
+                    <ShareGlyph color={c.accent} />
+                  </View>
+                </Pressable>
+              )
+            }
             chevron={false}
             last={i === slots.length - 1}
           />
@@ -121,13 +133,9 @@ const makeStyles = (c: Colors) =>
     container: {flex: 1, backgroundColor: c.bg},
     center: {alignItems: 'center', justifyContent: 'center', padding: 24},
     body: {flexGrow: 1, padding: 16, gap: 20},
-    card: {alignItems: 'center', gap: 24, paddingVertical: 28, paddingHorizontal: 16},
-    code: {fontFamily: MONO, fontSize: 32, fontWeight: '400', letterSpacing: 3, color: c.text},
-    actions: {flexDirection: 'row', gap: 28},
-    by: {alignSelf: 'flex-end', fontSize: 13, color: c.subtext, paddingHorizontal: 16, paddingBottom: 12, marginTop: -8},
-    round: {width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center'},
-    roundSoft: {backgroundColor: c.accentSoft},
-    roundFill: {backgroundColor: c.accent},
+    inline: {flexDirection: 'row', alignItems: 'center', gap: 12},
+    code: {fontFamily: MONO, fontSize: 16, fontWeight: '400', letterSpacing: 1, color: c.text},
+    open: {fontSize: 15, color: c.subtext},
     pressed: {opacity: 0.6},
     note: {fontSize: 13, lineHeight: 18, color: c.subtext},
     about: {fontSize: 15, lineHeight: 22, color: c.text, paddingHorizontal: 4, paddingBottom: 24},
@@ -139,7 +147,7 @@ const stroke = (color: string) => ({stroke: color, strokeWidth: 2, fill: 'none',
 function CopyGlyph({color, done}: {color: string; done: boolean}) {
   const k = stroke(color);
   return (
-    <Svg width={26} height={26} viewBox="0 0 24 24">
+    <Svg width={21} height={21} viewBox="0 0 24 24">
       {done ? (
         <Path d="M20 6 9 17l-5-5" {...k} strokeWidth={2.5} />
       ) : (
@@ -156,7 +164,7 @@ function CopyGlyph({color, done}: {color: string; done: boolean}) {
 function ShareGlyph({color}: {color: string}) {
   const k = stroke(color);
   return (
-    <Svg width={26} height={26} viewBox="0 0 24 24">
+    <Svg width={21} height={21} viewBox="0 0 24 24">
       <Path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7" {...k} />
       <Path d="M16 6l-4-4-4 4" {...k} />
       <Path d="M12 2v13" {...k} />
