@@ -67,7 +67,7 @@ export function ReferralSection({vault, network}: {vault: Address; network: Netw
   if (status.code) {
     return (
       <SettingsGroup>
-        <Row icon="referral" title={t('mobile.premium.ref_title')} onPress={() => nav.navigate('Referral')} last />
+        <Row icon="referral" title={t('mobile.premium.ref_title')} value={`${status.rewarded} / ${status.cap}`} onPress={() => nav.navigate('Referral')} last />
       </SettingsGroup>
     );
   }

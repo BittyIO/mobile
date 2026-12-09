@@ -86,7 +86,13 @@ export function ReferralScreen() {
               <ShareGlyph color={c.onAccent} />
             </Pressable>
           </View>
+          <Text style={styles.offer}>{t('mobile.premium.ref_offer', {cap: String(status.cap), months})}</Text>
         </View>
+      </SettingsGroup>
+
+      {/* How many of the year's invites are used: 4 a year, 3 months each. */}
+      <SettingsGroup>
+        <Row icon="referral" title={t('mobile.premium.ref_invites')} value={`${status.rewarded} / ${status.cap}`} chevron={false} last />
       </SettingsGroup>
 
       {/* The friend's code this smart wallet was activated with, if any. */}
@@ -128,6 +134,7 @@ const makeStyles = (c: Colors) =>
     card: {alignItems: 'center', gap: 24, paddingVertical: 28, paddingHorizontal: 16},
     code: {fontFamily: MONO, fontSize: 32, fontWeight: '400', letterSpacing: 3, color: c.text},
     actions: {flexDirection: 'row', gap: 28},
+    offer: {fontSize: 14, lineHeight: 20, color: c.subtext, textAlign: 'center', paddingHorizontal: 8},
     round: {width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center'},
     roundSoft: {backgroundColor: c.accentSoft},
     roundFill: {backgroundColor: c.accent},
