@@ -3,7 +3,7 @@ export type TermsBlock = {type: 'p'; text: string} | {type: 'ul' | 'ol'; items: 
 export type TermsSection = {title: string; blocks: TermsBlock[]};
 
 /** When these Terms last changed. Shown at the top; change it with the text. */
-export const TERMS_UPDATED = '2026-12-07';
+export const TERMS_UPDATED = '2026-12-08';
 
 /**
  * Bitty's Terms of Use, as structured text: a section per heading, its paragraphs and lists in
@@ -20,7 +20,7 @@ export const TERMS: TermsSection[] = [
       },
       {
         "type": "p",
-        "text": "By creating or importing a wallet, activating or using a vault, or otherwise using the Services, you accept these Terms and our Privacy Policy. If you do not agree, do not use the Services."
+        "text": "By creating or importing a wallet, activating or using a smart wallet, or otherwise using the Services, you accept these Terms and our Privacy Policy. If you do not agree, do not use the Services."
       },
       {
         "type": "p",
@@ -37,21 +37,21 @@ export const TERMS: TermsSection[] = [
     "blocks": [
       {
         "type": "p",
-        "text": "Bitty is software for holding, sending, trading, bridging and earning with digital assets through a smart-contract vault that you own."
+        "text": "Bitty is software for holding, sending, trading, bridging and earning with digital assets through a smart wallet, a smart contract that you own."
       },
       {
         "type": "ul",
         "items": [
-          "**The Bitty Vault.** A smart contract on a public blockchain, deployed for and owned by your address (or a multi-signature wallet you name). Only its owner, and an asset manager the owner appoints, can instruct it. A vault is created by its first transaction; until then its address is reserved for you but nothing is deployed.",
-          "**The apps.** The Bitty mobile app and website, which create or import your keys on your device, show your vault, and let you prepare and sign instructions to it.",
-          "**The relayer.** An optional service that submits your signed instructions to the blockchain and pays the network fee, which your vault then repays (section 7).",
+          "**The Bitty Smart Wallet.** A smart contract on a public blockchain, deployed for and owned by your address (or a multi-signature wallet you name). Only its owner, and an asset manager the owner appoints, can instruct it. A smart wallet is created by its first transaction; until then its address is reserved for you but nothing is deployed.",
+          "**The apps.** The Bitty mobile app and website, which create or import your keys on your device, show your smart wallet, and let you prepare and sign instructions to it.",
+          "**The relayer.** An optional service that submits your signed instructions to the blockchain and pays the network fee, which your smart wallet then repays (section 7).",
           "**Supporting services.** Price, balance, history and ownership data we index and serve to the apps, the address book and version information. These are conveniences; the blockchain is the record.",
-          "**Third-party services.** exchanges, bridges, order networks, yield and staking protocols, price oracles and wallets that the apps connect your vault to (section 8). We do not operate them."
+          "**Third-party services.** exchanges, bridges, order networks, yield and staking protocols, price oracles and wallets that the apps connect your smart wallet to (section 8). We do not operate them."
         ]
       },
       {
         "type": "p",
-        "text": "The Services are available on the networks the apps list, which may change. A vault exists only on the networks where it has been deployed."
+        "text": "The Services are available on the networks the apps list, which may change. A smart wallet exists only on the networks where it has been deployed."
       },
       {
         "type": "p",
@@ -64,14 +64,14 @@ export const TERMS: TermsSection[] = [
     "blocks": [
       {
         "type": "p",
-        "text": "Bitty is a developer of software. We never hold your digital assets, your private keys or your seed phrase, and we cannot move, freeze, recover or reverse anything in your vault."
+        "text": "Bitty is a developer of software. We never hold your digital assets, your private keys or your seed phrase, and we cannot move, freeze, recover or reverse anything in your smart wallet."
       },
       {
         "type": "ul",
         "items": [
-          "Your assets sit in your vault, a contract you own. Every transaction is an instruction your key signs; the vault carries it out under its own code.",
-          "The relayer only submits instructions you have signed. It cannot alter them, and your vault rejects anything not signed by its owner or an asset manager it appointed.",
-          "We are not a broker, dealer, exchange, custodian, money transmitter, bank or investment adviser. We do not hold, match or route orders on your behalf, and transactions settle directly between your vault and the smart contracts you choose.",
+          "Your assets sit in your smart wallet, a contract you own. Every transaction is an instruction your key signs; the smart wallet carries it out under its own code.",
+          "The relayer only submits instructions you have signed. It cannot alter them, and your smart wallet rejects anything not signed by its owner or an asset manager it appointed.",
+          "We are not a broker, dealer, exchange, custodian, money transmitter, bank or investment adviser. We do not hold, match or route orders on your behalf, and transactions settle directly between your smart wallet and the smart contracts you choose.",
           "We are not registered or licensed with any financial regulator. Nothing in the Services is investment, legal, tax or financial advice, including yields, prices, quotes and security levels shown in the apps.",
           "These Terms create no fiduciary or agency relationship. We owe you no duties beyond those these Terms expressly state."
         ]
@@ -110,7 +110,7 @@ export const TERMS: TermsSection[] = [
       },
       {
         "type": "p",
-        "text": "We may block addresses, vaults or regions from the apps, the relayer and our data services to comply with law or protect the Services. We cannot block a vault on chain."
+        "text": "We may block addresses, smart wallets or regions from the apps, the relayer and our data services to comply with law or protect the Services. We cannot block a smart wallet on chain."
       }
     ]
   },
@@ -119,48 +119,48 @@ export const TERMS: TermsSection[] = [
     "blocks": [
       {
         "type": "p",
-        "text": "You alone control your vault, so you alone are responsible for the keys that control it."
+        "text": "You alone control your smart wallet, so you alone are responsible for the keys that control it."
       },
       {
         "type": "ul",
         "items": [
-          "**Seed phrase.** The apps create or import a 12- or 24-word seed phrase on your device. It is the only backup of your keys and every vault they own. Anyone who learns it can take everything in those vaults. If you lose it and your device, no one, including us, can restore access.",
+          "**Seed phrase.** The apps create or import a 12- or 24-word seed phrase on your device. It is the only backup of your keys and every smart wallet they own. Anyone who learns it can take everything in those smart wallets. If you lose it and your device, no one, including us, can restore access.",
           "**We never see it.** The phrase and keys stay on your device, protected by its secure storage and biometrics. We do not store, transmit or recover them.",
           "**Keep it offline.** Write it down and store it safely. Keeping it in a photo, a note, email or cloud storage greatly increases the risk of theft.",
-          "**Several owners from one phrase.** Each additional vault you create uses another key derived from the same phrase. The phrase restores them all; names you give vaults and address-book entries are kept only on your device.",
+          "**Several owners from one phrase.** Each additional smart wallet you create uses another key derived from the same phrase. The phrase restores them all; names you give smart wallets and address-book entries are kept only on your device.",
           "**Your device.** You are responsible for its security, its operating system and app updates, and for everything done with your keys, including by malware, phishing or someone who obtains them.",
-          "**Multi-signature wallets.** If your vault is owned by a multi-signature wallet, that wallet's owners and threshold decide what it signs. You are responsible for its configuration and its other owners."
+          "**Multi-signature wallets.** If your smart wallet is owned by a multi-signature wallet, that wallet's owners and threshold decide what it signs. You are responsible for its configuration and its other owners."
         ]
       },
       {
         "type": "p",
-        "text": "We will never ask for your seed phrase or private key. If you suspect your key is compromised, lock your vault (section 6) and move your assets to a new owner."
+        "text": "We will never ask for your seed phrase or private key. If you suspect your key is compromised, lock your smart wallet (section 6) and move your assets to a new owner."
       }
     ]
   },
   {
-    "title": "6. Vault controls",
+    "title": "6. Smart wallet controls",
     "blocks": [
       {
         "type": "p",
-        "text": "Your vault enforces its own safety rules on chain. They protect you only as you configure them, and they bind you as much as anyone who takes your key."
+        "text": "Your smart wallet enforces its own safety rules on chain. They protect you only as you configure them, and they bind you as much as anyone who takes your key."
       },
       {
         "type": "ul",
         "items": [
           "**Timelock.** 1 to 30 days that any loosening must wait out: higher limits, a new whitelisted address, a new asset manager, a new owner. You may have to wait to reach your own money in a new way; tightening applies at once.",
           "**Send to new in 24 hours.** The most stablecoin value plain sends may move in a rolling 24 hours, $0 to $10,000; $0 turns them off. Anything above it, or any other asset, can only go to a whitelisted address.",
-          "**Daily loss limit.** The most market trades and bridges together may lose in a rolling 24 hours, $0 to $10,000; $0 turns market trading and bridging off. A market trade counts what it comes out short against oracle prices and must come within 5% of oracle value, and only assets with a price feed can be traded at market. A bridge counts what does not arrive on the other side, including the bridge's cost and Bitty's fee. On vaults before version 1.1.0 the limit covers market trades only.",
-          "**Whitelisted addresses.** Addresses the vault may pay without those limits, once their timelock has passed. Payments to them are not capped; choose them carefully.",
-          "**Temporary lock.** Freezes the vault's settings at once; money can then go only to existing whitelisted addresses; reversible by the owner. Pending changes are cancelled.",
+          "**Daily loss limit.** The most market trades and bridges together may lose in a rolling 24 hours, $0 to $10,000; $0 turns market trading and bridging off. A market trade counts what it comes out short against oracle prices and must come within 5% of oracle value, and only assets with a price feed can be traded at market. A bridge counts what does not arrive on the other side, including the bridge's cost and Bitty's fee. On smart wallets before version 1.1.0 the limit covers market trades only.",
+          "**Whitelisted addresses.** Addresses the smart wallet may pay without those limits, once their timelock has passed. Payments to them are not capped; choose them carefully.",
+          "**Temporary lock.** Freezes the smart wallet's settings at once; money can then go only to existing whitelisted addresses; reversible by the owner. Pending changes are cancelled.",
           "**Forever lock.** The same freeze, permanently, for anyone, ever. It cannot be undone by you, us or anyone; money can only ever leave to whitelisted addresses.",
           "**Asset manager.** An address you appoint, with the permissions and expiry you set (up to 365 days), to trade and earn but not to send. You are responsible for whom you appoint and what they do within those permissions.",
-          "**Ownership transfer.** Hands the vault to a new owner once the timelock has passed, with no step for the receiver. The transfer is final once it lands; check the address."
+          "**Ownership transfer.** Hands the smart wallet to a new owner once the timelock has passed, with no step for the receiver. The transfer is final once it lands; check the address."
         ]
       },
       {
         "type": "p",
-        "text": "Defaults, presets (\"High\", \"Mid\", \"Low\") and recommendations in the apps are suggestions, not advice. Some controls need a minimum vault version (for example, $0 allowances need version 1.0.5 or later). We cannot override, waive or undo any of them for you."
+        "text": "Defaults, presets (\"High\", \"Mid\", \"Low\") and recommendations in the apps are suggestions, not advice. Some controls need a minimum smart wallet version (for example, $0 allowances need version 1.0.5 or later). We cannot override, waive or undo any of them for you."
       }
     ]
   },
@@ -169,16 +169,16 @@ export const TERMS: TermsSection[] = [
     "blocks": [
       {
         "type": "p",
-        "text": "Every transaction costs a blockchain network fee (gas), paid either by your vault through the relayer or by your own wallet."
+        "text": "Every transaction costs a blockchain network fee (gas), paid either by your smart wallet through the relayer or by your own wallet."
       },
       {
         "type": "ul",
         "items": [
-          "**Paid by your vault.** When you choose to have your vault pay, you sign the instruction and the relayer submits it and pays the gas. Your vault then repays the relayer in a token you allow (such as a stablecoin or wrapped ether), at the network fee actually used plus a margin of 15%, within the per-operation and daily fee limits you set on the vault.",
+          "**Paid by your smart wallet.** When you choose to have your smart wallet pay, you sign the instruction and the relayer submits it and pays the gas. Your smart wallet then repays the relayer in a token you allow (such as a stablecoin or wrapped ether), at the network fee actually used plus a margin of 15%, within the per-operation and daily fee limits you set on the smart wallet.",
           "**Estimates only.** Fees, quotes, prices and amounts shown before you sign are estimates. The final fee depends on the network at the time and may be higher.",
           "**Paid by you.** You may pay gas from your own wallet instead. That transaction is between you and the network.",
-          "**No guarantee of service.** The relayer may decline, delay or stop serving any transaction, network or vault, for example if your vault cannot pay or its fee limit is reached. It never sends from your wallet without your choice.",
-          "**Bitty fees.** We charge 0.2% of each market trade, limit order and TWAP order, and 0.1% of each bridge up to $5 a bridge, taken in the transaction and shown before you sign. We charge nothing else beyond the network fee repayment above. We may change our fees with notice in the apps; a change never applies to a transaction you already signed.",
+          "**No guarantee of service.** The relayer may decline, delay or stop serving any transaction, network or smart wallet, for example if your smart wallet cannot pay or its fee limit is reached. It never sends from your wallet without your choice.",
+          "**Bitty fees.** We charge 0.2% of each market trade, limit order and TWAP order, and 0.2% of each bridge up to $20 a bridge, taken in the transaction and shown before you sign. We charge nothing else beyond the network fee repayment above. We may change our fees with notice in the apps; a change never applies to a transaction you already signed.",
           "**Third-party fees.** Exchanges, order networks and protocols charge their own fees. We are not responsible for them.",
           "**Taxes.** You are responsible for any taxes on your use of the Services."
         ]
@@ -190,11 +190,11 @@ export const TERMS: TermsSection[] = [
     "blocks": [
       {
         "type": "p",
-        "text": "The apps connect your vault to services that other people build and run; you use them at your own election and risk."
+        "text": "The apps connect your smart wallet to services that other people build and run; you use them at your own election and risk."
       },
       {
         "type": "p",
-        "text": "These include, by category: market trading protocols (exchanges and swap routers), limit-order and intent protocols, yield, lending and staking protocols, price oracles, multi-signature wallets, and the blockchain networks themselves. Your vault reaches each protocol through an adapter registered for its category."
+        "text": "These include, by category: market trading protocols (exchanges and swap routers), limit-order and intent protocols, yield, lending and staking protocols, price oracles, multi-signature wallets, and the blockchain networks themselves. Your smart wallet reaches each protocol through an adapter registered for its category."
       },
       {
         "type": "ul",
@@ -202,7 +202,7 @@ export const TERMS: TermsSection[] = [
           "We do not control, audit or guarantee them, and listing one in the apps is not an endorsement.",
           "Their terms, fees and privacy policies apply to you as well as ours.",
           "They can change, pause, fail or be exploited. A limit or TWAP order may never fill, a yield may change or vanish, and an asset deposited with them is subject to their risks.",
-          "Your vault's allow list decides which assets and services it may use. Turning on Bitty's allow list limits it to those Bitty has registered; that registration is not a guarantee of safety.",
+          "Your smart wallet's allow list decides which assets and services it may use. Turning on Bitty's allow list limits it to those Bitty has registered; that registration is not a guarantee of safety.",
           "We are not liable for any loss caused by a third-party service, including one reached through the apps."
         ]
       }
@@ -218,17 +218,17 @@ export const TERMS: TermsSection[] = [
       {
         "type": "ul",
         "items": [
-          "**Smart contracts.** Your vault and every protocol it uses are code that may contain bugs or be exploited, audited or not.",
+          "**Smart contracts.** Your smart wallet and every protocol it uses are code that may contain bugs or be exploited, audited or not.",
           "**Irreversibility.** Transactions are final. There are no refunds, chargebacks or recoveries, including for a wrong address or amount.",
           "**Volatility.** Digital asset prices can fall sharply. Stablecoins can lose their peg.",
           "**Fake tokens.** Anyone can create a token, including copies of real ones. Check any token you add by contract address.",
           "**Network fees.** Gas can rise sharply and suddenly, and a transaction can fail and still cost a fee.",
           "**Oracles and prices.** Price feeds can be wrong, stale or manipulated; trades and limits that rely on them inherit that.",
-          "**Bridges.** A bridge relies on its own contracts and relayers on both networks. A transfer can be delayed, or refunded on the network it left if it is not filled in time. It arrives at your vault on the other network; if you use a new key after signing, that vault can have a different address, which the app shows before you sign.",
+          "**Bridges.** A bridge relies on its own contracts and relayers on both networks. A transfer can be delayed, or refunded on the network it left if it is not filled in time. It arrives at your smart wallet on the other network; if you use a new key after signing, that smart wallet can have a different address, which the app shows before you sign.",
           "**Timelocks work both ways.** The delays that protect you also delay you, including from your own funds.",
           "**Networks.** A blockchain can halt, fork, congest or change its rules. An L2 can stop its sequencer.",
           "**Regulation.** Laws may change and may restrict or end the Services or particular assets where you are.",
-          "**Cryptography.** Advances in computing, including quantum computing, could break today's signatures. We may update the vault for this but make no binding promise to."
+          "**Cryptography.** Advances in computing, including quantum computing, could break today's signatures. We may update the smart wallet for this but make no binding promise to."
         ]
       },
       {
@@ -238,18 +238,18 @@ export const TERMS: TermsSection[] = [
     ]
   },
   {
-    "title": "10. Vault upgrades, app versions and availability",
+    "title": "10. Smart wallet upgrades, app versions and availability",
     "blocks": [
       {
         "type": "p",
-        "text": "Your vault changes only when you choose to upgrade it, and the apps may stop supporting old versions."
+        "text": "Your smart wallet changes only when you choose to upgrade it, and the apps may stop supporting old versions."
       },
       {
         "type": "ul",
         "items": [
-          "**Upgrades are yours to make.** New vault versions are published to Bitty's on-chain registry. Your vault moves to one only when you sign the upgrade. An upgrade cannot be undone, and a newer version may behave differently.",
-          "**App versions.** A vault version may need a newer app. The apps may refuse to act on a vault they cannot run correctly, and ask you to update.",
-          "**No promise of availability.** The apps, the relayer and our data services may be slow, wrong or unavailable, and we may change or end any of them. Your vault stays on chain regardless and can be used with other tools that support it.",
+          "**Upgrades are yours to make.** New smart wallet versions are published to Bitty's on-chain registry. Your smart wallet moves to one only when you sign the upgrade. An upgrade cannot be undone, and a newer version may behave differently.",
+          "**App versions.** A smart wallet version may need a newer app. The apps may refuse to act on a smart wallet they cannot run correctly, and ask you to update.",
+          "**No promise of availability.** The apps, the relayer and our data services may be slow, wrong or unavailable, and we may change or end any of them. Your smart wallet stays on chain regardless and can be used with other tools that support it.",
           "**Your own data sources.** You may point the app at your own blockchain node; we are not responsible for what it returns."
         ]
       }
@@ -264,7 +264,7 @@ export const TERMS: TermsSection[] = [
       },
       {
         "type": "p",
-        "text": "Some code, including the vault contracts, is published under open-source licences. Where an open-source licence applies, its terms govern that code and prevail over this section."
+        "text": "Some code, including the smart wallet contracts, is published under open-source licences. Where an open-source licence applies, its terms govern that code and prevail over this section."
       },
       {
         "type": "p",
@@ -281,7 +281,7 @@ export const TERMS: TermsSection[] = [
       },
       {
         "type": "p",
-        "text": "We do not warrant that the Services, the vault contracts or any third-party service will be uninterrupted, secure, error-free or free of harmful code, or that any price, balance, yield, fee estimate or other information shown is accurate or current. You have not relied on any statement not set out in these Terms."
+        "text": "We do not warrant that the Services, the smart wallet contracts or any third-party service will be uninterrupted, secure, error-free or free of harmful code, or that any price, balance, yield, fee estimate or other information shown is accurate or current. You have not relied on any statement not set out in these Terms."
       },
       {
         "type": "p",
@@ -302,7 +302,7 @@ export const TERMS: TermsSection[] = [
       },
       {
         "type": "p",
-        "text": "Without limiting the above, the Bitty Parties are not liable for: loss of your seed phrase or keys; transactions you or anyone with your keys signed; the operation of your vault's controls as configured; third-party services; network fees or failed transactions; or anything outside our reasonable control."
+        "text": "Without limiting the above, the Bitty Parties are not liable for: loss of your seed phrase or keys; transactions you or anyone with your keys signed; the operation of your smart wallet's controls as configured; third-party services; network fees or failed transactions; or anything outside our reasonable control."
       },
       {
         "type": "p",
@@ -319,7 +319,7 @@ export const TERMS: TermsSection[] = [
     "blocks": [
       {
         "type": "p",
-        "text": "You will defend, indemnify and hold harmless the Bitty Parties from any claim, loss, liability, cost or expense (including reasonable legal fees) arising from: your use of the Services; your vault and the transactions signed with your keys; your use of any third-party service; your breach of these Terms; or your violation of any law or anyone else's rights."
+        "text": "You will defend, indemnify and hold harmless the Bitty Parties from any claim, loss, liability, cost or expense (including reasonable legal fees) arising from: your use of the Services; your smart wallet and the transactions signed with your keys; your use of any third-party service; your breach of these Terms; or your violation of any law or anyone else's rights."
       }
     ]
   },
@@ -332,7 +332,7 @@ export const TERMS: TermsSection[] = [
       },
       {
         "type": "p",
-        "text": "Suspension never touches your vault: it stays on chain, under your keys, with its controls as you set them, and you can use it through other compatible tools or by paying network fees from your own wallet."
+        "text": "Suspension never touches your smart wallet: it stays on chain, under your keys, with its controls as you set them, and you can use it through other compatible tools or by paying network fees from your own wallet."
       },
       {
         "type": "p",
@@ -372,7 +372,7 @@ export const TERMS: TermsSection[] = [
     "blocks": [
       {
         "type": "p",
-        "text": "We may update these Terms, and the date at the top will change when we do. For a material change we will give reasonable notice in the apps or on the website before it takes effect. Continuing to use the Services after it takes effect means you accept it. If you do not, stop using the Services; your vault remains yours."
+        "text": "We may update these Terms, and the date at the top will change when we do. For a material change we will give reasonable notice in the apps or on the website before it takes effect. Continuing to use the Services after it takes effect means you accept it. If you do not, stop using the Services; your smart wallet remains yours."
       }
     ]
   },

@@ -2,7 +2,7 @@
 import type {TermsSection} from '@/core/terms';
 
 /** When this policy last changed. Shown at the top; change it with the text. */
-export const PRIVACY_UPDATED = '2026-10-25';
+export const PRIVACY_UPDATED = '2026-12-08';
 
 /**
  * Bitty's Privacy Policy, in the same shape as the Terms (core/terms): a section per heading, its
@@ -22,7 +22,7 @@ export const PRIVACY: TermsSection[] = [
         },
         {
           "type": "p",
-          "text": "Bitty is non-custodial: your vault is a smart contract you own, and the keys that control it never leave your device. That shapes everything below — we hold very little about you, and most of what the Services show is read from public blockchains."
+          "text": "Bitty is non-custodial: your smart wallet is a smart contract you own, and the keys that control it never leave your device. That shapes everything below — we hold very little about you, and most of what the Services show is read from public blockchains."
         }
       ]
     },
@@ -59,14 +59,14 @@ export const PRIVACY: TermsSection[] = [
           "type": "ul",
           "items": [
             "your seed phrase and keys, in the device's secure storage behind its biometrics;",
-            "names you give your vaults and whitelisted addresses;",
+            "names you give your smart wallets and whitelisted addresses;",
             "tokens you add by contract address, your watch lists, and display settings such as language, currency and theme;",
             "a custom blockchain node (RPC) you set, if any."
           ]
         },
         {
           "type": "p",
-          "text": "They are lost if you delete the app or lose the device, except what the seed phrase restores (your keys and vaults). On the website, similar preferences are kept in your browser's local storage."
+          "text": "They are lost if you delete the app or lose the device, except what the seed phrase restores (your keys and smart wallets). On the website, similar preferences are kept in your browser's local storage."
         }
       ]
     },
@@ -75,13 +75,13 @@ export const PRIVACY: TermsSection[] = [
       "blocks": [
         {
           "type": "p",
-          "text": "What we process is mostly wallet and vault addresses, which are pseudonymous but can be personal data once linked to you. The legal basis given is the one that applies where the GDPR does."
+          "text": "What we process is mostly wallet and smart wallet addresses, which are pseudonymous but can be personal data once linked to you. The legal basis given is the one that applies where the GDPR does."
         },
         {
           "type": "ul",
           "items": [
-            "**Wallet and vault addresses** — whenever the apps load your vault, to show balances, history, positions and pending changes. Basis: contract.",
-            "**Signed instructions you send through the relayer** (vault, signing address, the actions, status and transaction hash) — when the vault pays a network fee for you, to submit them to the blockchain, charge the fee and show the result in your history. Basis: contract.",
+            "**Wallet and smart wallet addresses** — whenever the apps load your smart wallet, to show balances, history, positions and pending changes. Basis: contract.",
+            "**Signed instructions you send through the relayer** (smart wallet, signing address, the actions, status and transaction hash) — when the smart wallet pays a network fee for you, to submit them to the blockchain, charge the fee and show the result in your history. Basis: contract.",
             "**Your fee-payment preference**, by wallet address — when you change it, to pay network fees the way you chose. Basis: contract.",
             "**Recent trade searches**, by wallet address — when you search for an asset, to show your recent searches. Basis: legitimate interest.",
             "**IP address, device and browser type, request logs** — on every request to our servers, to run, secure and debug the Services and prevent abuse. Basis: legitimate interest.",
@@ -101,7 +101,7 @@ export const PRIVACY: TermsSection[] = [
       "blocks": [
         {
           "type": "p",
-          "text": "Everything your vault does on chain — its address, balances, transfers, trades, settings, whitelisted addresses and owner — is recorded on public blockchains that anyone can read, permanently."
+          "text": "Everything your smart wallet does on chain — its address, balances, transfers, trades, settings, whitelisted addresses and owner — is recorded on public blockchains that anyone can read, permanently."
         },
         {
           "type": "p",
@@ -123,13 +123,13 @@ export const PRIVACY: TermsSection[] = [
             "**Error monitoring providers** receive error reports and device and browser details, and on the website, masked recordings of some sessions, to find and fix faults.",
             "**Website analytics (Google Analytics)** receives pages visited, device, approximate location and cookie identifiers, to understand website use.",
             "**Blockchain node providers** receive your IP address and the addresses and data your app reads or sends: the app reads the chain and submits transactions through them. You can set your own node instead.",
-            "**Market trading and limit-order protocols** receive your vault address and order details, as on chain, to quote and settle your trades.",
+            "**Market trading and limit-order protocols** receive your smart wallet address and order details, as on chain, to quote and settle your trades.",
             "**App stores (Apple App Store)** receive what their own policies describe, to deliver the mobile app."
           ]
         },
         {
           "type": "p",
-          "text": "The protocols your vault uses through its adapters (section 8 of the Terms) process your transactions under their own privacy terms. We are not responsible for their practices."
+          "text": "The protocols your smart wallet uses through its adapters (section 8 of the Terms) process your transactions under their own privacy terms. We are not responsible for their practices."
         }
       ]
     },
@@ -162,7 +162,7 @@ export const PRIVACY: TermsSection[] = [
         {
           "type": "ul",
           "items": [
-            "**Indexed on-chain data for your vault:** while the Services support the vault; it stays public on chain regardless.",
+            "**Indexed on-chain data for your smart wallet:** while the Services support the smart wallet; it stays public on chain regardless.",
             "**Relay attempts:** 24 months, for your history and to resolve disputes about fees.",
             "**Fee-payment preference and recent trade searches:** until you change or clear them, or 12 months without use.",
             "**Server logs:** 90 days.",
@@ -204,7 +204,7 @@ export const PRIVACY: TermsSection[] = [
       "blocks": [
         {
           "type": "p",
-          "text": "Depending on where you live, you may ask us to give you a copy of, correct, delete or restrict the personal data we hold about you, object to our processing, receive it in a portable form, or withdraw consent. Email info@bitty.io from any address and tell us which wallet or vault addresses the request concerns; we may ask you to sign a message with that address to prove it is yours. We reply within the time the law sets, usually 30 days, at no charge."
+          "text": "Depending on where you live, you may ask us to give you a copy of, correct, delete or restrict the personal data we hold about you, object to our processing, receive it in a portable form, or withdraw consent. Email info@bitty.io from any address and tell us which wallet or smart wallet addresses the request concerns; we may ask you to sign a message with that address to prove it is yours. We reply within the time the law sets, usually 30 days, at no charge."
         },
         {
           "type": "ul",

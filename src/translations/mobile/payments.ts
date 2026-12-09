@@ -334,7 +334,7 @@ export const payments: MobileTable = {
     tab_cancelled: 'キャンセル済み',
     none_here: 'ありません',
     cant_pay_title: 'このアドレスには支払えません',
-    cant_pay_sends_off: '新しい宛先への送金がオフのため、Vault は待機期間を終えた受取人にのみ支払います。',
+    cant_pay_sends_off: '新しい宛先への送金がオフのため、スマートウォレットは待機期間を終えた受取人にのみ支払います。',
     cant_pay_settings: '設定',
     edit_name: '名前を編集',
     sends_off: '新しい宛先への送金はオフです（24時間以内の新しい宛先への送金が $0）。待機期間を終えた保存済みの受取人を選んでください。',

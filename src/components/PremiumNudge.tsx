@@ -9,7 +9,7 @@ import {TINT} from '@/components/SettingsIcon';
 import {NATIVE, type Network} from '@/core/chain';
 import {usePrices} from '@/vault/usePrices';
 import {usePremium} from '@/components/usePremium';
-import {pickPremiumCoin, premiumCalls, usePremiumOptIn, type PremiumCoin} from '@/vault/premium';
+import {pickPremiumCoin, premiumCalls, PREMIUM_SALE, usePremiumOptIn, type PremiumCoin} from '@/vault/premium';
 import {armPremiumRider, disarmPremiumRider} from '@/vault/premium-rider';
 
 /**
@@ -30,7 +30,8 @@ export function usePremiumCheck(vault: Address | null | undefined, network: Netw
   const px = usePrices(network, 0, [sym, NATIVE[network].wrapped]);
   const nativeUsd = px.get(sym) ?? px.get(NATIVE[network].wrapped) ?? 0;
   const [coin, setCoin] = useState<PremiumCoin | null>(null);
-  const offered = !!status?.offered;
+  // Not sold in this app (iOS): never offered here, so no box and nothing rides on a write.
+  const offered = PREMIUM_SALE && !!status?.offered;
   const price = status?.price ?? 99;
   useFocusEffect(
     useCallback(() => {

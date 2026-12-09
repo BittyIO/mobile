@@ -26,11 +26,13 @@ import {
   COW_FEE_BPS,
   PREMIUM_BRIDGE_FEE_BPS,
   PREMIUM_COW_FEE_BPS,
+  PREMIUM_SALE,
   PREMIUM_SWAP_FEE_BPS,
   PREMIUM_YIELD_FEE_BPS,
   SWAP_FEE_BPS,
   YIELD_FEE_BPS,
 } from '@/vault/premium';
+import {BRIDGE_FEE_CAP_USD, PREMIUM_BRIDGE_FEE_CAP_USD} from '@/vault/bridge';
 
 const pct = (bps: number) => `${bps / 100}%`;
 
@@ -114,7 +116,7 @@ export function PremiumScreen() {
         <Row
           icon="premium"
           title={account ? t('mobile.premium.on') : t('mobile.premium.off')}
-          value={account && until ? t('mobile.premium.until', {date: until}) : t('mobile.premium.price', {price: `$${price}`})}
+          value={account && until ? t('mobile.premium.until', {date: until}) : PREMIUM_SALE ? t('mobile.premium.price', {price: `$${price}`}) : undefined}
           chevron={false}
           last
         />
@@ -129,15 +131,16 @@ export function PremiumScreen() {
           </Text>
           {upgradeAfter}
         </Text>
-      ) : (
+      ) : PREMIUM_SALE ? (
+        // "One purchase covers…": about buying, so not where it is not sold.
         <Text style={styles.note}>{t('mobile.premium.everywhere')}</Text>
-      )}
+      ) : null}
 
       {/* Fee by fee, what it is now and what premium makes it. */}
       <SettingsGroup label={t('mobile.premium.halves')}>
         <Row icon="protocols" leading={<ServiceIcon name="Market" tint={TINT.protocols} />} title={t('mobile.premium.fee_trade')} value={`${pct(SWAP_FEE_BPS)} → ${pct(PREMIUM_SWAP_FEE_BPS)}`} chevron={false} />
         <Row icon="protocols" leading={<ServiceIcon name="Market" tint={TINT.timelock} />} title={t('mobile.premium.fee_orders')} value={`${pct(COW_FEE_BPS)} → ${pct(PREMIUM_COW_FEE_BPS)}`} chevron={false} />
-        <Row icon="network" leading={<ServiceIcon name="Bridge" tint={TINT.network} />} title={t('mobile.bridge.tab')} value={`${pct(BRIDGE_FEE_BPS_NORMAL)} → ${pct(PREMIUM_BRIDGE_FEE_BPS)}`} chevron={false} />
+        <Row icon="network" leading={<ServiceIcon name="Bridge" tint={TINT.network} />} title={t('mobile.bridge.tab')} value={`${pct(BRIDGE_FEE_BPS_NORMAL)} → ${pct(PREMIUM_BRIDGE_FEE_BPS)}\n${t('mobile.premium.max_amount', {amount: `$${BRIDGE_FEE_CAP_USD}`})} → ${t('mobile.premium.max_amount', {amount: `$${PREMIUM_BRIDGE_FEE_CAP_USD}`})}`} chevron={false} />
         <Row
           icon="autoYield"
           leading={<ServiceIcon name="Earn" tint={TINT.autoYield} />}
@@ -148,7 +151,8 @@ export function PremiumScreen() {
         />
       </SettingsGroup>
 
-      {!status.offered ? (
+      {/* Not sold in the iOS app: what premium it has is shown, nothing to buy or extend. */}
+      {!PREMIUM_SALE ? null : !status.offered ? (
         <Text style={styles.note}>{t('mobile.premium.not_here')}</Text>
       ) : (
         <>

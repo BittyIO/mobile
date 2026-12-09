@@ -122,7 +122,8 @@ export async function removePhrase(id: string): Promise<void> {
 /**
  * Options that gate the stored secret behind Face ID / fingerprint ONLY and keep it on this device.
  * Not "or device passcode": the phone's passcode is not the wallet's. Android's prompt is
- * biometric-only whatever this says.
+ * biometric-only whatever this says. The one exception is an iOS device with no biometric enrolled
+ * at all (see {PASSCODE}).
  */
 const SECURE: Keychain.SetOptions = {
   service: SERVICE,
@@ -160,26 +161,39 @@ const legacyPwService = (service: string) => `${service}.pw`;
 const isLegacySealed = (stored: string) => stored.startsWith('bitty-pw1:');
 const allServices = () => [SERVICE, ...savedPhrases().filter((p) => p.id !== MAIN_PHRASE).map((p) => phraseService(p.id)), ...importedKeys().map(importedService)];
 
-/** The biometric copy of `secret`. */
+/**
+ * iOS: the passcode gate, only for a device with no Face ID / Touch ID enrolled — an iPad or a Mac
+ * without one, as App Review uses. Without it such a device could not hold a wallet at all. Once a
+ * face or finger is enrolled, the next read moves the copy behind it ({resaveUnderCurrentSet}).
+ */
+const PASSCODE: Keychain.SetOptions = {...SECURE, accessControl: Keychain.ACCESS_CONTROL.DEVICE_PASSCODE};
+
+/** Whether a face or finger is enrolled now. */
+const biometryEnrolled = async (): Promise<boolean> => !!(await Keychain.getSupportedBiometryType().catch(() => null));
+
+/** iOS: whether the device has a passcode (asked only when no biometric is enrolled). */
+const passcodeSet = (): Promise<boolean> =>
+  Keychain.canImplyAuthentication({authenticationType: Keychain.AUTHENTICATION_TYPE.DEVICE_PASSCODE_OR_BIOMETRICS}).catch(() => false);
+
+/** The gate a new copy goes behind: biometric when one is enrolled; on iOS without one, the passcode. */
+async function gateNow(): Promise<{options: Keychain.SetOptions; bio: boolean}> {
+  if (await biometryEnrolled()) return {options: SECURE, bio: true};
+  if (Platform.OS === 'ios' && (await passcodeSet())) return {options: PASSCODE, bio: false};
+  throw new BiometricsRequiredError();
+}
+
+/** The protected copy of `secret`: behind Face ID / fingerprint, or on iOS without one the passcode. */
 async function putBio(service: string, username: string, secret: string): Promise<void> {
-  await assertCanProtect();
-  await Keychain.setGenericPassword(username, secret, {...SECURE, service});
-  unlockPrefs.set(`currentSet:${service}`, true);
+  const {options, bio} = await gateNow();
+  await Keychain.setGenericPassword(username, secret, {...options, service});
+  if (bio) unlockPrefs.set(`currentSet:${service}`, true);
+  else unlockPrefs.delete(`currentSet:${service}`);
 }
 
 /** Delete what earlier builds sealed under a password, and the old lock's settings. */
 async function dropLegacyPassword(): Promise<void> {
   for (const service of allServices()) await Keychain.resetGenericPassword({service: legacyPwService(service)}).catch(() => false);
   for (const key of ['method', 'pw', 'failures', 'lockUntil']) unlockPrefs.delete(key);
-}
-
-/**
- * Refuse to store a secret behind a biometric when none is enrolled: the gate would be unreachable
- * (iOS) or silently absent (Android). The user sets one up first.
- */
-async function assertCanProtect(): Promise<void> {
-  const type = await Keychain.getSupportedBiometryType().catch(() => null);
-  if (!type) throw new BiometricsRequiredError();
 }
 
 /**
@@ -197,12 +211,14 @@ async function protectThenRead(service: string, creds: {username: string; passwo
 }
 
 /**
- * iOS: items saved under an older gate (Face ID or passcode; then any enrolled face) are saved again
- * under the current one — the faces enrolled now — once one is read (Face ID just passed). Writing
- * shows no prompt.
+ * iOS: items saved under an older gate (Face ID or passcode; then any enrolled face; or the passcode
+ * on a device with no biometric) are saved again under the faces enrolled now, once one is read.
+ * With still no biometric enrolled the copy stays behind the passcode — a biometric gate nobody can
+ * pass would lock the wallet for good. Writing shows no prompt.
  */
 async function resaveUnderCurrentSet(service: string, creds: {username: string; password: string}): Promise<void> {
   if (Platform.OS !== 'ios' || unlockPrefs.getBoolean(`currentSet:${service}`)) return;
+  if (!(await biometryEnrolled())) return;
   if (await Keychain.setGenericPassword(creds.username, creds.password, {...SECURE, service}).catch(() => false)) {
     unlockPrefs.set(`currentSet:${service}`, true);
   }
@@ -344,7 +360,7 @@ export function oneTimeKeys(root: HDKey, index: number): (k: number) => PrivateK
  * cached, and the key stays behind the prompt where it belongs.
  */
 export async function addressesUpTo(count: number, phrase: string = MAIN_PHRASE): Promise<`0x${string}`[] | null> {
-  const m = await readSecret('Add a vault', phraseService(phrase));
+  const m = await readSecret(tr('mobile.app.prompt_add_wallet'), phraseService(phrase));
   if (!m) return null;
   return Array.from({length: count}, (_, i) => mnemonicToAccount(m, {accountIndex: i}).address);
 }
@@ -354,7 +370,7 @@ export async function addressesUpTo(count: number, phrase: string = MAIN_PHRASE)
  * owner to take elsewhere. Null if cancelled. Never logged or sent anywhere.
  */
 export async function exportAccountKey(index: number, phrase: string = MAIN_PHRASE): Promise<`0x${string}` | null> {
-  const m = await readSecret('Show private key', phraseService(phrase));
+  const m = await readSecret(tr('mobile.app.prompt_show_key'), phraseService(phrase));
   if (!m) return null;
   const key = HDKey.fromMasterSeed(mnemonicToSeedSync(m)).derive(`m/44'/60'/${index}'/0/0`).privateKey;
   return key ? toHex(key) : null;
@@ -362,13 +378,13 @@ export async function exportAccountKey(index: number, phrase: string = MAIN_PHRA
 
 /** An imported private key, behind Face ID, for the owner to take elsewhere. Null if cancelled. */
 export async function exportImportedKey(address: Address): Promise<`0x${string}` | null> {
-  const key = await readSecret('Show private key', importedService(address));
+  const key = await readSecret(tr('mobile.app.prompt_show_key'), importedService(address));
   return key ? (key as `0x${string}`) : null;
 }
 
 /** Reveal the raw seed phrase (Face ID). Null if cancelled. */
 export async function revealMnemonic(phrase: string = MAIN_PHRASE): Promise<string | null> {
-  return readSecret('Reveal your seed phrase', phraseService(phrase));
+  return readSecret(tr('mobile.app.prompt_reveal_phrase'), phraseService(phrase));
 }
 
 /**

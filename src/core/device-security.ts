@@ -9,8 +9,8 @@ import {NativeEventEmitter, NativeModules, Platform} from 'react-native';
  * it. These guards shrink that window: refuse to unlock on a compromised device and hide the phrase
  * while the screen is captured.
  *
- * The jailbreak/debugger and screen-capture checks need the native module in
- * `ios/Bitty/DeviceSecurity.{swift,m}` — add both files to the Bitty target in Xcode and rebuild.
+ * iOS: screen capture only, no jailbreak/debugger check (App Review guideline 5.6). The capture
+ * checks need the native module in `ios/Bitty/DeviceSecurity.{swift,m}` — add both files to the Bitty target in Xcode and rebuild.
  * Until then every native call DEGRADES SAFELY (compromise → false, capture → false), so the JS runs
  * unchanged.
  *
@@ -20,7 +20,8 @@ import {NativeEventEmitter, NativeModules, Platform} from 'react-native';
  */
 
 type DeviceSecurityNative = {
-  isCompromised(): Promise<boolean>;
+  /** Android only: root/debugger check. iOS has none (see ios/Bitty/DeviceSecurity.swift). */
+  isCompromised?(): Promise<boolean>;
   isScreenCaptured(): Promise<boolean>;
   /** Android only: FLAG_SECURE on the window (blocks screenshots/recording of the app). */
   setSecure?(on: boolean): Promise<boolean>;
@@ -42,7 +43,9 @@ export const deviceSecurityNativeReady = !!Native;
 export type DeviceSecurityState = 'ok' | 'compromised' | 'unavailable';
 
 export async function deviceSecurityState(): Promise<DeviceSecurityState> {
-  if (!Native) return 'unavailable';
+  // iOS has no such check (App Review guideline 5.6), so there is nothing to warn about there.
+  if (Platform.OS === 'ios') return 'ok';
+  if (!Native?.isCompromised) return 'unavailable';
   try {
     return (await Native.isCompromised()) ? 'compromised' : 'ok';
   } catch {

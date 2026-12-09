@@ -80,7 +80,7 @@ export const vaults: MobileTable = {
   ja: {
     arriving: 'あなたに移転されました。{{date}} からあなたのものになります。',
     show_safe: 'マルチシグのスマートウォレットを表示',
-    show_transferred: '移転済みの Vault を表示',
+    show_transferred: '移転済みのスマートウォレットを表示',
     show_owners: 'オーナーを表示',
     owner_header: 'オーナー：{{address}}',
     transferred_from: '{{address}} から移転',
