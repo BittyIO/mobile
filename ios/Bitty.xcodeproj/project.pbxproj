@@ -343,6 +343,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 89J6R3Z5VD;
 				ENABLE_BITCODE = NO;
+				CODE_SIGN_ENTITLEMENTS = Bitty/Bitty.entitlements;
 				INFOPLIST_FILE = Bitty/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Bitty Wallet";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
@@ -375,6 +376,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 89J6R3Z5VD;
+				CODE_SIGN_ENTITLEMENTS = Bitty/Bitty.entitlements;
 				INFOPLIST_FILE = Bitty/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Bitty Wallet";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";

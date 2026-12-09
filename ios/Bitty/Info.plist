@@ -27,7 +27,7 @@
 			<string>io.bitty.vault</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>bittyvault</string>
+				<string>bitty</string>
 			</array>
 		</dict>
 	</array>

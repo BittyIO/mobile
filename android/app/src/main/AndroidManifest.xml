@@ -32,6 +32,20 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
+        <!-- Referral links (vault/referral): bitty.io/r/CODE opens the app once Android has verified
+             the site's .well-known/assetlinks.json; the app's own bitty://r/CODE always does. -->
+        <intent-filter android:autoVerify="true">
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" android:host="bitty.io" android:pathPrefix="/r/" />
+        </intent-filter>
+        <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="bitty" android:host="r" />
+        </intent-filter>
       </activity>
     </application>
 </manifest>

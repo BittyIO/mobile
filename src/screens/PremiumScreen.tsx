@@ -33,6 +33,8 @@ import {
   YIELD_FEE_BPS,
 } from '@/vault/premium';
 import {BRIDGE_FEE_CAP_USD, PREMIUM_BRIDGE_FEE_CAP_USD} from '@/vault/bridge';
+import {REFERRAL} from '@/vault/referral';
+import {ReferralSection} from '@/components/ReferralSection';
 
 const pct = (bps: number) => `${bps / 100}%`;
 
@@ -150,6 +152,9 @@ export function PremiumScreen() {
           last
         />
       </SettingsGroup>
+
+      {/* Invite a friend: both get 3 months once the friend's smart wallet is activated. */}
+      {REFERRAL && vault ? <ReferralSection vault={vault} network={network} /> : null}
 
       {/* Not sold in the iOS app: what premium it has is shown, nothing to buy or extend. */}
       {!PREMIUM_SALE ? null : !status.offered ? (
