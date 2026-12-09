@@ -381,7 +381,9 @@ export function VaultListScreen() {
   const ownVault = (vault: string, self?: string | null): boolean =>
     !!self && ownerVaultAddress(self as Address, network).toLowerCase() === vault.toLowerCase();
 
-  const [busy, setBusy] = useState(false);
+  // The phrase whose "Add smart wallet" is working: only its row shows the spinner, though every
+  // Add row waits while one is.
+  const [busy, setBusy] = useState<string | null>(null);
   const stable = useAssetCatalog(network).find((a) => a.kind === 'stable')?.address;
   const {ask, sheet} = useConfirmAction();
 
@@ -422,7 +424,7 @@ export function VaultListScreen() {
    * vaults are Vault 1, 2, 3… whatever else the phone holds.
    */
   const onAdd = async (phrase: string = keyring.MAIN_PHRASE) => {
-    setBusy(true);
+    setBusy(phrase);
     try {
       const {setOwner, add} = useVaults.getState();
       const account = nextAccountOf(vaults, phrase);
@@ -435,7 +437,7 @@ export function VaultListScreen() {
       selectVault(add(addrs[account], {phrase, account}));
       nav.goBack();
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
@@ -655,9 +657,9 @@ export function VaultListScreen() {
   const renderGroups = (gs: typeof groups, addTo: string | null) => {
     // Run on under the vaults it divides from them; on its own card (with owners shown) it needs no divider.
     const add = addTo ? (
-      <Pressable key="add" style={[styles.row, gs.length > 0 && !showOwners && styles.addTop]} onPress={() => onAdd(addTo)} disabled={busy}>
+      <Pressable key="add" style={[styles.row, gs.length > 0 && !showOwners && styles.addTop]} onPress={() => onAdd(addTo)} disabled={busy != null}>
         <Text style={styles.link}>{`＋ ${t('mobile.settings.add_vault')}`}</Text>
-        {busy ? <ActivityIndicator color={c.subtext} /> : null}
+        {busy === addTo ? <ActivityIndicator color={c.subtext} /> : null}
       </Pressable>
     ) : null;
     if (showOwners) {
@@ -752,9 +754,9 @@ export function VaultListScreen() {
           {/* Multisig vaults are not the phrase's: they have their own section below. */}
           {renderGroups(groups.filter((g) => g.owner.phrase !== MULTISIG), null)}
           <SettingsGroup>
-            <Pressable style={styles.row} onPress={() => onAdd(sections[0]?.id ?? keyring.MAIN_PHRASE)} disabled={busy}>
+            <Pressable style={styles.row} onPress={() => onAdd(sections[0]?.id ?? keyring.MAIN_PHRASE)} disabled={busy != null}>
               <Text style={styles.link}>{`＋ ${t('mobile.settings.add_vault')}`}</Text>
-              {busy ? <ActivityIndicator color={c.subtext} /> : null}
+              {busy != null ? <ActivityIndicator color={c.subtext} /> : null}
             </Pressable>
           </SettingsGroup>
         </>
