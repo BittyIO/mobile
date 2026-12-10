@@ -2,9 +2,8 @@ import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useWalletMode} from '@/core/account-mode';
 import {useNetwork} from '@/core/network-store';
 import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
-import React, {useCallback, useState} from 'react';
+import React, {useCallback, useEffect, useState} from 'react';
 import {Alert, Linking, Platform, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {showToast} from '@/components/Toast';
 import {useFocusEffect, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
@@ -80,24 +79,28 @@ export function SettingsScreen() {
   const premiumHere = premium.on || !!premium.account || (PREMIUM_SALE && !!premium.status?.offered) || REFERRAL;
   // Where it is not sold (iOS) the row is only for an owner who already has premium.
   const premiumRow = PREMIUM_SALE || REFERRAL || premium.on || !!premium.account;
-  // Rate us: the store's review page. Google Play by package; the App Store by the listing's id,
-  // looked up by bundle id, so the row works the day the listing goes live (it is TestFlight now).
-  const rateUs = async () => {
+  // Rate us: the store's review page. Google Play by package. The App Store by the listing's id,
+  // looked up by bundle id; no listing (TestFlight only, or offline), no row — it appears the day the
+  // listing goes live, with no app update.
+  const [appStoreId, setAppStoreId] = useState<number | null>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    let live = true;
+    fetch('https://itunes.apple.com/lookup?bundleId=io.bitty.vault')
+      .then((r) => r.json() as Promise<{results?: {trackId?: number}[]}>)
+      .then((j) => live && setAppStoreId(j.results?.[0]?.trackId ?? null))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  const canRate = Platform.OS === 'android' || appStoreId != null;
+  const rateUs = () => {
     if (Platform.OS === 'android') {
       Linking.openURL('market://details?id=io.bitty.vault').catch(() => Linking.openURL('https://play.google.com/store/apps/details?id=io.bitty.vault').catch(() => {}));
-      return;
+    } else if (appStoreId != null) {
+      Linking.openURL(`itms-apps://apps.apple.com/app/id${appStoreId}?action=write-review`).catch(() => {});
     }
-    try {
-      const res = await fetch('https://itunes.apple.com/lookup?bundleId=io.bitty.vault');
-      const id = ((await res.json()) as {results?: {trackId?: number}[]}).results?.[0]?.trackId;
-      if (id) {
-        await Linking.openURL(`itms-apps://apps.apple.com/app/id${id}?action=write-review`);
-        return;
-      }
-    } catch {
-      // Offline, or the store would not open: said below.
-    }
-    showToast('error', t('mobile.settings.rate_unavailable'));
   };
   // The referral program's row: on a smart wallet, wherever referrals are on; its count once activated.
   const referralRow = REFERRAL && !!vault;
@@ -220,7 +223,7 @@ export function SettingsScreen() {
       </View>
 
       <View style={styles.group}>
-        <Row icon="rate" title={t('mobile.settings.rate_us')} onPress={rateUs} />
+        {canRate ? <Row icon="rate" title={t('mobile.settings.rate_us')} onPress={rateUs} /> : null}
         <Row icon="follow" title={t('mobile.settings.follow_us')} onPress={() => openLink('https://x.com/bitty_io', 'X')} />
         {/* Both ship with the app and open in a sheet, offline, in this build's version. */}
         <Row icon="terms" title={t('mobile.settings.terms_of_use')} onPress={() => setLegal('terms')} />
