@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {ActivityIndicator, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View} from 'react-native';
 import {useFocusEffect} from '@react-navigation/native';
 import Clipboard from '@react-native-clipboard/clipboard';
-import Svg, {Path, Rect} from 'react-native-svg';
+import Svg, {Circle, Path, Rect} from 'react-native-svg';
 import {useT} from '@/i18n';
 import {useLanguage} from '@/core/language-store';
 import {useNetwork} from '@/core/network-store';
@@ -10,6 +10,7 @@ import {useActiveVaultAddress} from '@/core/active-vault';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {SettingsGroup, SettingsRow as Row} from '@/components/SettingsRow';
 import {Sheet} from '@/components/Sheet';
+import {showToast} from '@/components/Toast';
 import {referralLink, referralStatus, type ReferralStatus} from '@/vault/referral';
 
 const MONO = Platform.select({ios: 'Menlo', default: 'monospace'});
@@ -31,6 +32,7 @@ export function ReferralScreen() {
   const [failed, setFailed] = useState(false);
   const [copied, setCopied] = useState(false);
   const [about, setAbout] = useState(false);
+  const [direct, setDirect] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
@@ -87,7 +89,14 @@ export function ReferralScreen() {
       whatsapp: [`whatsapp://send?text=${text}`, `https://wa.me/?text=${text}`],
       x: [`https://x.com/intent/post?text=${text}`],
       facebook: [`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(link)}`],
+      instagram: ['instagram://app', 'https://www.instagram.com/'],
     };
+    setDirect(false);
+    // Instagram takes no text from a link: the invitation goes on the clipboard, to paste there.
+    if (k === 'instagram') {
+      Clipboard.setString(message);
+      showToast('success', t('mobile.premium.ref_ig_copied'));
+    }
     const tryOpen = async () => {
       for (const u of urls[k]) {
         try {
@@ -100,6 +109,20 @@ export function ReferralScreen() {
       share();
     };
     tryOpen();
+  };
+
+  const SocialButton = ({k}: {k: Social}) => {
+    const name = k === 'sms' ? t('mobile.premium.ref_messages') : NAMES[k];
+    return (
+      <Pressable onPress={() => shareTo(k)} style={({pressed}) => [styles.social, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={name}>
+        <View style={[styles.socialIcon, {backgroundColor: BG[k]}]}>
+          <SocialGlyph name={k} />
+        </View>
+        <Text style={styles.socialName} numberOfLines={1}>
+          {name}
+        </Text>
+      </Pressable>
+    );
   };
 
   return (
@@ -124,18 +147,11 @@ export function ReferralScreen() {
         />
       </SettingsGroup>
 
-      {/* Share the invitation straight to an app. */}
+      {/* Post the invitation publicly; a friend row's share sends it to one person instead. */}
       <SettingsGroup>
         <View style={styles.socials}>
-          {SOCIALS.map((x) => (
-            <Pressable key={x.key} onPress={() => shareTo(x.key)} style={({pressed}) => [styles.social, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={x.key === 'sms' ? t('mobile.premium.ref_messages') : x.name}>
-              <View style={[styles.socialIcon, {backgroundColor: x.bg}]}>
-                <SocialGlyph name={x.key} />
-              </View>
-              <Text style={styles.socialName} numberOfLines={1}>
-                {x.key === 'sms' ? t('mobile.premium.ref_messages') : x.name}
-              </Text>
-            </Pressable>
+          {PUBLIC.map((k) => (
+            <SocialButton key={k} k={k} />
           ))}
         </View>
       </SettingsGroup>
@@ -150,7 +166,7 @@ export function ReferralScreen() {
             value={h ? (h.grantedAt == null ? t('mobile.premium.ref_h_waiting') : day(h.grantedAt)) : undefined}
             right={
               h ? undefined : (
-                <Pressable onPress={share} hitSlop={10} style={({pressed}) => pressed && styles.pressed} accessibilityRole="button" accessibilityLabel={t('mobile.premium.ref_share')}>
+                <Pressable onPress={() => setDirect(true)} hitSlop={10} style={({pressed}) => pressed && styles.pressed} accessibilityRole="button" accessibilityLabel={t('mobile.premium.ref_share')}>
                   <View style={styles.inline}>
                     <Text style={styles.open}>{t('mobile.premium.ref_slot_open')}</Text>
                     <ShareGlyph color={c.accent} />
@@ -163,6 +179,13 @@ export function ReferralScreen() {
           />
         ))}
       </SettingsGroup>
+      <Sheet visible={direct} title={t('mobile.premium.ref_share')} onClose={() => setDirect(false)}>
+        <View style={[styles.socials, styles.sheetRow]}>
+          {DIRECT.map((k) => (
+            <SocialButton key={k} k={k} />
+          ))}
+        </View>
+      </Sheet>
       <Sheet visible={about} title={t('mobile.premium.ref_invites')} onClose={() => setAbout(false)}>
         <Text style={styles.about}>{t('mobile.premium.ref_offer', {cap: String(status.cap), months})}</Text>
       </Sheet>
@@ -182,6 +205,7 @@ const makeStyles = (c: Colors) =>
     social: {alignItems: 'center', gap: 8, width: 72},
     socialIcon: {width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center'},
     socialName: {fontSize: 12, color: c.text},
+    sheetRow: {justifyContent: 'center', gap: 32, paddingBottom: 32},
     pressed: {opacity: 0.6},
     note: {fontSize: 13, lineHeight: 18, color: c.subtext},
     about: {fontSize: 15, lineHeight: 22, color: c.text, paddingHorizontal: 4, paddingBottom: 24},
@@ -218,15 +242,15 @@ function ShareGlyph({color}: {color: string}) {
   );
 }
 
-type Social = 'sms' | 'whatsapp' | 'x' | 'facebook';
-const SOCIALS: {key: Social; name: string; bg: string}[] = [
-  {key: 'sms', name: 'Messages', bg: '#34C759'},
-  {key: 'whatsapp', name: 'WhatsApp', bg: '#25D366'},
-  {key: 'x', name: 'X', bg: '#000000'},
-  {key: 'facebook', name: 'Facebook', bg: '#1877F2'},
-];
+type Social = 'sms' | 'whatsapp' | 'x' | 'facebook' | 'instagram';
+/** Posted for everyone: the section under the code. */
+const PUBLIC: Social[] = ['x', 'facebook', 'instagram'];
+/** Sent to one friend: a friend row's share. */
+const DIRECT: Social[] = ['sms', 'whatsapp'];
+const NAMES: Record<Social, string> = {sms: 'Messages', whatsapp: 'WhatsApp', x: 'X', facebook: 'Facebook', instagram: 'Instagram'};
+const BG: Record<Social, string> = {sms: '#34C759', whatsapp: '#25D366', x: '#000000', facebook: '#1877F2', instagram: '#E1306C'};
 
-/** Each app's mark in white: a speech bubble (lucide), and the WhatsApp, X and Facebook logos. */
+/** Each app's mark in white: a speech bubble (lucide), and the WhatsApp, X, Facebook and Instagram logos. */
 function SocialGlyph({name}: {name: Social}) {
   const fill = {fill: '#fff', stroke: 'none'};
   return (
@@ -240,6 +264,12 @@ function SocialGlyph({name}: {name: Social}) {
         />
       ) : name === 'x' ? (
         <Path {...fill} d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+      ) : name === 'instagram' ? (
+        <>
+          <Rect x={2.5} y={2.5} width={19} height={19} rx={5} stroke="#fff" strokeWidth={2} fill="none" />
+          <Circle cx={12} cy={12} r={4.2} stroke="#fff" strokeWidth={2} fill="none" />
+          <Circle cx={17.4} cy={6.6} r={1.2} fill="#fff" />
+        </>
       ) : (
         <Path {...fill} d="M14 13.5h2.5l1-4H14v-2c0-1.03 0-2 2-2h1.5V2.14c-.326-.043-1.557-.14-2.857-.14C11.928 2 10 3.657 10 6.7v2.8H7v4h3V22h4v-8.5z" />
       )}
