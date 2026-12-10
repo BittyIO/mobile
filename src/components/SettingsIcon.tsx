@@ -39,7 +39,8 @@ export type SettingsIconName =
   | 'wallet'
   | 'upgrade'
   | 'referral'
-  | 'friend';
+  | 'friend'
+  | 'rate';
 
 // iOS Settings row icons: a white glyph on a small rounded square, one tint per row. Glyphs follow
 // the lucide set the web uses (Globe, Coins, Wrench, Shield, Key, Lock, Zap, Users, Fuel, CalendarClock, Receipt), drawn on a
@@ -92,6 +93,8 @@ export const TINT: Record<SettingsIconName, string> = {
   referral: '#FF375F',
   // A friend invited with the referral code: a person.
   friend: '#32ADE6',
+  // Rate the app in its store: a star.
+  rate: '#FF9F0A',
 };
 
 /** `round` draws it in a circle rather than the rounded square of a Settings row (the header's lock). */
@@ -203,6 +206,9 @@ export function SettingsIcon({name, size = 29, round = false}: {name: SettingsIc
             <Path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" {...c} />
             <Path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" {...c} />
           </>
+        ) : name === 'rate' ? (
+          // lucide Star: rate Bitty in the App Store or Google Play.
+          <Path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" {...c} />
         ) : name === 'friend' ? (
           // lucide User: one friend invited with the code.
           <>
