@@ -10,6 +10,7 @@ import {useActiveVaultAddress} from '@/core/active-vault';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {SettingsGroup, SettingsRow as Row} from '@/components/SettingsRow';
 import {Sheet} from '@/components/Sheet';
+import {ReferralSection} from '@/components/ReferralSection';
 import {showToast} from '@/components/Toast';
 import {referralLink, referralStatus, type ReferralStatus} from '@/vault/referral';
 
@@ -54,6 +55,14 @@ export function ReferralScreen() {
     }, [vault, network]),
   );
 
+  // Not activated yet: the friend's code it will be activated with, as on the Premium page.
+  if (status && !status.code && vault) {
+    return (
+      <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical contentInsetAdjustmentBehavior="automatic" style={styles.container} contentContainerStyle={styles.body}>
+        <ReferralSection vault={vault} network={network} />
+      </ScrollView>
+    );
+  }
   if (!status?.code) {
     return <View style={[styles.container, styles.center]}>{failed ? <Text style={styles.note}>{t('mobile.premium.ref_err_failed')}</Text> : <ActivityIndicator />}</View>;
   }

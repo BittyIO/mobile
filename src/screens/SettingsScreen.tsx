@@ -2,9 +2,9 @@ import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useWalletMode} from '@/core/account-mode';
 import {useNetwork} from '@/core/network-store';
 import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
-import React, {useState} from 'react';
+import React, {useCallback, useState} from 'react';
 import {Alert, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {useNavigation} from '@react-navigation/native';
+import {useFocusEffect, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
 
@@ -16,7 +16,7 @@ import {useAppearance, APPEARANCES, useColors, useStyles, type Colors} from '@/t
 import {SettingsRow as Row, makeSettingsStyles} from '@/components/SettingsRow';
 import {usePremium} from '@/components/usePremium';
 import {PREMIUM_SALE} from '@/vault/premium';
-import {REFERRAL} from '@/vault/referral';
+import {REFERRAL, referralStatus, type ReferralStatus} from '@/vault/referral';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {APP_VERSION} from '@/core/app-version';
 import {fetchUpdateInfo, isNewer, promptUpdate} from '@/core/app-update';
@@ -79,6 +79,21 @@ export function SettingsScreen() {
   const premiumHere = premium.on || !!premium.account || (PREMIUM_SALE && !!premium.status?.offered) || REFERRAL;
   // Where it is not sold (iOS) the row is only for an owner who already has premium.
   const premiumRow = PREMIUM_SALE || REFERRAL || premium.on || !!premium.account;
+  // The referral program's row: on a smart wallet, wherever referrals are on; its count once activated.
+  const referralRow = REFERRAL && !!vault;
+  const [referral, setReferral] = useState<ReferralStatus | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      if (!referralRow || !vault) return;
+      let live = true;
+      referralStatus(vault, network)
+        .then((r) => live && setReferral(r))
+        .catch(() => {});
+      return () => {
+        live = false;
+      };
+    }, [referralRow, vault, network]),
+  );
   const premiumValue = premium.account ? t('mobile.premium.on') : premium.status ? t('mobile.premium.off') : undefined;
   const {appearance, setAppearance} = useAppearance();
   const c = useColors();
@@ -131,15 +146,23 @@ export function SettingsScreen() {
       {/* The vault's own settings. None in wallet mode: a wallet pays its own fee in the chain's coin
           and has no guard, so neither page has anything to say about it. */}
       {/* Bitty Premium first, a section of its own: what the vault pays Bitty, halved for a year. */}
-      {walletOn || !premiumRow ? null : (
-        <View style={[styles.group, !premiumHere && styles.off]}>
-          <Row
-            icon="premium"
-            title={t('mobile.premium.title')}
-            value={premiumHere ? premiumValue : t('mobile.premium.unavailable')}
-            onPress={premiumHere ? () => nav.navigate('Premium') : undefined}
-            last
-          />
+      {/* Then the referral program: the code to invite friends with, and how many have come. */}
+      {walletOn || (!premiumRow && !referralRow) ? null : (
+        <View style={styles.group}>
+          {premiumRow ? (
+            <View style={!premiumHere && styles.off}>
+              <Row
+                icon="premium"
+                title={t('mobile.premium.title')}
+                value={premiumHere ? premiumValue : t('mobile.premium.unavailable')}
+                onPress={premiumHere ? () => nav.navigate('Premium') : undefined}
+                last={!referralRow}
+              />
+            </View>
+          ) : null}
+          {referralRow ? (
+            <Row icon="referral" title={t('mobile.premium.ref_title')} value={referral?.code ? `${referral.rewarded} / ${referral.cap}` : undefined} onPress={() => nav.navigate('Referral')} last />
+          ) : null}
         </View>
       )}
       {walletOn ? null : (
