@@ -18,7 +18,7 @@ const vault = '0x0000000000000000000000000000000000000003';
 
 // Run the production reader with a controlled RPC client. Its app imports use the React Native
 // alias, so the existing Node test runner cannot load the module directly.
-function reader(client) {
+function readerModule(client) {
   const exports = {};
   const modules = {
     viem: require('viem'),
@@ -34,8 +34,9 @@ function reader(client) {
       return modules[id];
     },
   });
-  return exports.readVaultBalances;
+  return exports;
 }
+const reader = (client) => readerModule(client).readVaultBalances;
 
 test('total RPC failure is not reported as a zero-balance wallet', async () => {
   const failed = async () => { throw new Error('RPC unavailable'); };
@@ -91,13 +92,46 @@ test('a failed token subcall is retried without discarding successful subcalls',
   assert.deepEqual(individualReads, [assets[1].address]);
 });
 
-test('an unrecovered token subcall does not become a successful zero', async () => {
-  const read = reader({
+test('an unrecovered token subcall leaves the other balance available and is marked unknown', async () => {
+  const {readVaultBalances: read, balanceReadFailed} = readerModule({
     getBalance: async () => 0n,
     multicall: async () => [{status: 'success', result: 12_500_000n}, {status: 'failure', error: new Error('subcall failed')}],
     readContract: async () => { throw new Error('token balance unavailable'); },
   });
-  await assert.rejects(read(vault, 'mainnet'), /token balance unavailable/);
+  const balances = await read(vault, 'mainnet');
+  assert.deepEqual(Array.from(balances.tokens, (token) => token.formatted), ['12.5']);
+  assert.deepEqual(Array.from(balances.failedTokens, (token) => ({...token})), [{address: assets[1].address, symbol: assets[1].symbol}]);
+  assert.equal(balanceReadFailed(balances, 'WETH'), true);
+  assert.equal(balanceReadFailed(balances, 'USDC'), false);
+  assert.equal(balanceReadFailed(balances, 'ETH'), false);
+});
+
+test('a rejected multicall can return known tokens while marking failed individual reads unknown', async () => {
+  const read = reader({
+    getBalance: async () => 0n,
+    multicall: async () => { throw new Error('multicall unavailable'); },
+    readContract: async ({address}) => {
+      if (address === assets[1].address) throw new Error('token balance unavailable');
+      return 12_500_000n;
+    },
+  });
+  const balances = await read(vault, 'mainnet');
+  assert.deepEqual(Array.from(balances.tokens, (token) => token.formatted), ['12.5']);
+  assert.deepEqual(Array.from(balances.failedTokens, (token) => ({...token})), [{address: assets[1].address, symbol: assets[1].symbol}]);
+});
+
+test('a confirmed zero remains zero when another all-zero multicall entry cannot be verified', async () => {
+  const read = reader({
+    getBalance: async () => 0n,
+    multicall: async () => assets.map(() => ({status: 'success', result: 0n})),
+    readContract: async ({address}) => {
+      if (address === assets[1].address) throw new Error('token balance unavailable');
+      return 0n;
+    },
+  });
+  const balances = await read(vault, 'mainnet');
+  assert.deepEqual(Array.from(balances.tokens, (token) => token.raw), [0n]);
+  assert.deepEqual(Array.from(balances.failedTokens, (token) => ({...token})), [{address: assets[1].address, symbol: assets[1].symbol}]);
 });
 
 test('a legitimately empty wallet still reports zero balances', async () => {
@@ -109,4 +143,5 @@ test('a legitimately empty wallet still reports zero balances', async () => {
   const balances = await read(vault, 'mainnet');
   assert.equal(balances.native.raw, 0n);
   assert.deepEqual(Array.from(balances.tokens, (token) => token.raw), [0n, 0n]);
+  assert.deepEqual(Array.from(balances.failedTokens), []);
 });

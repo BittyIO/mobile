@@ -17,7 +17,7 @@ import {useVaultBalances} from '@/vault/useVaultBalances';
 import {earnedRaw} from '@/vault/flows';
 import {usePrices} from '@/vault/usePrices';
 import {usdValue} from '@/core/prices';
-import {balanceOfSymbol} from '@/vault/read';
+import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
 import {getLidoUnstake, NO_UNSTAKE, queuedStakeAdapter, queueUnits, type LidoUnstake} from '@/vault/lido';
 import {TRON_STAKE} from '@/vault/tron-stake';
 import {useOwnerEnergy} from '@/vault/useOwnerEnergy';
@@ -285,7 +285,8 @@ export function EarnScreen() {
     return raw != null ? formatUnits(raw, p.decimals) : null;
   };
   // Null while the balances are still loading — the row shows a dash rather than 0.
-  const freeFor = (symbol: string): string | null => (bal.balances ? balanceOfSymbol(bal.balances, symbol) : null);
+  const freeFor = (symbol: string): string | null =>
+    bal.balances && !balanceReadFailed(bal.balances, symbol) ? balanceOfSymbol(bal.balances, symbol) : null;
 
 
 

@@ -31,9 +31,17 @@ export type VaultBalances = {
   vault: Address;
   native: TokenBalance;
   tokens: TokenBalance[];
+  /** Tokens whose balance could not be read; absent from `tokens`, never assumed to be zero. */
+  failedTokens: {address: Address; symbol: string}[];
 };
 
-/** The vault's free (spendable) balance of a symbol, as a formatted string. "0" when unknown. */
+/** A token whose balance read failed after retry is unknown, even if another token read succeeded. */
+export function balanceReadFailed(balances: VaultBalances | null, symbol: string): boolean {
+  return !!balances && symbol !== balances.native.symbol && balances.failedTokens.some((t) => t.symbol === symbol);
+}
+
+/** The vault's free (spendable) balance of a symbol. Missing symbols return "0" for spend guards;
+ * use `balanceReadFailed` before displaying a missing balance as a known zero. */
 export function balanceOfSymbol(
   balances: VaultBalances | null,
   symbol: string,
@@ -47,8 +55,8 @@ export function balanceOfSymbol(
 
 /**
  * Read the vault's native + ERC-20 balances. One multicall for the tokens plus one getBalance for
- * native ETH. A failed read rejects rather than becoming zero; the shared balance store keeps its
- * last complete result and records the error.
+ * native ETH. A failed native read or a failure to read every token rejects. Individual token
+ * failures are reported separately so successful balances remain available without false zeros.
  */
 export async function readVaultBalances(
   vault: Address,
@@ -88,24 +96,33 @@ export async function readVaultBalances(
     .catch(() => null);
   // A failed subcall may be local to one token. Retry only that token, keeping the other results.
   // An all-zero multicall is also checked individually, as before, for RPCs that return all-empty.
-  const raws: bigint[] = !results || results.every((r) => r.status !== 'success' || r.result === 0n)
-    ? await Promise.all(assets.map(readOne))
-    : await Promise.all(results.map((r, i) => (r.status === 'success' ? (r.result as bigint) : readOne(assets[i]))));
+  const checkEach = !results || results.every((r) => r.status !== 'success' || r.result === 0n);
+  const reads = await Promise.allSettled(assets.map((a, i) =>
+    !checkEach && results?.[i]?.status === 'success'
+      ? Promise.resolve(results[i].result as bigint)
+      : readOne(a),
+  ));
+  // An all-zero multicall needs independent confirmation: some RPCs return empty data for every
+  // entry. If every token read fails, there is no usable token balance result.
+  if (reads.length && reads.every((r) => r.status === 'rejected')) throw reads[0].reason;
+  const failedTokens = assets.filter((_, i) => reads[i].status === 'rejected').map((a) => ({address: a.address, symbol: a.symbol}));
 
   // Native ETH counts as WETH (TRX as WTRX on Tron: NATIVE.wrapped). A live vault wraps ETH the moment it arrives (receive()), and a vault
   // that is not deployed yet wraps whatever sits at its predicted address during initialize, before
   // the first action's calls run. So ETH sent ahead of activation is spendable as WETH from the first
   // action on, and the row shows it instead of a misleading 0.
-  const tokens: TokenBalance[] = assets.map((a, i) => {
-    const raw = a.symbol === NATIVE[network].wrapped ? raws[i] + native : raws[i];
-    return {
+  const tokens: TokenBalance[] = assets.flatMap((a, i) => {
+    const read = reads[i];
+    if (read.status === 'rejected') return [];
+    const raw = a.symbol === NATIVE[network].wrapped ? read.value + native : read.value;
+    return [{
       symbol: a.symbol,
       address: a.address,
       decimals: a.decimals,
       kind: a.kind,
       raw,
       formatted: formatUnits(raw, a.decimals),
-    };
+    }];
   });
 
   return {
@@ -119,5 +136,6 @@ export async function readVaultBalances(
       formatted: formatUnits(native, NATIVE[network].decimals),
     },
     tokens,
+    failedTokens,
   };
 }
