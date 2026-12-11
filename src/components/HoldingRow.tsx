@@ -55,7 +55,7 @@ export function HoldingRow({
    * brackets are not drawn at all — a price followed by "(—%)" reads as a broken figure.
    */
   change24h?: number | null;
-  total: number;
+  total: number | null;
   /** The part of the total that is yield, split out of it rather than added to it. */
   earned?: number;
   usd: number | null | undefined;
@@ -99,6 +99,8 @@ export function HoldingRow({
           <Text {...FIT} style={styles.amt}>
             {hidden ? (
               MASK
+            ) : total == null ? (
+              '—'
             ) : earned > 0 ? (
               <>
                 <Amount v={fmtHolding(total - earned)} size={15} weight="600" />{' '}

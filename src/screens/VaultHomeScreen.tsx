@@ -154,13 +154,13 @@ type Row = {
   symbol: string;
   icon?: string;
   address: string;
-  free: number;
+  free: number | null;
   yielding: number;
   lending: number;
   /** Each position behind the totals, with what it has earned, for the expanded row. */
   legs: {protocol: string; kind: 'staked' | 'supplied' | 'unstaking'; amount: number; earned: number}[];
   earned: number;
-  total: number;
+  total: number | null;
   usd: number | null;
   price: number | null;
   stable: boolean;
@@ -172,6 +172,7 @@ function AssetList({
   rows,
   loading,
   error,
+  showRowsOnError,
   hidden,
   onTrade,
   onReorder,
@@ -183,6 +184,8 @@ function AssetList({
   rows: Row[];
   loading: boolean;
   error: string | null;
+  /** A prior complete read or saved snapshot can stay visible beside the read error. */
+  showRowsOnError: boolean;
   /** The eye above the total is off: every figure that is the user's own is masked. */
   hidden: boolean;
   /**
@@ -225,9 +228,8 @@ function AssetList({
 
   return (
     <View style={styles.listCard}>
-      {error ? (
-        <Text style={styles.err}>{error}</Text>
-      ) : loading ? (
+      {error ? <Text style={styles.err}>{error}</Text> : null}
+      {error && !showRowsOnError ? null : loading ? (
         <ActivityIndicator color={c.accent} style={{paddingVertical: 20}} />
       ) : rows.length === 0 ? (
         <Text style={styles.note}>{t('vault.no_assets')}</Text>
@@ -298,7 +300,7 @@ function AssetRow({
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const [open, setOpen] = useState(false);
-  const splittable = row.legs.length > 0 && row.total > 0;
+  const splittable = row.legs.length > 0 && (row.total == null || row.total > 0);
 
   if (markets)
     return (
@@ -341,7 +343,7 @@ function AssetRow({
         height={150 + (row.legs.length + 1) * 52}
         right={
           <Text style={styles.legHeadAmt}>
-            {hidden ? MASK : <Amount v={fmt(row.total)} size={17} weight="700" />} {displaySymbol(row.symbol)}
+            {hidden ? MASK : row.total == null ? '—' : <Amount v={fmt(row.total)} size={17} weight="700" />} {displaySymbol(row.symbol)}
           </Text>
         }>
         <View style={styles.legsSheet}>
@@ -391,7 +393,7 @@ function Leg({
   /** The protocol holding this part, under the label. */
   sub?: string;
   icon: React.ReactNode;
-  amount: number;
+  amount: number | null;
   earned?: number;
   symbol: string;
   hidden: boolean;
@@ -414,6 +416,8 @@ function Leg({
       <Text style={styles.legAmt}>
         {hidden ? (
           <>{MASK} </>
+        ) : amount == null ? (
+          <>— </>
         ) : earned > 0 ? (
           <>
             <Amount v={fmt(amount - earned)} size={15} weight="600" />{' '}
@@ -655,7 +659,8 @@ export function VaultHomeScreen() {
     // Stablecoins lead the list, then the rest in catalog order.
     const assets = [...catalog].sort((x, y) => Number(y.kind === 'stable') - Number(x.kind === 'stable'));
     return assets.map((a) => {
-      const free = Number(bal.balances ? balanceOfSymbol(bal.balances, a.symbol) : '0');
+      const missing = !bal.balances || bal.balances.failedTokens.some((token) => token.address.toLowerCase() === a.address.toLowerCase());
+      const free = missing ? null : Number(balanceOfSymbol(bal.balances, a.symbol));
       const yielding = pos.positions
         .filter((p) => p.kind === 'staked' && p.symbol === a.symbol)
         .reduce((s, p) => s + Number(p.formatted), 0);
@@ -694,8 +699,8 @@ export function VaultHomeScreen() {
       if (queued > 0) legs.push({protocol: queuedName, kind: 'unstaking', amount: queued, earned: 0});
       // Earnings accrued on this asset's yield/lend positions: what its legs show, summed.
       const earned = legs.reduce((s, l) => s + l.earned, 0);
-      const total = free + yielding + lending + queued;
-      return {legs, symbol: a.symbol, icon: a.icon, address: a.address, free, yielding, lending, earned, total, usd: usdValue(total, a.symbol, prices), price: usdValue(1, a.symbol, prices), stable: a.kind === 'stable', category: assetCategory(a.category)};
+      const total = free == null ? null : free + yielding + lending + queued;
+      return {legs, symbol: a.symbol, icon: a.icon, address: a.address, free, yielding, lending, earned, total, usd: total == null ? null : usdValue(total, a.symbol, prices), price: usdValue(1, a.symbol, prices), stable: a.kind === 'stable', category: assetCategory(a.category)};
     });
   }, [catalog, bal.balances, pos.positions, flows.flows, network, prices, unstake, unstakeKey, queuedName]);
 
@@ -718,15 +723,20 @@ export function VaultHomeScreen() {
     }
   }, [snapKey]);
   React.useEffect(() => {
-    if (!ready || !snapKey) return;
+    // The readiness latch also opens on timeout or a balance/position read error. Do not cache those rows.
+    if (!ready || !settledNow || !bal.current || !bal.balances || bal.balances.failedTokens.length || bal.loading || bal.error || pos.loading || pos.error || !snapKey) return;
     try {
       setPref(snapKey, JSON.stringify(rowsLive));
     } catch {
       // Storage unavailable: the next launch simply waits, as it did before.
     }
-  }, [ready, snapKey, rowsLive]);
-  const showingSnapshot = !ready && !!snapshot;
-  const rows = ready || !snapshot ? rowsLive : snapshot;
+  }, [ready, settledNow, bal.current, bal.balances, bal.loading, bal.error, pos.loading, pos.error, snapKey, rowsLive]);
+  const showingSnapshot = (!ready || (!!bal.error && !bal.balances)) && !!snapshot;
+  const rows = showingSnapshot && snapshot ? snapshot : rowsLive;
+  const balanceNotice = bal.error || bal.balances?.failedTokens.length
+    ? t('mobile.home.balances_incomplete')
+    : null;
+  const totalKnown = showingSnapshot || (bal.current && !!bal.balances && bal.balances.failedTokens.length === 0);
 
   /**
    * Tapping an asset's name opens Trade on a pair for it.
@@ -907,11 +917,11 @@ export function VaultHomeScreen() {
     // Settings › Services: crypto or stock assets switched off are left off every list — unless the
     // account holds some. A balance is never hidden by a display switch, and the total counts all.
     const visible = (tron
-      ? rows.filter((r) => tronAsset(r) && (walletOn || !hideEmptyNative(r) || r.total > 0))
+      ? rows.filter((r) => tronAsset(r) && (walletOn || !hideEmptyNative(r) || (r.total ?? 0) > 0))
       : held
-        ? rows.filter((r) => (starred.has(r.symbol) && !hideEmptyNative(r) && !hideEmptyDefault(r, picked)) || r.total > 0)
+        ? rows.filter((r) => (starred.has(r.symbol) && !hideEmptyNative(r) && !hideEmptyDefault(r, picked)) || (r.total ?? 0) > 0)
         : rows.filter((r) => starred.has(r.symbol))
-    ).filter((r) => assetShown(r) || r.total > 0);
+    ).filter((r) => assetShown(r) || (r.total ?? 0) > 0);
     // A list of the user's own keeps the order they dragged it into: they chose what is on it,
     // so they choose the sequence, and it shows no balance to sort by anyway.
     if (!held) return sortFor(listId)(visible);
@@ -985,7 +995,7 @@ export function VaultHomeScreen() {
   const [feeTipSeenTick, setFeeTipSeenTick] = useState(0);
   const feeTipKey = bal.vault ? feeTipSeenKey(network, bal.vault) : null;
   const feeTipSeen = useMemo(() => (feeTipKey ? getFlag(feeTipKey) : false), [feeTipKey, feeTipSeenTick]);
-  const vaultEmpty = ready && !bal.error && !!bal.vault && distribution.held.length === 0;
+  const vaultEmpty = ready && totalKnown && !bal.error && !!bal.vault && distribution.held.length === 0;
   const showFeeTip = vaultEmpty && !feeTipNever && !feeTipSeen;
 
   /**
@@ -1131,7 +1141,7 @@ export function VaultHomeScreen() {
    * list with stock assets off — goes with them, rather than staying as a tab over an empty page.
    * Assets is never hidden, and a list with nothing on it yet is the user's to fill.
    */
-  const shownBySymbol = new Map(rows.map((r) => [r.symbol, assetShown(r) || r.total > 0]));
+  const shownBySymbol = new Map(rows.map((r) => [r.symbol, assetShown(r) || (r.total ?? 0) > 0]));
   const listShown = (l: (typeof watch.lists)[number]) =>
     isAssetsList(l.id) || !l.symbols.length || l.symbols.some((sym) => shownBySymbol.get(sym) ?? true);
   const pages = tron ? watch.lists.filter((l) => isAssetsList(l.id)) : watch.lists.filter(listShown);
@@ -1246,6 +1256,8 @@ export function VaultHomeScreen() {
               <View style={styles.totalLoading}>
                 <ActivityIndicator color={c.subtext} />
               </View>
+            ) : !totalKnown ? (
+              <Text {...FIT} style={styles.totalValue}>—</Text>
             ) : (
               <Text {...FIT} style={styles.totalValue}>{totalUsd != null ? fmtValue(totalUsd) : '—'}</Text>
             )}
@@ -1258,10 +1270,10 @@ export function VaultHomeScreen() {
                 openDistribution(network, bal.vault ?? null, distribution.held, distribution.total);
                 nav.navigate('Distribution', {vault: bal.vault ?? null, held: distribution.held, total: distribution.total});
               }}
-              disabled={hidden}
+              disabled={hidden || !totalKnown}
               hitSlop={10}
               accessibilityRole="button"
-              accessibilityState={{disabled: hidden}}
+              accessibilityState={{disabled: hidden || !totalKnown}}
               accessibilityLabel={t('mobile.trade.distribution')}>
               <Svg width={24} height={24} viewBox="0 0 24 24">
                 {/* Two-tone solid pie: the faint full circle is the whole, the accent sector a slice. */}
@@ -1431,7 +1443,8 @@ export function VaultHomeScreen() {
                     // Holdings wait with the total, so the rows never show the half-read sum either.
                     // A watch list shows market data, not balances, and does not.
                     loading={isAssetsList(l.id) ? !ready && !showingSnapshot && !bal.error : bal.loading && !bal.balances}
-                    error={bal.error}
+                    error={isAssetsList(l.id) ? balanceNotice : null}
+                    showRowsOnError={!!bal.balances || showingSnapshot}
                     hidden={hidden}
                     markets={!isAssetsList(l.id)}
                     reorder={!isAssetsList(l.id)}

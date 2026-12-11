@@ -11,7 +11,7 @@ import {useChosenSet} from '@/core/favorites-store';
 import {displaySymbol, fmtShort} from '@/core/format';
 import {usdValue} from '@/core/prices';
 import {useNetwork} from '@/core/network-store';
-import {balanceOfSymbol} from '@/vault/read';
+import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {useVaultBalances} from '@/vault/useVaultBalances';
 import {usePrices} from '@/vault/usePrices';
@@ -125,7 +125,7 @@ export function SelectAssetScreen() {
                 first={i === 0}
                 query={q}
                 // Nothing against a zero: an empty end reads as "none" without a column of noughts.
-                value={held > 0 ? fmtShort(held) : undefined}
+                value={balanceReadFailed(balances.balances, a.symbol) ? '—' : held > 0 ? fmtShort(held) : undefined}
                 check={on ? 'accent' : 'none'}
                 onPress={() => {
                   pick(slot, a.symbol);

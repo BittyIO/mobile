@@ -19,7 +19,7 @@ import {useVaultBalances} from '@/vault/useVaultBalances';
 import {useVaultPositions} from '@/vault/useVaultPositions';
 import {useFlows} from '@/vault/useFlows';
 import {closedPosition, earnedRaw} from '@/vault/flows';
-import {balanceOfSymbol} from '@/vault/read';
+import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
 import {getAutoYields, setAutoYield} from '@/vault/autoyield';
 import {fetchProtocolApy, EMPTY_APY, type ProtocolApy} from '@/vault/apy';
 import {relayGasFor} from '@/vault/fee-quote';
@@ -120,7 +120,7 @@ export function EarnDetailScreen() {
   const position = pos.positions.find(
     (p) => p.symbol === symbol && p.protocol?.toLowerCase() === protocol.toLowerCase(),
   );
-  const free = bal.balances ? balanceOfSymbol(bal.balances, symbol) : null;
+  const free = bal.balances && !balanceReadFailed(bal.balances, symbol) ? balanceOfSymbol(bal.balances, symbol) : null;
 
   // The calendar in the header opens what the position made each UTC day. Not on Tron: the server
   // keeps no Tron history, and TRON Stake makes energy, not a daily amount.

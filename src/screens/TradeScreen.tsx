@@ -40,7 +40,7 @@ import {activeAccount, useWalletMode} from '@/core/account-mode';
 import {usePrices} from '@/vault/usePrices';
 import {getFlag, setFlag, getPref, setPref, SHOW_OTHER_ORDERS, LAST_PAIR, lastPairKey} from '@/core/prefs';
 import {usdValue, fmtUsd} from '@/core/prices';
-import {balanceOfSymbol} from '@/vault/read';
+import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
 import {feeWeth, feeCoinForSpend, resolveFeeReserve, reserveHeld, useWethFeeCoin} from '@/vault/stableCoinAsGas';
 import {FINISHED_WINDOWS, finishedSince, setSlippageBps, useFinishedWindow, useSlippage, type FinishedWindow} from '@/core/prefs';
 import {relayGasFor} from '@/vault/fee-quote';
@@ -974,7 +974,7 @@ export function TradeScreen() {
       ? {
           label: `${displaySymbol(spendSym)} ${t('mobile.trade.fee_reserved')}`,
           // What is held back, not what was asked for — see {reserveHeld}.
-          sub: `${fmtNum(reserveHeld(feeReserve, freeNum))} ${displaySymbol(spendSym)}`,
+          sub: `${balanceReadFailed(balances.balances, spendSym) ? '—' : fmtNum(reserveHeld(feeReserve, freeNum))} ${displaySymbol(spendSym)}`,
         }
       : null;
 
@@ -1671,7 +1671,9 @@ export function TradeScreen() {
     ] as {key: 'free' | 'yield' | 'lend'; label: string; held: number; rate: string}[]
   ).map((r) => {
     const cap = spendableFrom(r.key, r.held);
-    const sub = r.key === 'free' ? `${t('vault.balance')} · ${fmtNum(cap)}` : `${fmtNum(cap)} ${displaySymbol(spendSym)}${r.rate}`;
+    const sub = r.key === 'free'
+      ? `${t('vault.balance')} · ${balanceReadFailed(balances.balances, spendSym) ? '—' : fmtNum(cap)}`
+      : `${fmtNum(cap)} ${displaySymbol(spendSym)}${r.rate}`;
     return {...r, cap, sub};
   });
 

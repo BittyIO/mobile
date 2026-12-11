@@ -45,7 +45,7 @@ import {useVaultPositions} from '@/vault/useVaultPositions';
 import {usePrices} from '@/vault/usePrices';
 import {worthShowing} from '@/core/prices';
 import {isQueuedStake} from '@/vault/lido';
-import {balanceOfSymbol} from '@/vault/read';
+import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
 import {quoteRelayFeeUsd, relayGasFor} from '@/vault/fee-quote';
 import {useFeeFloor} from '@/vault/useFeeFloor';
 import {feeCoinForSpend, feeWeth, reserveHeld, resolveFeeReserve, useWethFeeCoin} from '@/vault/stableCoinAsGas';
@@ -1284,7 +1284,8 @@ export function BridgeScreen() {
                     const cap = Number(fmtCap(capRaw(key)));
                     const sym = symOf(route);
                     const label = key === 'free' ? sym : key === 'reserve' ? `${sym} ${t('mobile.trade.fee_reserved')}` : `${sym} ${p ? positionTag(p.kind) : ''}`;
-                    const sub = key === 'free' ? `${t('vault.balance')} · ${fmtNum(cap)}` : `${fmtNum(cap)} ${sym}`;
+                    const unknown = balanceReadFailed(bal.balances, route.asset.symbol) && (key === 'free' || key === 'reserve');
+                    const sub = key === 'free' ? `${t('vault.balance')} · ${unknown ? '—' : fmtNum(cap)}` : `${unknown ? '—' : fmtNum(cap)} ${sym}`;
                     if (key !== 'free' && key !== 'reserve' && !(cap > 0)) return null;
                     return (
                       <FundRow
@@ -1320,7 +1321,7 @@ export function BridgeScreen() {
                         }}>
                         <TokenIcon symbol={symOf(r)} size={30} />
                         <Text style={styles.pickLabel}>{symOf(r)}</Text>
-                        <Text style={styles.pickSub}>{fmtNum(totalOf(r))}</Text>
+                        <Text style={styles.pickSub}>{balanceReadFailed(bal.balances, r.asset.symbol) ? '—' : fmtNum(totalOf(r))}</Text>
                       </Pressable>
                     ))}
                 </>

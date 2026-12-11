@@ -13,7 +13,7 @@ import {useEndCaret} from '@/components/useEndCaret';
 import {useWallet} from '@/wallet/store';
 import {useNetwork} from '@/core/network-store';
 import {useVaultBalances} from '@/vault/useVaultBalances';
-import {balanceOfSymbol} from '@/vault/read';
+import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
 import {depositFromSources, depositToProtocol, withdrawFromProtocol} from '@/vault/actions';
 import {lendingPoolRevert, useLendingReserve} from '@/vault/lending-reserve';
 import {parseUnits, type Address} from 'viem';
@@ -227,7 +227,7 @@ export function EarnActionScreen() {
         ...sourceAssets.map((a) => ({
           key: specific ? 'free' : a.symbol,
           label: displaySymbol(a.symbol),
-          sub: `${fmtNum(depositableOf(a.symbol))} ${displaySymbol(a.symbol)}`,
+          sub: `${balanceReadFailed(bal.balances, a.symbol) ? '—' : fmtNum(depositableOf(a.symbol))} ${displaySymbol(a.symbol)}`,
           icon: <TokenIcon symbol={a.symbol} size={30} />,
         })),
         ...(reserveCoin
@@ -236,9 +236,9 @@ export function EarnActionScreen() {
                 key: 'reserve',
                 label: `${displaySymbol(reserveCoin.symbol)} ${t('mobile.trade.fee_reserved')}`,
                 // Never more than the coin actually holds — see {reserveHeld}.
-                sub: `${fmtNum(
-                  reserveHeld(reserve.size, floor6(Number(balanceOfSymbol(bal.balances, reserveCoin.symbol) || 0))),
-                )} ${displaySymbol(reserveCoin.symbol)}`,
+                sub: `${balanceReadFailed(bal.balances, reserveCoin.symbol)
+                  ? '—'
+                  : fmtNum(reserveHeld(reserve.size, floor6(Number(balanceOfSymbol(bal.balances, reserveCoin.symbol) || 0))))} ${displaySymbol(reserveCoin.symbol)}`,
                 icon: <TokenIcon symbol={reserveCoin.symbol} size={30} />,
                 disabled: true,
               },
@@ -664,7 +664,7 @@ export function EarnActionScreen() {
               <FundRow
                 key={k}
                 label={p ? `${displaySymbol(targetSymbol)} ${t(p.kind === 'supplied' ? 'vault.lending' : 'vault.yielding')}` : displaySymbol(targetSymbol)}
-                sub={p ? `${fmtNum(capOf(k))} ${displaySymbol(targetSymbol)} · ${p.protocolName}` : `${t('vault.balance')} · ${fmtNum(capOf(k))}`}
+                sub={p ? `${fmtNum(capOf(k))} ${displaySymbol(targetSymbol)} · ${p.protocolName}` : `${t('vault.balance')} · ${balanceReadFailed(bal.balances, targetSymbol) ? '—' : fmtNum(capOf(k))}`}
                 symbol={targetSymbol}
                 cap={capOf(k)}
                 on={!!fundOn[k]}
@@ -681,7 +681,9 @@ export function EarnActionScreen() {
             <FundRow
               inert
               label={`${displaySymbol(reserveCoin.symbol)} ${t('mobile.trade.fee_reserved')}`}
-              sub={`${fmtNum(reserveHeld(reserve.size, floor6(Number(balanceOfSymbol(bal.balances, reserveCoin.symbol) || 0))))} ${displaySymbol(reserveCoin.symbol)}`}
+              sub={`${balanceReadFailed(bal.balances, reserveCoin.symbol)
+                ? '—'
+                : fmtNum(reserveHeld(reserve.size, floor6(Number(balanceOfSymbol(bal.balances, reserveCoin.symbol) || 0))))} ${displaySymbol(reserveCoin.symbol)}`}
               symbol={reserveCoin.symbol}
               cap={0}
               on={false}

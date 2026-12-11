@@ -27,6 +27,7 @@ export async function readNetworkHoldings(address: Address, network: Network): P
     readVaultBalances(address, network),
     readPositions(address, network, false).catch(() => []),
   ]);
+  if (balances.failedTokens.length) throw new Error('Incomplete balance read');
   const catalog = currentCatalog(network);
 
   const amounts = new Map<string, number>();

@@ -26,7 +26,7 @@ import {useWallet} from '@/wallet/store';
 import {useNetwork} from '@/core/network-store';
 import {useVaultBalances} from '@/vault/useVaultBalances';
 import {useVaultPositions} from '@/vault/useVaultPositions';
-import {balanceOfSymbol} from '@/vault/read';
+import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {fetchWhitelist, sendToWhitelisted, sendWithWhitelist, type WhitelistedRecipient} from '@/vault/payments';
 import {getRiskConfig, readSentToday, RISK_BOUNDS, useAllowancesOff} from '@/vault/risk';
@@ -820,7 +820,9 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
                       {o.queued ? <Text style={styles.pickNote}>{t('mobile.payments.source_needs_claim')}</Text> : null}
                     </View>
                     <Text style={styles.pickSub}>
-                      {o.queued
+                      {(o.source === 'free' || o.source === 'reserve') && balanceReadFailed(bal.balances, o.asset.symbol)
+                        ? '—'
+                        : o.queued
                         ? fmtNum(Number(o.balance))
                         : fmtNum(Number(formatUnits(remaining(o.asset.symbol, o.source), o.asset.decimals)))}
                     </Text>
