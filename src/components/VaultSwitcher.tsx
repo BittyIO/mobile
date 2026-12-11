@@ -13,6 +13,7 @@ import {SmartWalletIcon, WalletIcon} from './AccountSwitch';
 import {GuardShield} from './GuardShield';
 import {vaultAddressOf} from '@/core/active-vault';
 import {useGuardLevel} from '@/vault/guard';
+import {useSafeQuorum} from '@/vault/useSafeQuorum';
 
 /**
  * The vault in front, in every tab's left-hand corner: its name, opening the Vaults page. In wallet
@@ -31,6 +32,8 @@ export function VaultSwitcher({stack = false}: {stack?: boolean} = {}) {
   const current = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex) ?? s.vaults[0]);
   // The guard wallet's mark is its Guard level's shield; the plain shield until that is read.
   const level = useGuardLevel(wallet ? null : vaultAddressOf(current, network), network);
+  // A multisig's "2/3" after its name: how many owners must sign, of how many.
+  const quorum = useSafeQuorum(wallet ? null : current?.safe, network);
   if (!current) return null;
   // The general wallet is "Wallet N", the smart one "Smart wallet N" (or the name it was given).
   const label = wallet ? t('mobile.account.wallet_n', {n: walletNumber(current)}) : vaultLabel(current, (n) => t('mobile.app.vault_n', {n}));
@@ -41,7 +44,7 @@ export function VaultSwitcher({stack = false}: {stack?: boolean} = {}) {
         style={[styles.row, styles.nameBtn]}
         hitSlop={{top: 12, bottom: 12, left: 12, right: 12}}
         accessibilityRole="button"
-        accessibilityLabel={`${t(wallet ? 'mobile.account.choose_wallet' : 'mobile.settings.choose_vault')}: ${label}`}>
+        accessibilityLabel={`${t(wallet ? 'mobile.account.choose_wallet' : 'mobile.settings.choose_vault')}: ${label}${quorum ? ` ${quorum.threshold}/${quorum.owners}` : ''}`}>
         {/* The mark says which kind is in front; it is part of the name's button (the list), not a
             way to Guard — Overview's Guard is that. */}
         {wallet ? (
@@ -54,6 +57,11 @@ export function VaultSwitcher({stack = false}: {stack?: boolean} = {}) {
         <Text style={[styles.name, {color: c.text}]} numberOfLines={1} maxFontSizeMultiplier={CHROME_SCALE}>
           {label}
         </Text>
+        {quorum ? (
+          <Text style={[styles.quorum, {color: c.subtext}]} maxFontSizeMultiplier={CHROME_SCALE}>
+            {`${quorum.threshold}/${quorum.owners}`}
+          </Text>
+        ) : null}
       </Pressable>
     </View>
   );
@@ -66,5 +74,6 @@ const styles = StyleSheet.create({
   // In the native bar (iOS, see App.tsx): the bar keeps its own inset, so none is added here.
   stack: {maxWidth: 300},
   nameBtn: {flexShrink: 1},
-  name: {fontSize: 17, fontWeight: '700'},
+  name: {flexShrink: 1, fontSize: 17, fontWeight: '700'},
+  quorum: {fontSize: 15, fontWeight: '600', marginLeft: -2},
 });
