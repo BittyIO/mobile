@@ -2,8 +2,8 @@ import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useWalletMode} from '@/core/account-mode';
 import {useNetwork} from '@/core/network-store';
 import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
-import React, {useState} from 'react';
-import {Alert, ScrollView, StyleSheet, Text, View} from 'react-native';
+import React, {useEffect, useState} from 'react';
+import {Alert, Linking, Platform, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
@@ -79,6 +79,30 @@ export function SettingsScreen() {
   const premiumHere = premium.on || !!premium.account || (PREMIUM_SALE && !!premium.status?.offered) || REFERRAL;
   // Where it is not sold (iOS) the row is only for an owner who already has premium.
   const premiumRow = PREMIUM_SALE || REFERRAL || premium.on || !!premium.account;
+  // Rate us: the store's review page. Google Play by package. The App Store by the listing's id,
+  // looked up by bundle id; no listing (TestFlight only, or offline), no row — it appears the day the
+  // listing goes live, with no app update.
+  const [appStoreId, setAppStoreId] = useState<number | null>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    let live = true;
+    fetch('https://itunes.apple.com/lookup?bundleId=io.bitty.vault')
+      .then((r) => r.json() as Promise<{results?: {trackId?: number}[]}>)
+      .then((j) => live && setAppStoreId(j.results?.[0]?.trackId ?? null))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  const canRate = Platform.OS === 'android' || appStoreId != null;
+  const rateUs = () => {
+    if (Platform.OS === 'android') {
+      Linking.openURL('market://details?id=io.bitty.vault').catch(() => Linking.openURL('https://play.google.com/store/apps/details?id=io.bitty.vault').catch(() => {}));
+    } else if (appStoreId != null) {
+      Linking.openURL(`itms-apps://apps.apple.com/app/id${appStoreId}?action=write-review`).catch(() => {});
+    }
+  };
+
   const premiumValue = premium.account ? t('mobile.premium.on') : premium.status ? t('mobile.premium.off') : undefined;
   const {appearance, setAppearance} = useAppearance();
   const c = useColors();
@@ -177,6 +201,7 @@ export function SettingsScreen() {
       </View>
 
       <View style={styles.group}>
+        {canRate ? <Row icon="rate" title={t('mobile.settings.rate_us')} onPress={rateUs} /> : null}
         <Row icon="follow" title={t('mobile.settings.follow_us')} onPress={() => openLink('https://x.com/bitty_io', 'X')} />
         {/* Both ship with the app and open in a sheet, offline, in this build's version. */}
         <Row icon="terms" title={t('mobile.settings.terms_of_use')} onPress={() => setLegal('terms')} />

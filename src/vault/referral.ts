@@ -34,7 +34,12 @@ export type ReferralStatus = {
   claimed: {code: string; granted: boolean} | null;
   /** No smart wallet yet and no code claimed: a friend's code can still be entered. */
   canClaim: boolean;
+  /** Friends who used this code, newest first; missing from a server older than the history. */
+  history?: ReferralHistoryItem[];
 };
+
+/** A friend's claim of the code: when, and whether the months came (unix seconds). */
+export type ReferralHistoryItem = {claimedAt: number; grantedAt: number | null; rewarded: boolean};
 
 export type ClaimRefusal = 'unknown-code' | 'own-code' | 'already-claimed' | 'has-smart-wallet' | 'failed';
 

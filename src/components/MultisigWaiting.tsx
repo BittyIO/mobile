@@ -10,7 +10,7 @@ import {publicClientFor, type Network} from '@/core/chain';
 import {FORWARDER_ABI} from '@/core/abi';
 import {assetMeta} from '@/core/assets';
 import {displaySymbol, fmtNum, shortAddress} from '@/core/format';
-import {cosign, fetchSafe, listSafeMessages, refuseSafeMessage, type SafeInfo, type SafeMessageStatus} from '@/vault/safe';
+import {cosign, listSafeMessages, refuseSafeMessage, type SafeMessageStatus} from '@/vault/safe';
 import {finishSafeMessage} from '@/vault/safe-finish';
 import {ownerVaultAddress} from '@/vault/read';
 import {MMKV} from 'react-native-mmkv';
@@ -18,7 +18,7 @@ import {describeOwnerChange} from '@/vault/safe-owners';
 import {describeActions} from '@/vault/tx-actions';
 import {safeDeviceKey} from '@/wallet/store';
 import {useT} from '@/i18n';
-import {useColors, useStyles, type Colors, MONO} from '@/theme';
+import {useColors, useStyles, type Colors} from '@/theme';
 
 type T = ReturnType<typeof useT>['t'];
 
@@ -218,15 +218,13 @@ export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; netw
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const safe = vault.safe!;
-  const [info, setInfo] = useState<SafeInfo | null>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [i, rows] = await Promise.all([fetchSafe(network, safe), liveRequests(network, safe)]);
-      setInfo(i);
+      const rows = await liveRequests(network, safe);
       setRows(rows);
       setError(null);
     } catch (e) {
@@ -309,10 +307,6 @@ export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; netw
 
   return (
     <View style={styles.wrap}>
-      <View style={styles.head}>
-        <Text style={styles.headTitle}>{info ? t('mobile.safe.safe_badge', {threshold: info.threshold, owners: info.owners.length}) : t('mobile.safemode.section')}</Text>
-        <Text style={styles.mono}>{safe}</Text>
-      </View>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {rows === null ? (
         <ActivityIndicator color={c.accent} />
@@ -377,9 +371,6 @@ export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; netw
 const makeStyles = (c: Colors) =>
   StyleSheet.create({
     wrap: {gap: 16},
-    head: {gap: 4, paddingHorizontal: 4},
-    headTitle: {color: c.text, fontSize: 15, fontWeight: '600'},
-    mono: {color: c.subtext, fontSize: 11, fontFamily: MONO, lineHeight: 15},
     empty: {color: c.subtext, fontSize: 14, paddingHorizontal: 4},
     error: {color: c.danger, fontSize: 13, lineHeight: 18},
     card: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.card, borderRadius: 20, padding: 18},

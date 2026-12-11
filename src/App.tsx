@@ -165,6 +165,8 @@ export type RootStackParamList = {
   Services: undefined;
   /** Settings › Premium, and every "half the fee with Premium" line. See {PremiumScreen}. */
   Premium: undefined;
+  /** Settings › Premium › Referral program: the code, sharing it, and its history. */
+  Referral: undefined;
   /** Network fee › Pay from vault / Pay from owner wallet: each way's own settings. */
   NetworkFeeVault: undefined;
   NetworkFeeOwner: undefined;
@@ -663,6 +665,7 @@ function Root() {
         />
         <Stack.Screen name="Services" getComponent={() => require('@/screens/ServicesScreen').ServicesScreen} options={{title: t('mobile.services.title')}} />
         <Stack.Screen name="Premium" getComponent={() => require('@/screens/PremiumScreen').PremiumScreen} options={{title: t('mobile.premium.title')}} />
+        <Stack.Screen name="Referral" getComponent={() => require('@/screens/ReferralScreen').ReferralScreen} options={{title: t('mobile.premium.ref_title')}} />
         <Stack.Screen
           name="GeneralWallet"
           getComponent={() => require('@/screens/GeneralWalletScreen').GeneralWalletScreen}

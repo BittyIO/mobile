@@ -57,7 +57,8 @@ export function PositionPanel({
     const sign = n > 0.05 ? '+' : n < -0.05 ? '−' : '';
     return {text: `${sign}${Math.abs(n).toFixed(1)}%`, color: sign === '+' ? c.success : sign === '−' ? c.danger : c.text};
   };
-  const plain = (v: number | null) => (loading ? DASH : fmtUsd(v ?? 0));
+  // No figure (nothing the history can cost) is a dash, not $0: an average of $0 reads as free coins.
+  const plain = (v: number | null) => (loading || v == null ? DASH : fmtUsd(v));
 
   const today = signedUsd(position.todayPnl);
   const unrealized = signedUsd(position.unrealizedPnl);

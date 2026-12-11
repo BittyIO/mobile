@@ -1,25 +1,24 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {ActivityIndicator, Platform, Pressable, Share, StyleSheet, Text, TextInput, View} from 'react-native';
-import {useFocusEffect} from '@react-navigation/native';
-import Clipboard from '@react-native-clipboard/clipboard';
+import React, {useCallback, useState} from 'react';
+import {ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {useFocusEffect, useNavigation} from '@react-navigation/native';
+import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import type {RootStackParamList} from '@/App';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
 import type {Address} from 'viem';
 import type {Network} from '@/core/chain';
 import {SettingsGroup, SettingsRow as Row} from '@/components/SettingsRow';
-import Svg, {Path, Rect} from 'react-native-svg';
 import {SettingsIcon} from '@/components/SettingsIcon';
-import {Sheet} from '@/components/Sheet';
-import {codeExists, referralLink, referralStatus, setTypedReferral, usePendingReferral, validCode, type ReferralStatus} from '@/vault/referral';
+import {codeExists, referralStatus, setTypedReferral, usePendingReferral, validCode, type ReferralStatus} from '@/vault/referral';
 
 const MONO = Platform.select({ios: 'Menlo', default: 'monospace'});
 
 /**
  * Settings › Premium, the referral section.
  *
- * Activated: "Invite a friend", the smart wallet's referral code; tapped, a sheet to copy it or share
- * the referral link. Not activated yet: "Invited by a friend", the friend's code it will be activated
- * with. Nothing is claimed from here — the code waits on the phone and is claimed at the activation,
+ * The last section, no header. Activated: a "Referral program" row to the smart wallet's referral code, its
+ * sharing and its history (screens/ReferralScreen). Not activated yet: the friend's code it will be
+ * activated with. Nothing is claimed from here — the code waits on the phone and is claimed at the activation,
  * which needs a deposit (vault/referral). A code from a referral link is fixed; a typed one can be
  * changed until then.
  */
@@ -27,18 +26,12 @@ export function ReferralSection({vault, network}: {vault: Address; network: Netw
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
+  const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const pending = usePendingReferral((s) => s.pending);
   const [status, setStatus] = useState<ReferralStatus | null>(null);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [about, setAbout] = useState(false);
-  const [open, setOpen] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
 
   const load = useCallback(() => {
     let live = true;
@@ -70,41 +63,11 @@ export function ReferralSection({vault, network}: {vault: Address; network: Netw
     }
   };
 
-  const copy = () => {
-    if (!status.code) return;
-    Clipboard.setString(status.code);
-    setCopied(true);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setCopied(false), 1500);
-  };
-  const share = () => {
-    if (status.code) Share.share({message: t('mobile.premium.ref_message', {code: status.code, months, link: referralLink(status.code)})}).catch(() => {});
-  };
-
-  // Activated: the smart wallet's own code to hand out.
+  // Activated: the smart wallet's own code, on a page of its own (screens/ReferralScreen).
   if (status.code) {
-    const granted = status.claimed?.granted ? t('mobile.premium.ref_granted', {code: status.claimed.code, months}) : undefined;
     return (
-      <SettingsGroup label={t('mobile.premium.ref_title')} labelInfo={() => setAbout(true)} footer={granted}>
-        <Row icon="referral" title={t('mobile.premium.ref_code')} right={<Text style={styles.codeValue}>{status.code}</Text>} onPress={() => setOpen(true)} last />
-        <Sheet visible={open} title={t('mobile.premium.ref_code')} onClose={() => setOpen(false)}>
-          <View style={styles.sheet}>
-            <Text style={styles.code} selectable>
-              {status.code}
-            </Text>
-            <View style={styles.actions}>
-              <Pressable onPress={copy} style={({pressed}) => [styles.round, styles.roundSoft, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={copied ? t('common.copied') : t('common.copy')}>
-                <CopyGlyph color={copied ? c.success : c.accent} done={copied} />
-              </Pressable>
-              <Pressable onPress={share} style={({pressed}) => [styles.round, styles.roundFill, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={t('mobile.premium.ref_share')}>
-                <ShareGlyph color={c.onAccent} />
-              </Pressable>
-            </View>
-          </View>
-        </Sheet>
-        <Sheet visible={about} title={t('mobile.premium.ref_title')} onClose={() => setAbout(false)}>
-          <Text style={styles.about}>{t('mobile.premium.ref_note', {months, cap: String(status.cap), used: String(status.rewarded)})}</Text>
-        </Sheet>
+      <SettingsGroup>
+        <Row icon="referral" title={t('mobile.premium.ref_title')} value={`${status.rewarded} / ${status.cap}`} onPress={() => nav.navigate('Referral')} last />
       </SettingsGroup>
     );
   }
@@ -112,7 +75,7 @@ export function ReferralSection({vault, network}: {vault: Address; network: Netw
   // Claimed at an activation still on its way: the code it was claimed with.
   if (status.claimed) {
     return (
-      <SettingsGroup label={t('mobile.premium.ref_invited')}>
+      <SettingsGroup>
         <View style={[styles.card, styles.head]}>
           <SettingsIcon name="referral" />
           <Text style={styles.body}>{t('mobile.premium.ref_claimed', {code: status.claimed.code, months})}</Text>
@@ -124,9 +87,8 @@ export function ReferralSection({vault, network}: {vault: Address; network: Netw
 
   // Not activated, a code kept: fixed when it came from a link, changeable when typed.
   if (pending) {
-    const note = [pending.fromLink ? t('mobile.premium.ref_link_fixed') : null, t('mobile.premium.ref_pending', {code: pending.code, months})].filter(Boolean).join(' ');
     return (
-      <SettingsGroup label={t('mobile.premium.ref_invited')} footer={note}>
+      <SettingsGroup>
         <Row
           icon="referral"
           title={t('mobile.premium.ref_friend_code')}
@@ -151,7 +113,7 @@ export function ReferralSection({vault, network}: {vault: Address; network: Netw
   const ready = !!validCode(input) && !busy;
   return (
     <View>
-      <SettingsGroup label={t('mobile.premium.ref_invited')}>
+      <SettingsGroup>
         <View style={styles.claim}>
           <SettingsIcon name="referral" />
           <TextInput
@@ -174,7 +136,7 @@ export function ReferralSection({vault, network}: {vault: Address; network: Netw
           </Pressable>
         </View>
       </SettingsGroup>
-      <Text style={[styles.footer, error ? {color: c.danger} : null]}>{error ?? t('mobile.premium.ref_hint', {months})}</Text>
+      {error ? <Text style={[styles.footer, {color: c.danger}]}>{error}</Text> : null}
     </View>
   );
 }
@@ -185,14 +147,6 @@ const makeStyles = (c: Colors) =>
     head: {flexDirection: 'row', alignItems: 'flex-start', gap: 12},
     body: {flex: 1, fontSize: 14, lineHeight: 20, color: c.text},
     codeValue: {fontFamily: MONO, fontSize: 16, fontWeight: '400', letterSpacing: 1, color: c.text},
-    sheet: {alignItems: 'center', gap: 24, paddingTop: 8, paddingBottom: 32},
-    code: {fontFamily: MONO, fontSize: 32, fontWeight: '400', letterSpacing: 3, color: c.text},
-    actions: {flexDirection: 'row', gap: 28},
-    round: {width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center'},
-    roundSoft: {backgroundColor: c.accentSoft},
-    roundFill: {backgroundColor: c.accent},
-    pressed: {opacity: 0.6},
-    about: {fontSize: 15, lineHeight: 22, color: c.text, paddingHorizontal: 4, paddingBottom: 24},
     claim: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingHorizontal: 16},
     input: {flex: 1, fontSize: 17, fontFamily: MONO, letterSpacing: 2, color: c.text, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 10, backgroundColor: c.input},
     inputEmpty: {fontFamily: undefined, letterSpacing: 0, fontSize: 15},
@@ -202,34 +156,3 @@ const makeStyles = (c: Colors) =>
     change: {fontSize: 15, color: c.accent, marginLeft: 8},
     footer: {color: c.subtext, fontSize: 12, lineHeight: 17, paddingHorizontal: 16, marginTop: 6},
   });
-
-const stroke = (color: string) => ({stroke: color, strokeWidth: 2, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const});
-
-/** lucide Copy; a check for a moment once copied. */
-function CopyGlyph({color, done}: {color: string; done: boolean}) {
-  const k = stroke(color);
-  return (
-    <Svg width={26} height={26} viewBox="0 0 24 24">
-      {done ? (
-        <Path d="M20 6 9 17l-5-5" {...k} strokeWidth={2.5} />
-      ) : (
-        <>
-          <Rect x={9} y={9} width={11} height={11} rx={2} {...k} />
-          <Path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" {...k} />
-        </>
-      )}
-    </Svg>
-  );
-}
-
-/** lucide Share: a box with an arrow leaving it. */
-function ShareGlyph({color}: {color: string}) {
-  const k = stroke(color);
-  return (
-    <Svg width={26} height={26} viewBox="0 0 24 24">
-      <Path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7" {...k} />
-      <Path d="M16 6l-4-4-4 4" {...k} />
-      <Path d="M12 2v13" {...k} />
-    </Svg>
-  );
-}

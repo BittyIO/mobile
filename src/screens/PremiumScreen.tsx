@@ -153,9 +153,6 @@ export function PremiumScreen() {
         />
       </SettingsGroup>
 
-      {/* Invite a friend: both get 3 months once the friend's smart wallet is activated. */}
-      {REFERRAL && vault ? <ReferralSection vault={vault} network={network} /> : null}
-
       {/* Not sold in the iOS app: what premium it has is shown, nothing to buy or extend. */}
       {!PREMIUM_SALE ? null : !status.offered ? (
         <Text style={styles.note}>{t('mobile.premium.not_here')}</Text>
@@ -173,6 +170,8 @@ export function PremiumScreen() {
           />
         </>
       )}
+      {/* Last, the referral program: both get 3 months once the friend's smart wallet is activated. */}
+      {REFERRAL && vault ? <ReferralSection vault={vault} network={network} /> : null}
       <Sheet visible={choosing} title={t('mobile.premium.pay_with')} onClose={() => setChoosing(false)}>
         {coins == null ? (
           <View style={styles.pad}>
