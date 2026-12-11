@@ -120,7 +120,7 @@ test('a rejected multicall can return known tokens while marking failed individu
   assert.deepEqual(Array.from(balances.failedTokens, (token) => ({...token})), [{address: assets[1].address, symbol: assets[1].symbol}]);
 });
 
-test('a confirmed zero remains zero when another all-zero multicall entry cannot be verified', async () => {
+test('an all-zero multicall keeps its zero when the individual re-read of that token fails', async () => {
   const read = reader({
     getBalance: async () => 0n,
     multicall: async () => assets.map(() => ({status: 'success', result: 0n})),
@@ -130,8 +130,29 @@ test('a confirmed zero remains zero when another all-zero multicall entry cannot
     },
   });
   const balances = await read(vault, 'mainnet');
-  assert.deepEqual(Array.from(balances.tokens, (token) => token.raw), [0n]);
-  assert.deepEqual(Array.from(balances.failedTokens, (token) => ({...token})), [{address: assets[1].address, symbol: assets[1].symbol}]);
+  assert.deepEqual(Array.from(balances.tokens, (token) => token.raw), [0n, 0n]);
+  assert.deepEqual(Array.from(balances.failedTokens), []);
+});
+
+test('an empty wallet whose every individual re-read is rate-limited still reads as empty', async () => {
+  const read = reader({
+    getBalance: async () => 0n,
+    multicall: async () => assets.map(() => ({status: 'success', result: 0n})),
+    readContract: async () => { throw new Error('429 Too Many Requests'); },
+  });
+  const balances = await read(vault, 'mainnet');
+  assert.deepEqual(Array.from(balances.tokens, (token) => token.raw), [0n, 0n]);
+  assert.deepEqual(Array.from(balances.failedTokens), []);
+});
+
+test('an all-zero multicall still takes a non-zero individual read over its zero', async () => {
+  const read = reader({
+    getBalance: async () => 0n,
+    multicall: async () => assets.map(() => ({status: 'success', result: 0n})),
+    readContract: async ({address}) => (address === assets[0].address ? 12_500_000n : 0n),
+  });
+  const balances = await read(vault, 'mainnet');
+  assert.deepEqual(Array.from(balances.tokens, (token) => token.formatted), ['12.5', '0']);
 });
 
 test('a legitimately empty wallet still reports zero balances', async () => {
