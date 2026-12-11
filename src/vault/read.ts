@@ -97,11 +97,18 @@ export async function readVaultBalances(
   // A failed subcall may be local to one token. Retry only that token, keeping the other results.
   // An all-zero multicall is also checked individually, as before, for RPCs that return all-empty.
   const checkEach = !results || results.every((r) => r.status !== 'success' || r.result === 0n);
-  const reads = await Promise.allSettled(assets.map((a, i) =>
-    !checkEach && results?.[i]?.status === 'success'
-      ? Promise.resolve(results[i].result as bigint)
-      : readOne(a),
-  ));
+  // A token the multicall DID answer keeps that answer when its individual re-read fails. The
+  // all-zero re-check is only a second opinion: an empty wallet re-reads every token one by one, and
+  // a rate-limited public RPC refusing one of them must not turn a confirmed 0 into "unknown".
+  const fromMulticall = (i: number) => (results?.[i]?.status === 'success' ? (results[i].result as bigint) : null);
+  const reads = await Promise.allSettled(assets.map((a, i) => {
+    const known = fromMulticall(i);
+    if (!checkEach && known != null) return Promise.resolve(known);
+    return readOne(a).catch((e) => {
+      if (known != null) return known;
+      throw e;
+    });
+  }));
   // An all-zero multicall needs independent confirmation: some RPCs return empty data for every
   // entry. If every token read fails, there is no usable token balance result.
   if (reads.length && reads.every((r) => r.status === 'rejected')) throw reads[0].reason;
