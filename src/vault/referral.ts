@@ -10,7 +10,6 @@
  * from). A code from a referral link (bitty.io/r/CODE) is FIXED: the first link opened wins, and
  * neither a later link nor a typed code replaces it. A typed code can be changed until activation.
  */
-import {Platform} from 'react-native';
 import {MMKV} from 'react-native-mmkv';
 import {create} from 'zustand';
 import type {Address} from 'viem';
@@ -18,10 +17,10 @@ import {API_BASE, apiUrl, isTronNetwork, type Network} from '@/core/chain';
 import type {Signer} from '@/wallet/signer';
 
 /**
- * On every platform. Premium is not SOLD in the iOS app (PREMIUM_SALE), but a referral gives it, it
- * does not sell it. Set to `Platform.OS !== 'ios'` to take it out of an iOS build for App Review.
+ * Off in this app, on every platform: a referral rewards Premium, which the app does not offer
+ * (see PREMIUM_SHOWN). No code is taken from a link or claimed at activation.
  */
-export const REFERRAL = Platform.OS === 'ios' || Platform.OS === 'android';
+export const REFERRAL = false;
 
 export type ReferralStatus = {
   /** The owner's own code; null until they have a smart wallet. */

@@ -9,7 +9,7 @@ import {TINT} from '@/components/SettingsIcon';
 import {NATIVE, type Network} from '@/core/chain';
 import {usePrices} from '@/vault/usePrices';
 import {usePremium} from '@/components/usePremium';
-import {pickPremiumCoin, premiumCalls, PREMIUM_SALE, usePremiumOptIn, type PremiumCoin} from '@/vault/premium';
+import {pickPremiumCoin, premiumCalls, PREMIUM_SALE, PREMIUM_SHOWN, usePremiumOptIn, type PremiumCoin} from '@/vault/premium';
 import {armPremiumRider, disarmPremiumRider} from '@/vault/premium-rider';
 
 /**
@@ -30,7 +30,7 @@ export function usePremiumCheck(vault: Address | null | undefined, network: Netw
   const px = usePrices(network, 0, [sym, NATIVE[network].wrapped]);
   const nativeUsd = px.get(sym) ?? px.get(NATIVE[network].wrapped) ?? 0;
   const [coin, setCoin] = useState<PremiumCoin | null>(null);
-  // Not sold in this app (iOS): never offered here, so no box and nothing rides on a write.
+  // Not sold in this app: never offered here, so no box and nothing rides on a write.
   const offered = PREMIUM_SALE && !!status?.offered;
   const price = status?.price ?? 99;
   useFocusEffect(
@@ -62,7 +62,9 @@ export function usePremiumCheck(vault: Address | null | undefined, network: Netw
     if (vault) disarmPremiumRider(vault, network);
   };
   const element = available ? <PremiumToggle checked={optIn} price={price} onToggle={() => setOptIn(!optIn)} /> : null;
-  return {status, on, coin, buying, halved: on || buying, arm, disarm, element};
+  // `crown`: the crown stands in for the fee label where premium is on — never, while the app does
+  // not show premium (PREMIUM_SHOWN); the fee is still the one the vault pays.
+  return {status, on, crown: on && PREMIUM_SHOWN, coin, buying, halved: on || buying, arm, disarm, element};
 }
 
 /**
@@ -93,6 +95,8 @@ function PremiumToggle({checked, price, onToggle}: {checked: boolean; price: num
 export function FeeRate({full, half, halved, style}: {full: string; half: string; halved: boolean; style?: object}) {
   const c = useColors();
   if (!halved) return <Text style={style}>{full}</Text>;
+  // Premium not shown: the rate the vault pays, stated plainly, nothing struck.
+  if (!PREMIUM_SHOWN) return <Text style={style}>{half}</Text>;
   return (
     <Text style={style}>
       <Text style={[styles.struck, {color: c.subtext}]}>{full}</Text> <Text style={{color: c.accent}}>{half}</Text>
@@ -140,7 +144,7 @@ export function EarnFeeRate({full, half, halved, style}: {full: number; half: nu
 export function PremiumTag({on}: {on: boolean}) {
   const {t} = useT();
   const c = useColors();
-  if (!on) return null;
+  if (!on || !PREMIUM_SHOWN) return null;
   return <Text style={[styles.tag, {color: c.accent}]}> · {t('mobile.premium.title')}</Text>;
 }
 

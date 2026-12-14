@@ -36,6 +36,8 @@ const ICONS: Record<string, number> = {
   UNI: require('@/assets/tokens/uni.png'),
   AAVE: require('@/assets/tokens/aave.png'),
   XAUt: require('@/assets/tokens/xaut.png'),
+  // Lido's staked ETH (CoinGecko's mark: the drop on a pale disc, corners transparent).
+  stETH: require('@/assets/tokens/steth.png'),
   // Tokenized stocks (Robinhood Chain and Ondo Global Markets), logos vendored from the web repo;
   // the SVG ones (SPY, GLD, HIMS, CRCL) rasterised to PNG.
   //

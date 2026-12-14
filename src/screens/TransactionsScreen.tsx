@@ -114,7 +114,10 @@ export function classify(
 ): OpView {
   // A position's receipt token is never shown as itself: an aWETH or sUSDS leg is told as the WETH
   // or USDC it stands for, at its rate. The address stays, so it is still recognised below.
-  const legs = op.legs.map((l) => asUnderlying(l, network, rates));
+  // A payment (the vault's send calls) moves tokens to someone, never into or out of Earn: a receipt
+  // token in it (stETH sent to a payee) is told as itself, and is not read as a stake below.
+  const paid = (op.actions ?? []).some((a) => a.name === 'send' || a.name === 'sendToWhitelistedRecipient' || a.name === 'sendAndAddWhitelistedRecipient');
+  const legs = paid ? op.legs : op.legs.map((l) => asUnderlying(l, network, rates));
   // The gasless relay fee leg (paid to Bitty's fee collector) — shown on its own line, not as a transfer.
   // A market trade pays the same Safe twice: the adapter's 0.2% during the swap, then the relay fee
   // after it. The feed lists a transaction's legs newest log first, so the first match is the relay
@@ -264,8 +267,8 @@ export function classify(
     // invisible — the indexer tracks no aTokens, so an Aave supply shows one outgoing leg and
     // nothing coming back, which the transfer rules below read as money sent to a stranger.
     const move = defiMoveFromActions(op.actions, network);
-    const isStake = move ? move.kind === 'stake' : rest.some((l) => STAKE_TOKENS.has(lc(l.assetAddress)) || STAKE_COUNTERPARTY.has(lc(l.counterparty)));
-    const isSupply = move ? move.kind === 'supply' : rest.some((l) => SUPPLY_TOKENS.has(lc(l.assetAddress)) || SUPPLY_COUNTERPARTY.has(lc(l.counterparty)));
+    const isStake = !paid && (move ? move.kind === 'stake' : rest.some((l) => STAKE_TOKENS.has(lc(l.assetAddress)) || STAKE_COUNTERPARTY.has(lc(l.counterparty))));
+    const isSupply = !paid && (move ? move.kind === 'supply' : rest.some((l) => SUPPLY_TOKENS.has(lc(l.assetAddress)) || SUPPLY_COUNTERPARTY.has(lc(l.counterparty))));
     const principal = rest.filter((l) => !isReceiptToken(l.assetAddress));
     const principalOut = move ? move.out : principal.some((l) => l.direction === 'out');
     const hasIn = rest.some((l) => l.direction === 'in');

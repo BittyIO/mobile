@@ -2,8 +2,8 @@ import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useWalletMode} from '@/core/account-mode';
 import {useNetwork} from '@/core/network-store';
 import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
-import React, {useEffect, useState} from 'react';
-import {Alert, Linking, Platform, ScrollView, StyleSheet, Text, View} from 'react-native';
+import React, {useState} from 'react';
+import {Alert, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
@@ -14,9 +14,6 @@ import {useCurrency, useDisplayCurrency, CURRENCIES, currencyLabel, type Currenc
 import Svg, {Circle, Path, Rect} from 'react-native-svg';
 import {useAppearance, APPEARANCES, useColors, useStyles, type Colors} from '@/theme';
 import {SettingsRow as Row, makeSettingsStyles} from '@/components/SettingsRow';
-import {usePremium} from '@/components/usePremium';
-import {PREMIUM_SALE} from '@/vault/premium';
-import {REFERRAL} from '@/vault/referral';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {APP_VERSION} from '@/core/app-version';
 import {fetchUpdateInfo, isNewer, promptUpdate} from '@/core/app-update';
@@ -72,38 +69,6 @@ export function SettingsScreen() {
   const network = useNetwork((s) => s.network);
   const walletOn = useWalletMode(network);
   const vault = useActiveVaultAddress(network);
-  const premium = usePremium(walletOn ? null : vault, network);
-  // Premium is the owner's: bought on any network, it reads On here too. Greyed and closed only
-  // where this network has no premium at all and none was bought elsewhere.
-  // Open wherever a friend can be invited too (REFERRAL): the Premium page carries the code.
-  const premiumHere = premium.on || !!premium.account || (PREMIUM_SALE && !!premium.status?.offered) || REFERRAL;
-  // Where it is not sold (iOS) the row is only for an owner who already has premium.
-  const premiumRow = PREMIUM_SALE || REFERRAL || premium.on || !!premium.account;
-  // Rate us: the store's review page. Google Play by package. The App Store by the listing's id,
-  // looked up by bundle id; no listing (TestFlight only, or offline), no row — it appears the day the
-  // listing goes live, with no app update.
-  const [appStoreId, setAppStoreId] = useState<number | null>(null);
-  useEffect(() => {
-    if (Platform.OS !== 'ios') return;
-    let live = true;
-    fetch('https://itunes.apple.com/lookup?bundleId=io.bitty.vault')
-      .then((r) => r.json() as Promise<{results?: {trackId?: number}[]}>)
-      .then((j) => live && setAppStoreId(j.results?.[0]?.trackId ?? null))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
-  const canRate = Platform.OS === 'android' || appStoreId != null;
-  const rateUs = () => {
-    if (Platform.OS === 'android') {
-      Linking.openURL('market://details?id=io.bitty.vault').catch(() => Linking.openURL('https://play.google.com/store/apps/details?id=io.bitty.vault').catch(() => {}));
-    } else if (appStoreId != null) {
-      Linking.openURL(`itms-apps://apps.apple.com/app/id${appStoreId}?action=write-review`).catch(() => {});
-    }
-  };
-
-  const premiumValue = premium.account ? t('mobile.premium.on') : premium.status ? t('mobile.premium.off') : undefined;
   const {appearance, setAppearance} = useAppearance();
   const c = useColors();
 
@@ -154,18 +119,6 @@ export function SettingsScreen() {
       automaticallyAdjustContentInsets={false}>
       {/* The vault's own settings. None in wallet mode: a wallet pays its own fee in the chain's coin
           and has no guard, so neither page has anything to say about it. */}
-      {/* Bitty Premium first, a section of its own: what the vault pays Bitty, halved for a year. */}
-      {walletOn || !premiumRow ? null : (
-        <View style={[styles.group, !premiumHere && styles.off]}>
-          <Row
-            icon="premium"
-            title={t('mobile.premium.title')}
-            value={premiumHere ? premiumValue : t('mobile.premium.unavailable')}
-            onPress={premiumHere ? () => nav.navigate('Premium') : undefined}
-            last
-          />
-        </View>
-      )}
       {walletOn ? null : (
       <View style={styles.group}>
         {/* One row for the whole subject: which coins a fee may be billed to, and the float
@@ -201,7 +154,6 @@ export function SettingsScreen() {
       </View>
 
       <View style={styles.group}>
-        {canRate ? <Row icon="rate" title={t('mobile.settings.rate_us')} onPress={rateUs} /> : null}
         <Row icon="follow" title={t('mobile.settings.follow_us')} onPress={() => openLink('https://x.com/bitty_io', 'X')} />
         {/* Both ship with the app and open in a sheet, offline, in this build's version. */}
         <Row icon="terms" title={t('mobile.settings.terms_of_use')} onPress={() => setLegal('terms')} />
@@ -244,7 +196,6 @@ export function SettingsScreen() {
 
 // The row and group styles live with the row itself; these are what only this page uses.
 const makeStyles = (c: Colors) => StyleSheet.create({
-  off: {opacity: 0.45},
   ...makeSettingsStyles(c),
   flex: {flex: 1, backgroundColor: c.bg},
   // paddingBottom is set inline from the tab bar's height; see the ScrollView.

@@ -4107,7 +4107,7 @@ export function TradeScreen() {
                         the label, once premium is on). */}
                     <View style={styles.feeLead}>
                       <Text style={styles.quoteLabel}>
-                        {premium.on ? <PremiumIcon /> : t('mobile.trade.bitty_fee')}{' '}
+                        {premium.crown ? <PremiumIcon /> : t('mobile.trade.bitty_fee')}{' '}
                         <FeeRate style={styles.quoteValue} full={`${(PARTNER_FEE * 100).toFixed(1)}%`} half={`${((PARTNER_FEE / 2) * 100).toFixed(1)}%`} halved={premium.halved} />
                       </Text>
                       {premiumApplies ? premiumCheck.element : null}

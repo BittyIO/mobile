@@ -5,7 +5,7 @@ import {ActivityIndicator, Linking, Platform, StatusBar, StyleSheet, View} from 
 import {SafeAreaProvider, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {NavigationContainer, DarkTheme, DefaultTheme} from '@react-navigation/native';
 import {navigationRef} from '@/core/open-link';
-import {codeFromUrl, setReferralFromLink} from '@/vault/referral';
+import {codeFromUrl, REFERRAL, setReferralFromLink} from '@/vault/referral';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {VaultOnly} from '@/components/VaultOnly';
@@ -120,6 +120,11 @@ export type RootStackParamList = {
     /** A withdraw from a position whose asset Auto-Yield / Auto-Supply routes back into it. */
     autoOn?: boolean;
     lend?: boolean;
+    /**
+     * Lido stETH sent to the vault, with no clone yet (Position.noClone): the withdrawal stakes a
+     * little first, in the same transaction, so the vault has a clone to withdraw through.
+     */
+    firstDeposit?: boolean;
   };
   /**
    * The Trade screen again, PUSHED rather than switched to.
@@ -475,7 +480,7 @@ function Root() {
   useEffect(() => {
     const take = (url: string | null) => {
       const code = url ? codeFromUrl(url) : null;
-      if (code) setReferralFromLink(code);
+      if (code && REFERRAL) setReferralFromLink(code);
     };
     Linking.getInitialURL().then(take).catch(() => {});
     const sub = Linking.addEventListener('url', (e) => take(e.url));

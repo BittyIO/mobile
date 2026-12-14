@@ -303,6 +303,7 @@ export function EarnDetailScreen() {
       // On a withdraw the form offers to turn this off in the same transaction: see EarnAction.
       autoOn: mode === 'withdraw' && autoOn,
       lend,
+      firstDeposit: mode === 'withdraw' && !!position?.noClone,
     });
 
   const autoLabel = t(lend ? 'mobile.earn.auto_supply' : 'mobile.earn.auto_yield');
@@ -470,7 +471,7 @@ export function EarnDetailScreen() {
         {/* Said, not left out: Bitty's share of what this earns - 0% on an adapter older than the
             fee - and, once there is one, what the position owes, paid when it is withdrawn. */}
         <View style={styles.row}>
-          {premium.on ? <PremiumIcon size={17} inline={false} /> : <Text style={styles.rowLabel}>{t('mobile.trade.bitty_fee')}</Text>}
+          {premium.crown ? <PremiumIcon size={17} inline={false} /> : <Text style={styles.rowLabel}>{t('mobile.trade.bitty_fee')}</Text>}
           <View style={styles.feeValue}>
             <Text style={styles.rowValue}>
               {feeBps > 0 && feeHalved ? (

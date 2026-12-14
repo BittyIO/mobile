@@ -1149,7 +1149,7 @@ export function BridgeScreen() {
                   label, once premium is on). */}
               <View style={styles.feeLead}>
                 <Text style={styles.feeLabel}>
-                  {premium.on ? <PremiumIcon /> : t('mobile.bridge.bitty_fee')}{' '}
+                  {premium.crown ? <PremiumIcon /> : t('mobile.bridge.bitty_fee')}{' '}
                   <FeeRate
                     style={styles.feeValue}
                     full={`${BRIDGE_FEE_BPS / 100}%`}

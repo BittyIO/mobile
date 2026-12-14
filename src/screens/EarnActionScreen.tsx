@@ -16,7 +16,7 @@ import {useVaultBalances} from '@/vault/useVaultBalances';
 import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
 import {depositFromSources, depositToProtocol, withdrawFromProtocol} from '@/vault/actions';
 import {lendingPoolRevert, useLendingReserve} from '@/vault/lending-reserve';
-import {parseUnits, type Address} from 'viem';
+import {maxUint256, parseUnits, type Address} from 'viem';
 import {VAULT_AUTOYIELD_ABI, VAULT_DEFI_ABI} from '@/core/abi';
 import {encodeVaultCalls, relayVaultMulticall, type VaultCall} from '@/vault/relay';
 import {estimateRelayGas, relayGasFor} from '@/vault/fee-quote';
@@ -49,6 +49,9 @@ import {usePrices} from '@/vault/usePrices';
  * per-position withdraw from the Earn/Lend list) it targets THAT position; otherwise it's the default
  * Sky stable-coin flow with a coin picker. Signed in-app, gasless.
  */
+/** The ETH a first withdrawal of received stETH stakes in front of itself: see `firstDeposit`. */
+const FIRST_STAKE = '0.0001';
+
 export function EarnActionScreen() {
   const {t} = useT();
   const styles = useStyles(makeStyles);
@@ -87,6 +90,13 @@ export function EarnActionScreen() {
    * default, as the web's dialog has it. Left on, the withdraw is a temporary one.
    */
   const offerStopAuto = !isDeposit && !!params.autoOn;
+  /**
+   * stETH sent to the vault, with no Lido clone (see Position.noClone): the vault withdraws only
+   * through a clone, and only a deposit makes one. So this withdrawal stakes FIRST_STAKE of the
+   * vault's WETH in front of itself, in one transaction. The clone books the stETH already there at
+   * its value with nothing owed, so Bitty's earn fee never touches what was received.
+   */
+  const firstDeposit = !isDeposit && !!params.firstDeposit;
   const [stopAuto, setStopAuto] = useState(true);
   const stopAutoCall = (asset: Address): VaultCall => ({
     abi: VAULT_AUTOYIELD_ABI,
@@ -286,7 +296,13 @@ export function EarnActionScreen() {
         : poolState === 'frozen' && isDeposit
           ? 'mobile.earn.reserve_frozen'
           : null;
+  // The vault's free WETH must cover the first stake; without it the withdrawal cannot go. Read by
+  // the wrapped coin's own symbol (the page may name it ETH, the chain's coin, which the vault holds
+  // none of), and only once the balances are in: loading is not short.
+  const firstStakeShort =
+    firstDeposit && !!bal.balances && Number(balanceOfSymbol(bal.balances, feeWeth(network)) || 0) < Number(FIRST_STAKE);
   const canSubmit =
+    !firstStakeShort &&
     !gateBlocked &&
     !reserveNotice &&
     unlocked && !!owner && !!protocol && !!targetAsset && !!feeCoin && Number(amount) > 0 && status !== 'busy' && !exceedsMax(amount, max);
@@ -456,6 +472,25 @@ export function EarnActionScreen() {
             stableCoin: billCoin,
             pinFee,
           })
+        : firstDeposit
+          ? (
+              await relayVaultMulticall({
+                account: acct,
+                vault,
+                network,
+                calls: [
+                  {abi: VAULT_DEFI_ABI, functionName: 'deposit', args: [protocol, targetAsset, parseUnits(FIRST_STAKE, targetDecimals)]},
+                  // All of it: the received stETH and the first stake with it.
+                  {
+                    abi: VAULT_DEFI_ABI,
+                    functionName: 'withdraw',
+                    args: [protocol, targetAsset, params.max && Number(amount) >= Number(params.max) ? maxUint256 : parseUnits(amount, targetDecimals)],
+                  },
+                ],
+                stableCoin: billCoin,
+                pinFee,
+              })
+            ).hash
         : offerStopAuto && stopAuto
           ? (
               await relayVaultMulticall({
@@ -625,6 +660,11 @@ export function EarnActionScreen() {
         ) : null}
 
         {reserveNotice ? <Text style={styles.notice}>{t(reserveNotice)}</Text> : null}
+        {firstDeposit ? (
+          <Text style={styles.notice}>
+            {t(firstStakeShort ? 'mobile.earn.first_stake_short' : 'mobile.earn.first_stake', {amount: FIRST_STAKE})}
+          </Text>
+        ) : null}
 
         {status === 'error' && err ? <Text style={styles.err}>{err}</Text> : null}
 
@@ -640,7 +680,7 @@ export function EarnActionScreen() {
                 full rate struck when premium is on, or bought with this deposit. */}
             {isDeposit && fee.full > 0 ? (
               <View style={styles.feeLine}>
-                {premium.on ? <PremiumIcon inline={false} /> : <Text style={styles.feeLabel}>{t('mobile.trade.bitty_fee')}</Text>}
+                {premium.crown ? <PremiumIcon inline={false} /> : <Text style={styles.feeLabel}>{t('mobile.trade.bitty_fee')}</Text>}
                 {/* The rate, then the crown that buys premium with this deposit. */}
                 <View style={styles.feeLead}>
                   <EarnFeeRate style={styles.feeLabel} full={fee.full / 100} half={fee.premium / 100} halved={feeHalved} />
