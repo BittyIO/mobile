@@ -303,6 +303,7 @@ export function EarnDetailScreen() {
       // On a withdraw the form offers to turn this off in the same transaction: see EarnAction.
       autoOn: mode === 'withdraw' && autoOn,
       lend,
+      firstDeposit: mode === 'withdraw' && !!position?.noClone,
     });
 
   const autoLabel = t(lend ? 'mobile.earn.auto_supply' : 'mobile.earn.auto_yield');

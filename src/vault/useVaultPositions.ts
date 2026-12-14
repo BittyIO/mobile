@@ -2,7 +2,7 @@ import {useCallback, useEffect, useState} from 'react';
 import {create} from 'zustand';
 import type {Address} from 'viem';
 import {isTronNetwork, type Network} from '@/core/chain';
-import {fetchPositions, fetchSkyPosition, type Position} from './positions';
+import {fetchHeldStethPosition, fetchPositions, fetchSkyPosition, type Position} from './positions';
 import {fetchTronStakePosition} from './tron-stake';
 import {isWalletAddress} from '@/core/account-mode';
 
@@ -109,6 +109,8 @@ export function useVaultPositions(vault: Address | null, network: Network): Stat
     const forKey = `${network}:${vault.toLowerCase()}`;
     // undefined until the live read answers; null when it answered that there is nothing in Sky.
     let sky: Position | null | undefined;
+    // stETH held with no Lido clone (sent to this vault): the server cannot see it. See fetchHeldStethPosition.
+    let heldSteth: Position | null | undefined;
     setLoading(true);
     setError(null);
 
@@ -117,9 +119,10 @@ export function useVaultPositions(vault: Address | null, network: Network): Stat
     // or showing one at all, after an order that sold the whole of it. A read that failed
     // (undefined) leaves the cache's row alone.
     const merge = (served: Position[]) => {
-      if (sky === undefined) return served;
-      const rest = served.filter((p) => !(p.kind === 'staked' && p.protocolName === 'Sky'));
-      return sky ? [...rest, sky] : rest;
+      const withSky = sky === undefined ? served : [...served.filter((p) => !(p.kind === 'staked' && p.protocolName === 'Sky')), ...(sky ? [sky] : [])];
+      // Only where the server has no Lido row: with a clone, the server's row is the position.
+      const hasLido = withSky.some((p) => p.kind === 'staked' && p.protocolName === 'Lido');
+      return heldSteth && !hasLido ? [...withSky, heldSteth] : withSky;
     };
 
     let apiError: string | null = null;
@@ -129,10 +132,12 @@ export function useVaultPositions(vault: Address | null, network: Network): Stat
         return [] as Position[];
       }),
       isTronNetwork(network) ? Promise.resolve(null) : fetchSkyPosition(vault, network).catch(() => undefined),
+      fetchHeldStethPosition(vault, network),
     ])
-      .then(([served, live_sky]) => {
+      .then(([served, live_sky, held_steth]) => {
         if (!live) return;
         sky = live_sky;
+        heldSteth = held_steth;
         const merged = merge(served);
         /**
          * A failed read is not an empty vault.

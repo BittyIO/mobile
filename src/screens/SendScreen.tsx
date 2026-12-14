@@ -32,13 +32,14 @@ import {fetchWhitelist, sendToWhitelisted, sendWithWhitelist, type WhitelistedRe
 import {getRiskConfig, readSentToday, RISK_BOUNDS, useAllowancesOff} from '@/vault/risk';
 import {NO_LIMIT} from '@/vault/capabilities';
 import {useCustomTokens} from '@/vault/custom-tokens';
+import {collectFeeFirst, fetchPositionTokens, FeeCollectionFailed, type PositionToken} from '@/vault/position-send';
 import {WHITELIST_STATUS} from '@/core/abi';
 import type {Position} from '@/vault/positions';
 import {isQueuedStake} from '@/vault/lido';
 
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors, MONO} from '@/theme';
-import {displaySymbol, fmtNum, fmtShort, asShown} from '@/core/format';
+import {displaySymbol, fmtNum, fmtShort, asShown, shortAddress} from '@/core/format';
 import {quoteRelayFeeUsd, relayGasFor} from '@/vault/fee-quote';
 import {useFeeFloor} from '@/vault/useFeeFloor';
 import {feeWeth, feeCoinForSpend, reserveHeld, resolveFeeReserve, useWethFeeCoin} from '@/vault/stableCoinAsGas';
@@ -161,7 +162,32 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
   // Tokens pasted in by contract address. A line on one carries the ADDRESS as its `sym` — a pasted
   // token may call itself anything, "USDC" included, so its name never keys or matches anything.
   const custom = useCustomTokens(network, vault);
-  const customOf = (sym: string) => custom.tokens.find((x) => x.address.toLowerCase() === sym.toLowerCase());
+  /**
+   * Lido's stETH, offered as a token to send: its withdrawal is a queue, so the Yielding line cannot
+   * pay it out, but the stETH itself can go now. Less the earn fee it owes, which is collected before
+   * the send (vault/position-send). It rides the pasted-token path: a line carries its address as
+   * its `sym`.
+   */
+  const [positionTokens, setPositionTokens] = useState<PositionToken[]>([]);
+  const [positionTokensRead, setPositionTokensRead] = useState(0);
+  useEffect(() => {
+    if (!vault) return setPositionTokens([]);
+    let live = true;
+    fetchPositionTokens(vault, network, pos.positions)
+      .then((list) => live && setPositionTokens(list))
+      .catch(() => live && setPositionTokens([]));
+    return () => {
+      live = false;
+    };
+  }, [vault, network, pos.positions, positionTokensRead]);
+  const positionTokenOf = (sym: string) => positionTokens.find((x) => x.address.toLowerCase() === sym.toLowerCase());
+  const customOf = (sym: string) =>
+    custom.tokens.find((x) => x.address.toLowerCase() === sym.toLowerCase()) ?? positionTokenOf(sym);
+  /**
+   * A token pasted in by address: drawn as a lettered badge, never a real token's logo. A position's
+   * own token (stETH) is a known token, so it keeps its logo.
+   */
+  const pastedOnly = (sym: string) => custom.tokens.some((x) => x.address.toLowerCase() === sym.toLowerCase());
   /** What a line's token is called on screen. */
   const nameOf = (sym: string) => customOf(sym)?.symbol ?? displaySymbol(sym);
   /**
@@ -344,13 +370,18 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
     balance: string;
     protocol: Address | null;
     queued?: boolean;
+    /** A position's token whose earn fee cannot be collected yet: listed, not choosable. */
+    blocked?: boolean;
   };
   const sourceOptions = useMemo<SourceOption[]>(
     () =>
       assets.flatMap((a): SourceOption[] =>
         (['free', 'reserve', 'yield', 'lend'] as Source[])
           .map((source) => ({asset: a, source, ...sourceOf(a.symbol, source)}))
-          .filter((o) => o.source === 'free' || worth(o)),
+          .filter((o) => o.source === 'free' || worth(o))
+          // Lido's queued ETH: not listed once its stETH is offered below, which is the same holding
+          // and can be sent now. Without that row (its read failed), the queued row still shows.
+          .filter((o) => !(o.queued && positionTokens.length > 0)),
       ).concat(
         custom.tokens.map((x) => ({
           asset: {symbol: x.address, address: x.address, decimals: x.decimals, kind: 'custom'},
@@ -358,8 +389,15 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
           balance: x.balance,
           protocol: null,
         })),
+        positionTokens.map((x) => ({
+          asset: {symbol: x.address, address: x.address, decimals: x.decimals, kind: 'custom'},
+          source: 'free' as Source,
+          balance: x.balance,
+          protocol: null,
+          blocked: x.blocked,
+        })),
       ),
-    [assets, bal.balances, pos.positions, custom.tokens, prices],
+    [assets, bal.balances, pos.positions, custom.tokens, positionTokens, prices],
   );
 
   // What the recipient starts with: USDT where the chain has it, with every funded source of it (or a
@@ -577,6 +615,12 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
     );
     try {
       const acct = await getSigner();
+      // stETH's earn fee first, by Bitty's relayer, and landed before the send is signed: sent out
+      // of the vault without it, the fee on what the stake earned would never be charged.
+      for (const l of recipient.lines) {
+        const p = Number(l.amount) > 0 ? positionTokenOf(l.sym) : undefined;
+        if (p) await collectFeeFirst(network, vault, p);
+      }
       const h =
         viaBook && entry
           ? await sendToWhitelisted({account: acct, vault, network, id: entry.id, rows, stableCoin: billCoin, pinFee})
@@ -598,9 +642,18 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
       setRecipient((r) => ({...r, needsWhitelist: false, lines: defaultLines}));
       setLinesTouched(false);
       custom.reload();
+      setPositionTokensRead((n) => n + 1);
       // Sent: back to where Send was opened from, as the wallet's Send does; the toast follows.
       if (nav.canGoBack()) nav.goBack();
     } catch (e) {
+      if (e instanceof FeeCollectionFailed) {
+        // Nothing was signed or sent. The figures may be stale (a fee collected by someone else).
+        tx.error(e.message);
+        setPositionTokensRead((n) => n + 1);
+        setErr(t('mobile.payments.fee_collect_failed'));
+        setStatus('error');
+        return;
+      }
       const msg = String((e as Error)?.message ?? e);
       tx.error(msg);
       // Signed for a multisig and waiting for the other owners: not an error on this page either.
@@ -729,7 +782,7 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
                       something. */}
                   <View style={styles.field}>
                     <Pressable style={styles.assetPill} onPress={() => setPicker({k})}>
-                      <TokenIcon symbol={nameOf(l.sym)} size={20} badgeOnly={!!customOf(l.sym)} />
+                      <TokenIcon symbol={nameOf(l.sym)} size={20} badgeOnly={pastedOnly(l.sym)} />
                       <Text style={styles.assetSym}>{sym}</Text>
                       {l.source !== 'free' ? <Text style={styles.assetSource}>{sourceLabel(l.source)}</Text> : null}
                     </Pressable>
@@ -755,6 +808,11 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
                   </View>
 
                   {over ? <Text style={styles.over}>{t('vault.exceeds_balance')}</Text> : null}
+                  {hasAmount && Number(positionTokenOf(l.sym)?.fee ?? 0) > 0 ? (
+                    <Text style={styles.hint}>
+                      {t('mobile.payments.position_token_fee', {fee: fmtShort(Number(positionTokenOf(l.sym)!.fee)), token: sym})}
+                    </Text>
+                  ) : null}
                 </View>
               );
             })}
@@ -778,10 +836,9 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
               ? t('mobile.payments.over_send_left', {left: leftText, value: `$${allowance.toLocaleString()}`})
               : t('mobile.payments.over_send_allowance', {value: `$${allowance.toLocaleString()}`})}
           </Text>
-        ) : bookOnly.length > 0 ? (
-          <Text style={bookBlocked ? styles.err : styles.hint}>
-            {t('mobile.payments.whitelisted_only', {tokens: bookOnly.join(', ')})}
-          </Text>
+        ) : bookOnly.length > 0 && bookBlocked ? (
+          // Only when it stops the send: to a payee whose wait is over it would say nothing new.
+          <Text style={styles.err}>{t('mobile.payments.whitelisted_only', {tokens: bookOnly.join(', ')})}</Text>
         ) : null}
         {status === 'error' && err ? <Text style={styles.err}>{err}</Text> : null}
       </ScrollView>
@@ -805,17 +862,31 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
                 const key = `${o.asset.symbol}:${o.source}`;
                 const line = picker.k == null ? null : recipient.lines[picker.k];
                 const on = line != null && lineKey(line) === key;
+                // Send to anyone: what a plain send cannot carry (a coin that is not a stablecoin, while the
+                // vault has limits) goes to a payee only, and a position's own token (stETH) always does —
+                // listed, with why, not choosable.
+                const payeeOnly = anyone && (!plain(o.asset.symbol) || !!positionTokenOf(o.asset.symbol));
                 return (
                   <Pressable
                     key={key}
-                    style={[styles.pickRow, o.queued && styles.pickRowOff]}
-                    disabled={o.queued}
+                    style={[styles.pickRow, (o.queued || o.blocked || payeeOnly) && styles.pickRowOff]}
+                    disabled={o.queued || o.blocked || payeeOnly}
                     onPress={() => choose(picker.k, o.asset.symbol, o.source)}>
-                    <TokenIcon symbol={sym} size={30} badgeOnly={!!pasted} />
+                    <TokenIcon symbol={sym} size={30} badgeOnly={pastedOnly(o.asset.symbol)} />
                     <View style={styles.pickCol}>
                       <Text style={styles.pickLabel}>{o.source === 'free' ? sym : `${sym} ${sourceLabel(o.source)}`}</Text>
                       {/* A pasted token is known by its address, not its name: shown in full. */}
-                      {pasted ? <Text style={styles.pickAddr}>{asShown(pasted.address)}</Text> : null}
+                      {pasted && !positionTokenOf(o.asset.symbol) ? <Text style={styles.pickAddr}>{asShown(pasted.address)}</Text> : null}
+                      {/* stETH: what goes to Bitty before the send, or why it cannot go yet. */}
+                      {payeeOnly ? (
+                        <Text style={styles.pickNote}>{t('mobile.payments.position_token_payee_only', {token: sym})}</Text>
+                      ) : o.blocked ? (
+                        <Text style={styles.pickNote}>{t('mobile.payments.position_token_blocked')}</Text>
+                      ) : Number(positionTokenOf(o.asset.symbol)?.fee ?? 0) > 0 ? (
+                        <Text style={styles.pickNote}>
+                          {t('mobile.payments.position_token_fee', {fee: fmtShort(Number(positionTokenOf(o.asset.symbol)!.fee)), token: sym})}
+                        </Text>
+                      ) : null}
                       {/* Lido's ETH: shown so the vault's holding is not missing, but it pays out only after a claim. */}
                       {o.queued ? <Text style={styles.pickNote}>{t('mobile.payments.source_needs_claim')}</Text> : null}
                     </View>

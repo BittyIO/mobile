@@ -120,6 +120,11 @@ export type RootStackParamList = {
     /** A withdraw from a position whose asset Auto-Yield / Auto-Supply routes back into it. */
     autoOn?: boolean;
     lend?: boolean;
+    /**
+     * Lido stETH sent to the vault, with no clone yet (Position.noClone): the withdrawal stakes a
+     * little first, in the same transaction, so the vault has a clone to withdraw through.
+     */
+    firstDeposit?: boolean;
   };
   /**
    * The Trade screen again, PUSHED rather than switched to.
