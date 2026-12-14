@@ -84,7 +84,20 @@ export function SelectRecipientScreen({manage = false, payees = false}: {manage?
    * row says when instead of offering the ✕ again, which would only start the wait over. One still
    * waiting out its timelock says when it becomes payable, and one a lock voided says it never will.
    */
-  const [book, setBook] = useState<WhitelistedRecipient[]>([]);
+  const [bookRead, setBook] = useState<WhitelistedRecipient[]>([]);
+  // A clock for the pending rings, ticking while the page is up.
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(id);
+  }, []);
+  // The book as of now: a pending payee whose wait has run out is payable from that second — the
+  // contract counts it so — and moves up to the payees without waiting for the next read. Only the
+  // array of a payee that matured is rebuilt; the rest keep their identity.
+  const book = useMemo(() => {
+    const due = (b: WhitelistedRecipient) => b.status === WHITELIST_STATUS.pending && !!b.effectiveAt && b.effectiveAt <= now;
+    return bookRead.some(due) ? bookRead.map((b) => (due(b) ? {...b, status: WHITELIST_STATUS.payable} : b)) : bookRead;
+  }, [bookRead, now]);
   /**
    * Loading until the chain answers.
    *
@@ -195,13 +208,6 @@ export function SelectRecipientScreen({manage = false, payees = false}: {manage?
   };
 
   /** One book entry: its name, the full address, a status note where it has one, and the ✕. */
-
-  // A clock for the pending rings, ticking while the page is up.
-  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
-  useEffect(() => {
-    const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
-    return () => clearInterval(id);
-  }, []);
 
   /** The network a payee on one other network is on; null for one here or on every EVM network. */
   const chainNet = (b: WhitelistedRecipient): Network | null =>
@@ -319,7 +325,9 @@ export function SelectRecipientScreen({manage = false, payees = false}: {manage?
   // voided by a lock. An entry with no status (from the server) is payable.
   const isPending = (b: WhitelistedRecipient) => b.status === WHITELIST_STATUS.pending || b.status === WHITELIST_STATUS.voided;
   const live = book.filter((b) => !isPending(b));
-  const waiting = book.filter(isPending);
+  // Pending is only what is still on its way: a payee a lock cancelled never will be, and is listed
+  // on its own tab of the manage page (Cancelled), not here.
+  const waiting = book.filter((b) => b.status === WHITELIST_STATUS.pending);
   // Off says just that: "Off per 24 hours" would read as a limit.
   const sendsToNewOff = !!risk?.read && risk.sendDailyAllowance === 0n;
   const allowance = !risk
