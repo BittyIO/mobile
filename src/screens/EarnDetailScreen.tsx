@@ -470,7 +470,7 @@ export function EarnDetailScreen() {
         {/* Said, not left out: Bitty's share of what this earns - 0% on an adapter older than the
             fee - and, once there is one, what the position owes, paid when it is withdrawn. */}
         <View style={styles.row}>
-          {premium.on ? <PremiumIcon size={17} inline={false} /> : <Text style={styles.rowLabel}>{t('mobile.trade.bitty_fee')}</Text>}
+          {premium.crown ? <PremiumIcon size={17} inline={false} /> : <Text style={styles.rowLabel}>{t('mobile.trade.bitty_fee')}</Text>}
           <View style={styles.feeValue}>
             <Text style={styles.rowValue}>
               {feeBps > 0 && feeHalved ? (

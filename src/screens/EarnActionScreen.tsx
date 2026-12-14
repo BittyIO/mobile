@@ -640,7 +640,7 @@ export function EarnActionScreen() {
                 full rate struck when premium is on, or bought with this deposit. */}
             {isDeposit && fee.full > 0 ? (
               <View style={styles.feeLine}>
-                {premium.on ? <PremiumIcon inline={false} /> : <Text style={styles.feeLabel}>{t('mobile.trade.bitty_fee')}</Text>}
+                {premium.crown ? <PremiumIcon inline={false} /> : <Text style={styles.feeLabel}>{t('mobile.trade.bitty_fee')}</Text>}
                 {/* The rate, then the crown that buys premium with this deposit. */}
                 <View style={styles.feeLead}>
                   <EarnFeeRate style={styles.feeLabel} full={fee.full / 100} half={fee.premium / 100} halved={feeHalved} />

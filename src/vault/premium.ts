@@ -16,7 +16,6 @@
  * Paid in a guard stablecoin (the guard's yearly price in whole dollars, $99 if unset) or the chain's
  * wrapped coin at the guard's feed. Bought while premium, the year adds after the current end.
  */
-import {Platform} from 'react-native';
 import {create} from 'zustand';
 import {encodeFunctionData, keccak256, parseAbi, stringToHex, type Address, type Hex} from 'viem';
 import {MMKV} from 'react-native-mmkv';
@@ -34,11 +33,13 @@ import {versionAtLeast} from './capabilities';
 import {fetchUpgradeTarget} from './manage';
 
 /**
- * Whether this app sells premium. Not the iOS app: App Store rules want a feature unlocked in an iOS
- * app bought through Apple's in-app purchase. iOS still honours premium bought elsewhere (web, Android):
- * the halved fees, its crown and the Settings page saying until when.
+ * Premium is not part of this app, on any platform: nothing sells it, and nothing shows it — no
+ * Settings row, no crown, no "half the fee" box, no struck-through rate. A smart wallet that has premium
+ * on-chain is still charged its premium fee by the contracts; the app states the fee it pays, as any
+ * other fee, without naming premium.
  */
-export const PREMIUM_SALE = Platform.OS !== 'ios';
+export const PREMIUM_SALE = false;
+export const PREMIUM_SHOWN = false;
 
 export const PREMIUM_SINCE = '1.3.0';
 /** The first release that takes a premium pass: premium bought on another network reaches it. */

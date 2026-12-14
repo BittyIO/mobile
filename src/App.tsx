@@ -5,7 +5,7 @@ import {ActivityIndicator, Linking, Platform, StatusBar, StyleSheet, View} from 
 import {SafeAreaProvider, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {NavigationContainer, DarkTheme, DefaultTheme} from '@react-navigation/native';
 import {navigationRef} from '@/core/open-link';
-import {codeFromUrl, setReferralFromLink} from '@/vault/referral';
+import {codeFromUrl, REFERRAL, setReferralFromLink} from '@/vault/referral';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {VaultOnly} from '@/components/VaultOnly';
@@ -475,7 +475,7 @@ function Root() {
   useEffect(() => {
     const take = (url: string | null) => {
       const code = url ? codeFromUrl(url) : null;
-      if (code) setReferralFromLink(code);
+      if (code && REFERRAL) setReferralFromLink(code);
     };
     Linking.getInitialURL().then(take).catch(() => {});
     const sub = Linking.addEventListener('url', (e) => take(e.url));
