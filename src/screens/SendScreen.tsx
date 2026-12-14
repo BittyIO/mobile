@@ -432,6 +432,7 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
   const patchR = (patch: Partial<Recipient>) => setRecipient((r) => ({...r, ...patch}));
   // Send to anyone: the typed address, and the recipient it makes once it parses (none until then).
   const [draft, setDraft] = useState('');
+  const [addrFocused, setAddrFocused] = useState(false);
   const [scanning, setScanning] = useState(false);
   const addGate = useCapability('addWhitelistedRecipient');
   const typeAddress = (v: string) => {
@@ -677,6 +678,8 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
           <SettingsGroup>
             {/* Send to anyone: the address typed here, and whether to keep it as a payee. */}
             <View style={styles.addrRow}>
+              {/* A whole address runs past the row: shown short (0x1234ab…cdef12) unless being
+                  edited, so the clear and scan buttons stay in view. */}
               <TextInput
                 style={[styles.addrInput, draft.length > 0 && !parseAddress(network, draft) && styles.addrErr]}
                 placeholder={t('mobile.vault.enter_address')}
@@ -684,11 +687,18 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
                 autoCapitalize="none"
                 autoCorrect={false}
                 autoFocus
-                value={draft}
+                numberOfLines={1}
+                value={!addrFocused && parseAddress(network, draft) ? shortAddress(draft) : draft}
+                onFocus={() => setAddrFocused(true)}
+                onBlur={() => setAddrFocused(false)}
                 onChangeText={typeAddress}
               />
               {/* Typed (or scanned) wrong: cleared in one tap, as the amounts are. */}
-              {draft.length > 0 ? <ClearBtn onPress={() => typeAddress('')} /> : null}
+              {draft.length > 0 ? (
+                <View style={styles.addrClear}>
+                  <ClearBtn onPress={() => typeAddress('')} />
+                </View>
+              ) : null}
               <ScanButton onPress={() => setScanning(true)} />
             </View>
             <View style={styles.saveRow}>
@@ -938,8 +948,9 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   footer: {paddingHorizontal: 16, paddingTop: 8, paddingBottom: 16},
   // The whole bar is the button: the mark, the chosen recipient, and a chevron.
   addrRow: {flexDirection: 'row', alignItems: 'stretch', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.border},
-  addrInput: {flex: 1, minHeight: 56, color: c.text, paddingHorizontal: 16, paddingVertical: 14, fontSize: 15},
+  addrInput: {flex: 1, minWidth: 0, minHeight: 56, color: c.text, paddingHorizontal: 16, paddingVertical: 14, fontSize: 15},
   addrErr: {color: c.danger},
+  addrClear: {justifyContent: 'center', paddingLeft: 4, paddingRight: 8},
   saveRow: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 10, paddingHorizontal: 16},
   saveLabel: {color: c.text, fontSize: 15, fontWeight: '600'},
   toField: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 12, paddingHorizontal: 16},
