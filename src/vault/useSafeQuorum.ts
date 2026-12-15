@@ -22,56 +22,69 @@ const known = new Map<string, CachedQuorum>();
 export function useSafeQuorum(safe: Address | undefined | null, network: Network): SafeQuorum | null {
   const testnet = TESTNETS.has(network);
   const key = safe ? `${network}:${safe.toLowerCase()}` : '';
-  const [shown, setShown] = useState<{key: string; cached: CachedQuorum | null}>(() => ({key, cached: known.get(key) ?? null}));
-  useFocusEffect(useCallback(() => {
-    if (!safe) {
-      setShown({key, cached: null});
-      return;
-    }
-    setShown((previous) => previous.key === key ? previous : {key, cached: known.get(key) ?? null});
-    let live = true;
-    const clearFallback = () => {
-      if (!live) return;
-      // A sibling answer is no longer reliable when this network may have its own Safe.
-      if (known.get(key)?.sourceNetwork !== network) known.delete(key);
-      setShown((previous) => previous.key === key && previous.cached?.sourceNetwork !== network
-        ? {key, cached: known.get(key) ?? null} : previous);
-    };
-    const order = [network, ...NETWORKS.filter((n) => n !== network && TESTNETS.has(n) === testnet)].filter((n) => !isTronNetwork(n));
-    (async () => {
-      for (const n of order) {
+  const [shown, setShown] = useState<{key: string; cached: CachedQuorum | null}>(() => ({
+    key,
+    cached: known.get(key) ?? null
+  }));
+  useFocusEffect(
+    useCallback(() => {
+      if (!safe) {
+        setShown({key, cached: null});
+        return;
+      }
+      setShown((previous) => {
+        if (previous.key === key) return previous;
+        return {key, cached: known.get(key) ?? null};
+      });
+      let live = true;
+      const clearFallback = () => {
         if (!live) return;
-        try {
-          const s = await readSafeState(n, safe);
-          if (s.threshold > 0 && s.owners.length > 0) {
-            const cached = {quorum: {threshold: s.threshold, owners: s.owners.length}, sourceNetwork: n};
-            if (live) {
-              known.set(key, cached);
-              setShown({key, cached});
-            }
-            return;
-          }
-        } catch {
-          // Check below whether the requested Safe is absent or its RPC read merely failed.
-        }
-        if (n === network) {
+        // A sibling answer is no longer reliable when this network may have its own Safe.
+        if (known.get(key)?.sourceNetwork !== network) known.delete(key);
+        setShown((previous) => {
+          if (previous.key !== key || !previous.cached || previous.cached.sourceNetwork === network) return previous;
+          return {key, cached: known.get(key) ?? null};
+        });
+      };
+      const order = [network, ...NETWORKS.filter((n) => n !== network && TESTNETS.has(n) === testnet)].filter(
+        (n) => !isTronNetwork(n)
+      );
+      (async () => {
+        for (const n of order) {
+          if (!live) return;
           try {
-            const code = await publicClientFor(network).getCode({address: safe});
-            if (code !== '0x') {
-              clearFallback();
+            const s = await readSafeState(n, safe);
+            if (s.threshold > 0 && s.owners.length > 0) {
+              const cached = {quorum: {threshold: s.threshold, owners: s.owners.length}, sourceNetwork: n};
+              if (live) {
+                known.set(key, cached);
+                setShown({key, cached});
+              }
               return;
             }
           } catch {
-            clearFallback();
-            return; // An uncertain read is not proof that the Safe is absent.
+            // Check below whether the requested Safe is absent or its RPC read merely failed.
+          }
+          if (n === network) {
+            try {
+              const code = await publicClientFor(network).getCode({address: safe});
+              // viem returns undefined when eth_getCode answers 0x for an undeployed Safe.
+              if (code) {
+                clearFallback();
+                return;
+              }
+            } catch {
+              clearFallback();
+              return; // An uncertain read is not proof that the Safe is absent.
+            }
           }
         }
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, [safe, network, key, testnet]));
+      })();
+      return () => {
+        live = false;
+      };
+    }, [safe, network, key, testnet])
+  );
   // A network or Safe switch must never show the previous selection's quorum for a frame.
-  return shown.key === key ? shown.cached?.quorum ?? null : known.get(key)?.quorum ?? null;
+  return shown.key === key ? (shown.cached?.quorum ?? null) : (known.get(key)?.quorum ?? null);
 }
