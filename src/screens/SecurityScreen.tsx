@@ -18,6 +18,7 @@ import {isPhraseVerified} from '@/wallet/phrase-backup';
 import {listPhrases} from '@/wallet/keyring';
 import {useRotationOn} from '@/wallet/rotation-store';
 import {useVaults} from '@/core/vault-store';
+import {isTronNetwork} from '@/core/chain';
 
 /**
  * Security — three groups of rows, each opening what it names: the timelock, the
@@ -43,7 +44,8 @@ export function SecurityScreen() {
   );
   const network = useNetwork((s) => s.network);
   const vault = useActiveVaultAddress(network);
-  const isSafe = useVaults((s) => !!s.vaults.find((v) => v.index === s.activeIndex)?.safe);
+  const activeSafe = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex));
+  const isSafe = !!activeSafe?.safe;
   // An imported private key has no one-time keys of a phrase to hand the vault on to.
   const isImportedKey = useVaults((s) => !!s.vaults.find((v) => v.index === s.activeIndex)?.imported);
   const quantumOn = useRotationOn(network, vault);
@@ -76,7 +78,19 @@ export function SecurityScreen() {
       <SettingsGroup>
         {/* No status here: who it is and what is pending live on the asset manager's own page. */}
         <SettingsRow icon="delegation" title={t('mobile.vault.delegation')} onPress={() => nav.navigate('VaultAssetManager')} />
-        <SettingsRow icon="ownership" title={t('mobile.vault.ownership')} onPress={() => nav.navigate('VaultOwnership')} last={isSafe || isImportedKey} />
+        <SettingsRow icon="ownership" title={t('mobile.vault.ownership')} onPress={() => nav.navigate('VaultOwnership')} last={isImportedKey && isTronNetwork(network)} />
+        {/* Multisig stays once the wallet is one: a key's smart wallet is made a multisig's here
+            (this key and other owners), and a multisig's owners and threshold are managed here. */}
+        {isTronNetwork(network) ? null : (
+          <SettingsRow
+            icon="multisig"
+            title={t('mobile.multisigsetup.title')}
+            onPress={() =>
+              activeSafe?.safe ? nav.navigate('ManageMultisig', {safe: activeSafe.safe, payer: activeSafe.signer}) : nav.navigate('MakeMultisig')
+            }
+            last={isSafe || isImportedKey}
+          />
+        )}
         {/* A Safe's keys are its owners' to manage: there is no one key here to retire. An imported
             key has no fresh keys of a phrase to move to. */}
         {isSafe || isImportedKey ? null : (

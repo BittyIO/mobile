@@ -12,7 +12,7 @@ import type {LocalAccount} from 'viem';
 import type {HDAccount} from 'viem/accounts';
 import type {Signer} from './signer';
 import * as keyring from './keyring';
-import {learnKeys, vaultSigner} from './rotation';
+import {learnKeys, unlockOwnKey, vaultSigner} from './rotation';
 import {keyIndexOf, phraseOf, useVaults, type VaultRef} from '@/core/vault-store';
 import {activeVaultAddress} from '@/core/active-vault';
 import {walletAddressOf} from '@/core/account-mode';
@@ -138,7 +138,7 @@ const rotationPhrase = (id: string) => (id === keyring.MAIN_PHRASE ? undefined :
  */
 export async function safeDeviceKey(v: VaultRef): Promise<LocalAccount | null> {
   if (v.imported && v.signer) return keyring.unlockImported(v.signer);
-  return keyring.unlock(v.signerIndex ?? 0, phraseOf(v));
+  return v.signer ? unlockOwnKey(v.signerIndex ?? 0, phraseOf(v), v.signer) : keyring.unlock(v.signerIndex ?? 0, phraseOf(v));
 }
 
 export const useWallet = create<WalletState>((set) => ({

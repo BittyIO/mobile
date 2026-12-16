@@ -1,4 +1,4 @@
-import {useService} from '@/core/services-store';
+import {useService, useServices} from '@/core/services-store';
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {ActivityIndicator, Alert, InteractionManager, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
 import {useIsFocused, useNavigation} from '@react-navigation/native';
@@ -9,13 +9,14 @@ import type {Address} from 'viem';
 import {IMPORTED_SECTION, nextAccountOf, nextNumberOf, phraseOf, useVaults, vaultLabel, type VaultRef} from '@/core/vault-store';
 import {vaultAddressOf} from '@/core/active-vault';
 import {ownerVaultAddress} from '@/vault/read';
-import {useNetwork} from '@/core/network-store';
+import {networkLabel, useNetwork} from '@/core/network-store';
 import {NATIVE, isTronNetwork, type Network} from '@/core/chain';
 import {useWallet} from '@/wallet/store';
 import * as keyring from '@/wallet/keyring';
 import {deviceKeys, fetchOneTimeKeyVaults, fetchOwnedVaults, recall, remember, useVaultDirectory, type FoundVault} from '@/vault/owned-vaults';
 import {acceptOwnership} from '@/vault/ownership';
 import {CopyButton} from '@/components/CopyButton';
+import {ReceiveDialog} from '@/components/ReceiveDialog';
 import {SwipeRow} from '@/components/SwipeRow';
 import {fetchSafe} from '@/vault/safe';
 import {relayGasFor} from '@/vault/fee-quote';
@@ -107,6 +108,8 @@ export function VaultListScreen() {
     setPref(SHOW_TRANSFERRED, on ? '1' : '0');
   };
   const [menuOpen, setMenuOpen] = useState(false);
+  // The owner whose address is up as a QR code (tapped in its header).
+  const [ownerQr, setOwnerQr] = useState<string | null>(null);
   useLayoutEffect(() => {
     nav.setOptions({headerRight: () => <VaultsMenuButton onPress={() => setMenuOpen(true)} />});
   }, [nav]);
@@ -177,7 +180,7 @@ export function VaultListScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vaults, phrases]);
   const label = (n: number) => t('mobile.app.vault_n', {n});
-  const {notYours, transferredTo, ownerNow} = useVaultDirectory(network, vaults, refresh);
+  const {found, notYours, transferredTo, ownerNow} = useVaultDirectory(network, vaults, refresh);
 
   /**
    * What the server says each of this phone's keys holds on this chain, asked when the page opens,
@@ -263,6 +266,12 @@ export function VaultListScreen() {
         const at = f.vault.toLowerCase();
         if (onPhone.has(at) || received.some((r) => r.vault.toLowerCase() === at)) continue;
         received.push({vault: f.vault, key: {...key, address: f.key}, pending: false});
+      }
+      // A wallet owned by a multisig this key co-owns (made a multisig on another phone).
+      for (const f of found) {
+        if (!f.safe || f.key.address.toLowerCase() !== o.key) continue;
+        if (here.has(f.vault.toLowerCase()) || received.some((r) => r.vault.toLowerCase() === f.vault.toLowerCase())) continue;
+        received.push(f);
       }
       const waiting: FoundVault[] = (h?.pending ?? []).filter((v) => !here.has(v.toLowerCase())).map((vault) => ({vault, key, pending: true}));
       // Transferred to this owner and still in the vault's timelock: listed now, with when it arrives.
@@ -475,6 +484,16 @@ export function VaultListScreen() {
       nav.goBack();
       return;
     }
+    // A multisig this phone's key co-owns: listed as the multisig's wallet, signed for by that key.
+    if (f.safe) {
+      const signer = f.key.phrase === IMPORTED ? {address: f.key.address} : {index: f.key.index, address: f.key.address, phrase: f.key.phrase};
+      const at = f.vault.toLowerCase() === ownerVaultAddress(f.safe, network).toLowerCase() ? undefined : {vault: f.vault, network};
+      selectVault(useVaults.getState().addSafe(f.safe, signer, at));
+      // Multisig is off by default on a phone with none; adding one is asking for it.
+      useServices.getState().set('multisig', true);
+      nav.goBack();
+      return;
+    }
     const index = useVaults.getState().addReceived(f.vault, network, f.key.index, f.key.address, f.key.phrase);
     // The name it had under its old owner goes with it.
     const name = nameAt(f.vault);
@@ -590,7 +609,11 @@ export function VaultListScreen() {
               <Text style={styles.name} numberOfLines={1}>
                 {nameAt(f.vault) || pendingLabel(g.owner.phrase)}
               </Text>
-              {fromOf(f.vault, f.key.address) || ownVault(f.vault, f.key.address) ? null : <Text style={styles.tag}>{t('mobile.vaults.tag_received')}</Text>}
+              {f.safe ? (
+                <Text style={styles.tag}>{t('mobile.multisigsetup.title')}</Text>
+              ) : fromOf(f.vault, f.key.address) || ownVault(f.vault, f.key.address) ? null : (
+                <Text style={styles.tag}>{t('mobile.vaults.tag_received')}</Text>
+              )}
               {/* The vault in front, moved here from its old owner's section: the check goes with it. */}
               <View style={styles.nameEnd}>
                 {activeAt === f.vault.toLowerCase() ? <Text style={styles.check}>✓</Text> : <CopyButton address={f.vault} />}
@@ -673,9 +696,12 @@ export function VaultListScreen() {
                 {/* The owner, and after it the copy button for its full address. A key whose address
                     is not derived yet goes by its number until it is, with nothing to copy. */}
                 <View style={styles.groupLabelLine}>
-                  <Text style={[styles.groupLabel, styles.groupLabelInline, o.address && styles.ownerAddr]}>
-                    {o.address ? t('mobile.vaults.owner_header', {address: shortAddr(o.address)}) : t('mobile.vaults.owner_n', {n: o.keyIndex + 1})}
-                  </Text>
+                  {/* Tapped, the owner's address as a QR code to show or share. */}
+                  <Pressable disabled={!o.address} onPress={() => setOwnerQr(o.address)} hitSlop={4} style={({pressed}) => pressed && styles.pressed} accessibilityRole="button">
+                    <Text style={[styles.groupLabel, styles.groupLabelInline, o.address && styles.ownerAddr]}>
+                      {o.address ? t('mobile.vaults.owner_header', {address: shortAddr(o.address)}) : t('mobile.vaults.owner_n', {n: o.keyIndex + 1})}
+                    </Text>
+                  </Pressable>
                   {o.address ? <CopyButton address={o.address} size={13} /> : null}
                 </View>
                 <View style={styles.group}>{groupRows(g, 0, groupSize(g))}</View>
@@ -837,6 +863,14 @@ export function VaultListScreen() {
         </View>
       </Sheet>
       {sheet}
+      <ReceiveDialog
+        visible={ownerQr !== null}
+        onClose={() => setOwnerQr(null)}
+        vault={ownerQr}
+        networkLabel={networkLabel(network, t)}
+        title={t('mobile.vaults.owner_qr_title')}
+        sub={t('mobile.vaults.owner_qr_sub', {network: networkLabel(network, t)})}
+      />
     </ScrollView>
   );
 }

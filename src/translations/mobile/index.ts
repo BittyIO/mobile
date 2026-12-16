@@ -24,6 +24,7 @@ import {rpc} from './rpc';
 import {bridge} from './bridge';
 import {phrases} from './phrases';
 import {safemode} from './safemode';
+import {multisigsetup} from './multisigsetup';
 import {account} from './account';
 import {services} from './services';
 import {premium} from './premium';
@@ -48,6 +49,7 @@ export const MOBILE_STRINGS: Record<string, MobileTable> = {
   bridge,
   phrases,
   safemode,
+  multisigsetup,
   account,
   services,
   premium,

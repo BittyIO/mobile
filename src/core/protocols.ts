@@ -244,7 +244,12 @@ const byCategory = (network: Network, category: ProtocolCategory): Address[] =>
  * belongs to.
  */
 export function protocolMeta(network: Network, address: string): ProtocolInfo {
-  const vendored = table(network)[address.toLowerCase()] ?? RETIRED[network]?.[address.toLowerCase()];
+  // The served table replaces the built-in one, so a build it has moved past (a vault's Sky still in
+  // 1.2.0 after the server lists 1.3.0) is named from the built-in table, not left as an address:
+  // the positions merge recognises Sky and Lido by name, and an unnamed Sky row was kept beside the
+  // live Sky read, the same sUSDS counted twice.
+  const a = address.toLowerCase();
+  const vendored = table(network)[a] ?? PROTOCOLS[network]?.[a] ?? RETIRED[network]?.[a];
   if (vendored) return vendored;
   const live = currentGuardProtocols(network)?.find((p) => p.address.toLowerCase() === address.toLowerCase());
   if (live?.category === 'bridge') return {name: BRIDGE_NAME, category: 'bridge'};

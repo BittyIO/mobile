@@ -26,7 +26,7 @@ import {publicClientFor, type Network} from '@/core/chain';
 import {NETWORKS} from '@/core/network-store';
 import {FORWARDER_ABI, VAULT_FWD_ABI} from '@/core/abi';
 import type {Signer} from './signer';
-import {accountAt, oneTimeKeys} from './keyring';
+import {accountAt, oneTimeKeys, unlockRoot} from './keyring';
 import {predictVaultAddressOn} from '@/core/predict-vault';
 import {
   bumpNextKey,
@@ -110,6 +110,23 @@ function findOwnerKey(root: HDKey, index: number, owner: Address, phrase?: strin
   }
   rememberKeys(seen);
   return found;
+}
+
+/**
+ * This phone's key `address` of account `index`, behind Face ID: the account's own key, or one of
+ * its one-time keys. With "New key after signing" a smart wallet's key is a one-time key, and a
+ * multisig made from that wallet has it as an owner; unlocking only the account key signed as
+ * someone else ("Key mismatch"). Null if cancelled or not a key of that account.
+ */
+export async function unlockOwnKey(index: number, phrase: string, address: Address): Promise<LocalAccount | null> {
+  const root = await unlockRoot(phrase);
+  if (!root) return null;
+  const base = accountAt(root, index);
+  if (base.address.toLowerCase() === address.toLowerCase()) return base;
+  // A one-time key recorded under another account of the phrase is that account's.
+  const known = keyPathOf(address);
+  const at = known && (known.phrase ?? 'main') === phrase ? known.index : index;
+  return findOwnerKey(root, at, address, phrase === 'main' ? undefined : phrase);
 }
 
 /**
