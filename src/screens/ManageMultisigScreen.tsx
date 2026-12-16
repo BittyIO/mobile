@@ -1,8 +1,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {ActivityIndicator, Alert, Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useRoute, type RouteProp} from '@react-navigation/native';
-import Clipboard from '@react-native-clipboard/clipboard';
-import {getAddress, isAddress, type Address} from 'viem';
+import {formatUnits, getAddress, isAddress, type Address} from 'viem';
 import type {RootStackParamList} from '@/App';
 import {Button} from '@/components/Button';
 import {SecretKeyInput} from '@/components/SecretKeyInput';
@@ -10,6 +9,8 @@ import {SettingsGroup, makeSettingsStyles} from '@/components/SettingsRow';
 import {showToast} from '@/components/Toast';
 import {networkLabel, useNetwork} from '@/core/network-store';
 import {publicClientFor} from '@/core/chain';
+import {useVaults} from '@/core/vault-store';
+import {vaultAddressOf} from '@/core/active-vault';
 import {
   applyOwnerChange,
   checkOwnerChange,
@@ -18,9 +19,11 @@ import {
   OwnerChangeError,
   ownersOnPhone,
   pendingOwnerChanges,
+  quoteOwnerChangeFee,
   readSafeState,
   signOwnerChange,
   type OwnerChange,
+  type OwnerChangeFee,
   type OwnerChangeResult,
   type SafeState,
 } from '@/vault/safe-owners';
@@ -29,6 +32,10 @@ import * as keyring from '@/wallet/keyring';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors, MONO} from '@/theme';
 import {CopyButton} from '@/components/CopyButton';
+import {ScanButton} from '@/components/ScanIcon';
+import {ClearBtn} from '@/components/ClearBtn';
+import {shortAddress} from '@/core/format';
+import {QrScanner} from '@/components/QrScanner';
 
 /** An address shortened to its first and last six: 0x111111…000000. */
 const shortAddr = (a: string) => `${a.slice(0, 8)}…${a.slice(-6)}`;
@@ -43,11 +50,22 @@ const shortAddr = (a: string) => `${a.slice(0, 8)}…${a.slice(-6)}`;
  * signatures", signs it there, and the one whose signature completes it sends it.
  */
 export function ManageMultisigScreen() {
+  const {safe, payer} = useRoute<RouteProp<RootStackParamList, 'ManageMultisig'>>().params;
+  return <ManageMultisig safe={safe} payer={payer} />;
+}
+
+/** The page itself, also Security › Ownership for a smart wallet a multisig owns. */
+export function ManageMultisig({safe, payer}: {safe: Address; payer?: Address}) {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
-  const {safe, payer} = useRoute<RouteProp<RootStackParamList, 'ManageMultisig'>>().params;
   const network = useNetwork((s) => s.network);
+  // The smart wallet this multisig owns here, which pays a change's network fee: the active one when
+  // it is this multisig's, else the first on the list.
+  const vault = useVaults((s) => {
+    const mine = s.vaults.filter((v) => v.safe?.toLowerCase() === safe.toLowerCase());
+    return vaultAddressOf(mine.find((v) => v.index === s.activeIndex) ?? mine[0], network);
+  });
 
   const [state, setState] = useState<SafeState | null>(null);
   const [pending, setPending] = useState<SafeMessageStatus[]>([]);
@@ -60,6 +78,8 @@ export function ManageMultisigScreen() {
   const [, setKeysSeen] = useState(0);
 
   const [ownerDraft, setOwnerDraft] = useState('');
+  const [scanning, setScanning] = useState(false);
+  const [draftFocused, setDraftFocused] = useState(false);
   const [ownerError, setOwnerError] = useState<string | null>(null);
   const [addThreshold, setAddThreshold] = useState(1);
   const [newThreshold, setNewThreshold] = useState(1);
@@ -110,8 +130,13 @@ export function ManageMultisigScreen() {
     return String((e as Error)?.message ?? e);
   };
 
-  /** Confirm, then sign on this phone and send. `summary` is what the change does, in a sentence. */
-  const run = (change: OwnerChange, title: string, summary: string, after?: () => void) => {
+  const usd = (f: OwnerChangeFee) => `$${Number(formatUnits(f.fee, f.decimals)).toFixed(2)}`;
+
+  /**
+   * Confirm, then sign on this phone and send. `summary` is what the change does, in a sentence. The
+   * smart wallet pays the network fee when it can (quoted first, and shown); else an owner key does.
+   */
+  const run = async (change: OwnerChange, title: string, summary: string, after?: () => void) => {
     if (!state) return;
     setError(null);
     try {
@@ -120,18 +145,24 @@ export function ManageMultisigScreen() {
       return setError(explain(e));
     }
     Keyboard.dismiss();
+    setBusy(true);
+    const fee = vault ? await quoteOwnerChangeFee(network, safe, vault, change) : null;
+    setBusy(false);
     const sender = payer && onPhone.some((a) => a.toLowerCase() === payer.toLowerCase()) ? payer : onPhone[0];
     const how = alone
-      ? t('mobile.safemode.confirm_body', {n: state.threshold, payer: shortAddr(sender), network: net})
+      ? fee
+        ? t('mobile.safemode.confirm_body_wallet', {n: state.threshold, network: net})
+        : t('mobile.safemode.confirm_body', {n: state.threshold, payer: shortAddr(sender), network: net})
       : t('mobile.safemode.confirm_file', {have: onPhone.length, need: state.threshold});
-    Alert.alert(title, `${summary}\n\n${how}`, [
+    const paid = fee ? `\n\n${t('mobile.safemode.fee_from_wallet', {fee: usd(fee)})}` : '';
+    Alert.alert(title, `${summary}\n\n${how}${paid}`, [
       {text: t('common.cancel'), style: 'cancel'},
       {
         text: t('mobile.safemode.confirm_button'),
         onPress: async () => {
           setBusy(true);
           try {
-            const result = await applyOwnerChange({network, safe, change, payer: sender});
+            const result = await applyOwnerChange({network, safe, change, payer: sender, fee});
             if (!result) return;
             report(result);
             after?.();
@@ -368,25 +399,36 @@ export function ManageMultisigScreen() {
       <View style={styles.card}>
         <Text style={styles.title}>{t('mobile.safemode.add_title')}</Text>
         <View style={[styles.inputWrap, !!ownerError && styles.inputError]}>
+          {/* Shown short (0x1234ab…cdef12) unless being edited, as Send does: a whole address ran
+              past the field and pushed the buttons out. */}
           <TextInput
             style={styles.input}
-            value={ownerDraft}
+            numberOfLines={1}
+            value={!draftFocused && isAddress(ownerDraft.trim()) ? shortAddress(ownerDraft.trim()) : ownerDraft}
             onChangeText={(v) => {
               setOwnerDraft(v);
               setOwnerError(null);
             }}
             placeholder={t('mobile.safe.other_owner')}
             placeholderTextColor={c.subtext}
-            onFocus={reveal}
+            onFocus={() => {
+              setDraftFocused(true);
+              reveal();
+            }}
+            onBlur={() => setDraftFocused(false)}
             autoCapitalize="none"
             autoCorrect={false}
             spellCheck={false}
           />
-          {!ownerDraft ? (
-            <Pressable style={({pressed}) => [styles.pill, pressed && styles.pressed]} onPress={async () => setOwnerDraft((await Clipboard.getString()).trim())} hitSlop={6}>
-              <Text style={styles.pillText}>{t('mobile.safe.paste')}</Text>
-            </Pressable>
+          {ownerDraft ? (
+            <ClearBtn
+              onPress={() => {
+                setOwnerDraft('');
+                setOwnerError(null);
+              }}
+            />
           ) : null}
+          <ScanButton onPress={() => setScanning(true)} />
         </View>
         {ownerError ? <Text style={styles.err}>{ownerError}</Text> : null}
         <Text style={styles.hint}>{t('mobile.safe.threshold')}</Text>
@@ -430,6 +472,15 @@ export function ManageMultisigScreen() {
         {keyError ? <Text style={styles.err}>{keyError}</Text> : null}
         <Text style={styles.hint}>{t('mobile.safe.step_key_footer')}</Text>
       </View>
+      <QrScanner
+        visible={scanning}
+        onClose={() => setScanning(false)}
+        onScan={(address) => {
+          setScanning(false);
+          setOwnerDraft(address);
+          setOwnerError(null);
+        }}
+      />
     </ScrollView>
   );
 }
@@ -457,7 +508,7 @@ const makeStyles = (c: Colors) =>
     off: {opacity: 0.4},
     inputWrap: {flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.input, borderRadius: 14, paddingLeft: 14, paddingRight: 6, minHeight: 52, borderWidth: 1.5, borderColor: 'transparent'},
     inputError: {borderColor: c.danger},
-    input: {flex: 1, color: c.text, fontSize: 13, fontFamily: MONO, paddingVertical: 14},
+    input: {flex: 1, minWidth: 0, color: c.text, fontSize: 13, fontFamily: MONO, paddingVertical: 14},
     pill: {paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: c.accentSoft},
     pillText: {color: c.accent, fontSize: 13, fontWeight: '600'},
     chips: {flexDirection: 'row', flexWrap: 'wrap', gap: 10},

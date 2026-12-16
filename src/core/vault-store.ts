@@ -336,6 +336,14 @@ export function nextNumberOf(vaults: VaultRef[], section: string, ahead = 0): nu
  */
 export function vaultLabel(v: VaultRef, fallback: (n: number) => string, vaults?: VaultRef[]): string {
   if (v.name) return v.name;
+  // A key's smart wallet handed to a multisig (Security › Multisig) is the same wallet: it keeps the
+  // name it had, "Smart wallet 2", rather than becoming "Multisig smart wallet 1".
+  if (v.safe && v.vault) {
+    const all = vaults ?? useVaults.getState().vaults;
+    // The entry of the key that handed it over: the Safe entry's signer, which owned it till then.
+    const was = all.find((x) => !x.safe && !x.vault && !!x.owner && x.owner.toLowerCase() === v.signer?.toLowerCase());
+    if (was) return vaultLabel(was, fallback, all);
+  }
   if (v.safe) {
     const safes = (vaults ?? useVaults.getState().vaults).filter((x) => x.safe);
     const n = safes.findIndex((x) => x.index === v.index) + 1 || safes.length + 1;

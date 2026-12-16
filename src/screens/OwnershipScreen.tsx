@@ -14,6 +14,8 @@ import {Button, ConfirmButton} from '@/components/Button';
 import {PendingRow} from '@/components/PendingRow';
 import {QuantumInfoButton, QuantumKeys} from '@/components/QuantumHandover';
 import {SettingsGroup} from '@/components/SettingsRow';
+import {useVaults} from '@/core/vault-store';
+import {ManageMultisig} from '@/screens/ManageMultisigScreen';
 import {Sheet} from '@/components/Sheet';
 import {useVaultWrite} from '@/components/useVaultWrite';
 import {relayGasFor} from '@/vault/fee-quote';
@@ -32,8 +34,17 @@ import {CopyButton} from '@/components/CopyButton';
  * handover waiting out the vault's risk timelock (with its ring and Cancel — it is queued like every
  * other loosening and can be called off until it has run) or the button that opens the sheet to
  * start one. That sheet is its own confirm: the warning, the estimated fee and the Face ID button.
+ *
+ * A smart wallet a multisig owns is handled through its Safe: here it is the multisig's owners and
+ * threshold (add, remove, change), with no handover from a single key.
  */
 export function OwnershipScreen() {
+  const multisig = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex && !!v.safe));
+  return multisig?.safe ? <ManageMultisig safe={multisig.safe} payer={multisig.signer} /> : <KeyOwnership />;
+}
+
+/** Ownership for a smart wallet one key owns. */
+function KeyOwnership() {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);

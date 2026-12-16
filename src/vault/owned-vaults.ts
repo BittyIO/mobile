@@ -216,7 +216,77 @@ export function deviceKeys(vaults: VaultRef[]): DeviceKey[] {
 }
 
 /** A vault for one of this device's keys that is not on the list: owned, or waiting to be accepted. */
-export type FoundVault = {vault: Address; key: DeviceKey; pending: boolean; /** Transferred, and this key's from then (unix seconds). */ readyAt?: number};
+export type FoundVault = {
+  vault: Address;
+  key: DeviceKey;
+  pending: boolean;
+  /** Transferred, and this key's from then (unix seconds). */
+  readyAt?: number;
+  /** Owned by this multisig, which `key` is one of the owners of: added as a multisig wallet. */
+  safe?: Address;
+};
+
+/**
+ * Safe's transaction service, by network: which Safes an address is an owner of. Safe indexes every
+ * Safe made from its factory, ours included. Networks it does not serve (Robinhood) find none.
+ */
+const SAFE_TX_SERVICE: Partial<Record<Network, string>> = {
+  mainnet: 'eth',
+  sepolia: 'sep',
+  base: 'base',
+  'base-sepolia': 'basesep',
+  arbitrum: 'arb1',
+  bsc: 'bnb',
+};
+const SAFE_OWNERS_ABI = parseAbi(['function getOwners() view returns (address[])']);
+
+/** The Safes `owner` is an owner of on `network`, as Safe's service knows them; none on failure. */
+async function safesOwnedBy(network: Network, owner: Address): Promise<Address[]> {
+  const chain = SAFE_TX_SERVICE[network];
+  if (!chain) return [];
+  try {
+    const res = await fetch(`https://api.safe.global/tx-service/${chain}/api/v1/owners/${owner}/safes/`);
+    if (!res.ok) return [];
+    const json = (await res.json()) as {safes?: string[]};
+    return (json.safes ?? []).map((a) => getAddress(a));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The smart wallets owned by a multisig one of `keys` co-owns, not on the list yet. Made a multisig
+ * on another phone (Security › Multisig), the wallet is found here by its other owners, with no
+ * address to paste. Only what the chain confirms: the Safe has the key as an owner, and the wallet
+ * answers to the Safe.
+ */
+async function findMultisigVaults(network: Network, keys: DeviceKey[], listedSafes: Set<string>, listed: Set<string>): Promise<FoundVault[]> {
+  const out: FoundVault[] = [];
+  const perKey = await Promise.all(keys.map((k) => safesOwnedBy(network, k.address)));
+  const seen = new Set<string>();
+  const client = publicClientFor(network);
+  await Promise.all(
+    keys.flatMap((key, i) =>
+      perKey[i]
+        .filter((safe) => !listedSafes.has(safe.toLowerCase()) && !seen.has(safe.toLowerCase()) && !!seen.add(safe.toLowerCase()))
+        .map(async (safe) => {
+          try {
+            const owners = await client.readContract({address: safe, abi: SAFE_OWNERS_ABI, functionName: 'getOwners'});
+            if (!owners.some((o) => o.toLowerCase() === key.address.toLowerCase())) return;
+            const {owned} = await fetchOwnedVaults(network, safe);
+            for (const vault of owned) {
+              if (listed.has(vault.toLowerCase())) continue;
+              const now = await vaultOwnerOf(network, vault);
+              if (now?.toLowerCase() === safe.toLowerCase()) out.push({vault, key, pending: false, safe});
+            }
+          } catch {
+            // A Safe or a read that does not answer: not offered this time.
+          }
+        }),
+    ),
+  );
+  return out;
+}
 
 /**
  * On `network`: the vaults this device's keys own that are not on the list yet, and the list's
@@ -264,6 +334,12 @@ export function useVaultDirectory(
       // Only what the chain confirms is shown: the server only suggested these.
       const ok = await Promise.all(add.map((f) => isGenuineVaultFor(network, f.vault, f.key.address, f.pending)));
       const confirmed = add.filter((_, i) => ok[i]);
+      // And the multisigs these keys co-own, with the wallet each one owns.
+      if (!isTronNetwork(network)) {
+        const listedSafes = new Set(vaults.filter((v) => v.safe).map((v) => v.safe!.toLowerCase()));
+        const already = new Set([...listed, ...confirmed.map((f) => f.vault.toLowerCase())]);
+        confirmed.push(...(await findMultisigVaults(network, keys, listedSafes, already)));
+      }
       // Whose each listed vault is now. A Safe vault answers to the Safe, every other to its key.
       const gone = new Map<number, Address>();
       const owners = new Map<number, Address>();

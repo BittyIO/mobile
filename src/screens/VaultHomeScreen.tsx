@@ -757,7 +757,9 @@ export function VaultHomeScreen() {
       // No protocol, no market to trade on (Tron Nile): the row offers no trade. Nor with Trade
       // switched off in Settings › Services.
       if (!tradeOn || !NETWORK_FEATURES[network].defi) return null;
-      const held = (sym: string) => (rows.find((r) => r.symbol === sym)?.total ?? 0) > 0;
+      // Spendable only: USDT all in Yielding or Lending, none free, opened a pair with Max 0 and
+      // nothing to buy with. The total counts those positions; the quote needs coins in the vault.
+      const held = (sym: string) => (rows.find((r) => r.symbol === sym)?.free ?? 0) > 0;
       const options = catalog.filter((a) => a.kind === 'stable').map((a) => a.symbol).filter((s) => s !== row.symbol);
       const quote =
         options.find((s) => s === 'USDT' && held(s)) ??
