@@ -1,8 +1,8 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {ActivityIndicator, Alert, Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {StackActions, useFocusEffect, useNavigation} from '@react-navigation/native';
-import {getAddress, isAddress, type Address} from 'viem';
-import {isTronNetwork, publicClientFor} from '@/core/chain';
+import {getAddress, isAddress, type Address, type Hex} from 'viem';
+import {isTronNetwork, publicClientFor, type Network} from '@/core/chain';
 import {VAULT_OWNERSHIP_ABI} from '@/core/abi';
 import {networkLabel} from '@/core/network-store';
 import {IMPORTED_SECTION, keyIndexOf, phraseOf, useVaults, type VaultRef} from '@/core/vault-store';
@@ -46,6 +46,22 @@ function keyOf(v: VaultRef | undefined): {index?: number; address: Address; phra
   }
   if (v.vault) return v.signer ? {index: v.signerIndex ?? 0, address: v.signer, phrase: phraseOf(v)} : null;
   return v.owner ? {index: keyIndexOf(v), address: v.owner, phrase: phraseOf(v)} : null;
+}
+
+/** A hash alone does not mean the receiving Safe owns the wallet. A missing receipt or owner read
+ * stays uncertain, so checking again never submits a second acceptance. */
+async function acceptanceStatus(network: Network, vault: Address, safe: Address, hash: Hex, wait: boolean): Promise<'confirmed' | 'reverted' | 'uncertain'> {
+  const client = publicClientFor(network);
+  try {
+    const receipt = wait
+      ? await client.waitForTransactionReceipt({hash, timeout: 30_000})
+      : await client.getTransactionReceipt({hash});
+    if (receipt.status !== 'success') return 'reverted';
+    const owner = await client.readContract({address: vault, abi: VAULT_OWNERSHIP_ABI, functionName: 'owner'});
+    return owner.toLowerCase() === safe.toLowerCase() ? 'confirmed' : 'uncertain';
+  } catch {
+    return 'uncertain';
+  }
 }
 
 /**
@@ -119,13 +135,23 @@ export function MakeMultisigScreen() {
             .catch(() => setAcceptStatus(null))
         : Promise.resolve(setAcceptStatus(null)),
     ]).catch(() => undefined);
-  }, [vault, network]);
+    if (h?.acceptTx) {
+      const status = await acceptanceStatus(network, vault, h.safe, h.acceptTx, false);
+      if (status === 'confirmed') setOwner(h.safe);
+      if (status === 'reverted') {
+        const retry = {...h, acceptTx: undefined};
+        saveHandover(network, vault, retry);
+        setHandover(retry);
+        setError(t('vault.tx_failed'));
+      }
+    }
+  }, [vault, network, t]);
   useFocusEffect(useCallback(() => void load(), [load]));
 
   const [refreshing, setRefreshing] = useState(false);
   const onPull = () => {
     setRefreshing(true);
-    load().finally(() => setRefreshing(false));
+    return load().finally(() => setRefreshing(false));
   };
 
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
@@ -255,14 +281,23 @@ export function MakeMultisigScreen() {
       const device =
         me.index === undefined || me.phrase === IMPORTED_SECTION ? await keyring.unlockImported(me.address) : await unlockOwnKey(me.index, me.phrase ?? keyring.MAIN_PHRASE, me.address);
       if (!device) return;
-      await acceptAsMultisig({
+      const hash = await acceptAsMultisig({
         device,
         vault,
         network,
         safe: handover.safe,
         stableCoin: stable.address,
       });
-      done(handover.safe);
+      const submitted = {...handover, acceptTx: hash};
+      saveHandover(network, vault, submitted);
+      setHandover(submitted);
+      const status = await acceptanceStatus(network, vault, handover.safe, hash, true);
+      if (status === 'confirmed') done(handover.safe);
+      if (status === 'reverted') {
+        saveHandover(network, vault, handover);
+        setHandover(handover);
+        setError(t('vault.tx_failed'));
+      }
     } catch (e) {
       if (e instanceof SafeSignaturePending) {
         const h = {...handover, acceptMessage: e.status.messageHash};
@@ -279,12 +314,22 @@ export function MakeMultisigScreen() {
   };
 
   const onFinish = async () => {
-    if (!handover || !acceptStatus) return;
+    if (!vault || !handover || !acceptStatus) return;
     setError(null);
     setWorking(true);
     try {
-      await finishSafeMessage(network, acceptStatus);
-      done(handover.safe);
+      const result = await finishSafeMessage(network, acceptStatus);
+      if (result.kind !== 'tx') throw new Error('Expected an ownership transaction');
+      const submitted = {...handover, acceptTx: result.hash};
+      saveHandover(network, vault, submitted);
+      setHandover(submitted);
+      const status = await acceptanceStatus(network, vault, handover.safe, result.hash, true);
+      if (status === 'confirmed') done(handover.safe);
+      if (status === 'reverted') {
+        saveHandover(network, vault, handover);
+        setHandover(handover);
+        setError(t('vault.tx_failed'));
+      }
     } catch (e) {
       setError(String((e as Error)?.message ?? e));
     } finally {
@@ -342,7 +387,7 @@ export function MakeMultisigScreen() {
         </View>
       ) : null}
 
-      {ours && handover ? (
+      {handover && (ours || handover.acceptTx) ? (
         <>
           <View style={styles.card}>
             <Text style={styles.title}>{t('mobile.multisigsetup.becoming')}</Text>
@@ -378,7 +423,12 @@ export function MakeMultisigScreen() {
               />
             </SettingsGroup>
           ) : null}
-          {!deployed ? (
+          {handover.acceptTx ? (
+            <View style={styles.card}>
+              <Text style={styles.hint}>{t('vault.confirming')}</Text>
+              <Button title={t('mobile.multisigsetup.check_status')} onPress={onPull} loading={refreshing} disabled={refreshing || working} />
+            </View>
+          ) : !deployed ? (
             <View style={styles.card}>
               <Text style={styles.hint}>{t('mobile.multisigsetup.deploy_hint', {network: net})}</Text>
               <Button title={t('mobile.multisigsetup.deploy_retry')} onPress={onDeploy} loading={working} disabled={working} />
