@@ -36,6 +36,8 @@ export type Handover = {
   payment?: Hex;
   /** The Safe's acceptance, filed for the other owners to sign. */
   acceptMessage?: Hex;
+  /** Submitted acceptance transaction; kept until its receipt and the new owner are confirmed. */
+  acceptTx?: Hex;
 };
 
 const keyOf = (network: Network, vault: Address) => `${network}:${vault.toLowerCase()}`;
