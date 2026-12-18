@@ -20,7 +20,7 @@
  * Prerequisite, as for CoW: the vault has cloned the adapter and approved its spender (Permit2) for
  * the sell token — {prepareIntent}.
  */
-import {decodeAbiParameters, encodeAbiParameters, hashStruct, parseAbiParameters, parseUnits, type Address, type Hex} from 'viem';
+import {decodeAbiParameters, encodeAbiParameters, hashStruct, isHex, parseAbiParameters, parseUnits, type Address, type Hex} from 'viem';
 import type {Signer} from '@/wallet/signer';
 import {apiFetch, apiUrl, type Network} from '@/core/chain';
 import {orderSignerSig} from '@/core/cow';
@@ -248,4 +248,18 @@ export async function fetchUniswapXOrders(vault: Address, network: Network): Pro
   if (!res.ok) return [];
   const j = (await res.json().catch(() => null)) as {orders?: CowOrder[]} | null;
   return j?.orders ?? [];
+}
+
+/** Rotation needs a confirmed response; a display-list fallback must not allow a key change.
+ * A successful empty list is accepted, though this client cannot prove the private API is exhaustive. */
+export async function fetchUniswapXOrdersForRotation(vault: Address, network: Network): Promise<CowOrder[]> {
+  const res = await apiFetch(apiUrl(`/api/ethereum/uniswapx/orders?vault=${vault}`, network));
+  if (!res.ok) throw new Error(`UniswapX orders: HTTP ${res.status}`);
+  const j: unknown = await res.json();
+  if (!j || typeof j !== 'object' || !('orders' in j) || !Array.isArray(j.orders) ||
+      !j.orders.every((o: unknown) => o && typeof o === 'object' && 'status' in o && typeof o.status === 'string' && o.status.length > 0 &&
+        'uid' in o && typeof o.uid === 'string' && o.uid.length > 2 && isHex(o.uid))) {
+    throw new Error('UniswapX orders: invalid response');
+  }
+  return j.orders as CowOrder[];
 }

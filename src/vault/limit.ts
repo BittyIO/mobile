@@ -9,7 +9,7 @@
  * spender (CoW's vault relayer) for the sell token once (see {@link prepareIntent}), and the CoW
  * intent adapter must be enabled.
  */
-import {encodeAbiParameters, parseAbi, parseUnits, type Address, type Hex} from 'viem';
+import {encodeAbiParameters, isHex, parseAbi, parseUnits, type Address, type Hex} from 'viem';
 import type {Signer} from '@/wallet/signer';
 import {apiFetch, CHAIN_ID, publicClientFor, type Network} from '@/core/chain';
 import {BALANCE_ERC20, GPV2_SETTLEMENT, KIND_BUY, KIND_SELL, LIMIT_APP_DATA_HASHES, ORDER_712_TYPES, ORDER_TUPLE, VAULT_ORDER_712_TYPES, VAULT_ORDER_SINCE, buildLimitAppData, cowAdapterVersion, cowFeeBps, cowApiBase, cowFeeRecipient, cowSupported, orderSignerSig, vaultOrderDomain} from '@/core/cow';
@@ -19,7 +19,7 @@ import {assetMeta} from '@/core/assets';
 import {relayVaultWrite, relayVaultMulticall, type VaultCall} from './relay';
 import {buildSetupCalls} from './trade-setup';
 import {vaultImplVersion} from './manage';
-import {fetchUniswapXOrders, uniswapXAdapter} from './uniswapx';
+import {fetchUniswapXOrders, fetchUniswapXOrdersForRotation, uniswapXAdapter} from './uniswapx';
 
 
 export type CowOrder = {
@@ -352,6 +352,40 @@ export async function fetchRecentOrders(vault: Address, network: Network): Promi
   } catch {
     return [];
   }
+}
+
+/** Check every CoW page for rotation. Unlike the recent display list, every read must succeed. */
+export async function hasOpenLimitOrdersForRotation(vault: Address, network: Network): Promise<boolean> {
+  const cow = async (): Promise<boolean> => {
+    if (!cowSupported(network)) return false;
+    const limit = 30;
+    for (let offset = 0; ; offset += limit) {
+      const res = await apiFetch(`${cowApiBase(network)}/account/${vault}/orders?limit=${limit}&offset=${offset}`);
+      if (!res.ok) throw new Error(`CoW orders: HTTP ${res.status}`);
+      const page: unknown = await res.json();
+      if (!Array.isArray(page) || page.length > limit ||
+          !page.every((o: unknown) => o && typeof o === 'object' && 'status' in o && typeof o.status === 'string' && o.status.length > 0 &&
+            'uid' in o && typeof o.uid === 'string' && o.uid.length > 2 && isHex(o.uid))) {
+        throw new Error('CoW orders: invalid response');
+      }
+      // Cancellation is recorded per adapter clone. The vault accepts a signature if ANY intent
+      // clone validates it, so a display relabel from one clone cannot prove it cannot fill.
+      if ((page as CowOrder[]).some(mayBeOpenForRotation)) return true;
+      if (page.length < limit) return false;
+    }
+  };
+  const ux = async (): Promise<boolean> => {
+    if (!uniswapXAdapter(network)) return false;
+    const orders = await fetchUniswapXOrdersForRotation(vault, network);
+    return orders.some(mayBeOpenForRotation);
+  };
+  const [cowOpen, uxOpen] = await Promise.all([cow(), ux()]);
+  return cowOpen || uxOpen;
+}
+
+/** Unknown statuses cannot prove an order is closed. */
+function mayBeOpenForRotation(order: CowOrder): boolean {
+  return !['fulfilled', 'filled', 'cancelled', 'expired'].includes(order.status);
 }
 
 const CLONE_ABI = parseAbi([
