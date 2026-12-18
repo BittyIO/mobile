@@ -209,6 +209,20 @@ export async function fetchTwapSchedules(vault: Address, network: Network): Prom
   }
 }
 
+/** A key change must not treat an unavailable or malformed schedule list as empty.
+ * A successful empty list is accepted, though this client cannot prove the private API is exhaustive. */
+export async function fetchTwapSchedulesForRotation(vault: Address, network: Network): Promise<TwapSchedule[]> {
+  const res = await apiFetch(apiUrl(`/api/ethereum/vaults/twap/${vault}`, network));
+  if (!res.ok) throw new Error(`TWAP schedules: HTTP ${res.status}`);
+  const j: unknown = await res.json();
+  if (!j || typeof j !== 'object' || !('data' in j) || !Array.isArray(j.data) ||
+      !j.data.every((s: unknown) => s && typeof s === 'object' && 'status' in s && typeof s.status === 'string' && s.status.length > 0 &&
+        'appData' in s && typeof s.appData === 'string' && s.appData.length > 0)) {
+    throw new Error('TWAP schedules: invalid response');
+  }
+  return j.data as TwapSchedule[];
+}
+
 /** What the vault's owner signs to stop a schedule (web lib/twap-stop): the same on both. */
 const TWAP_STOP_TYPES = {
   TwapStop: [
