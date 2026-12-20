@@ -21,12 +21,12 @@ const deferred = () => {
 
 // As in vault-balances.test.mjs, run the production module with its React Native imports replaced.
 // Render only this screen's element tree; child components and navigation are not under test.
-function screen({finish = false, statusCheck = false, automatic = false, deployed = true, pendingTransfer = true, initialOwner = owner, receipt, ownerRead = async () => safe} = {}) {
-  const calls = {addSafe: 0, saved: [], relayed: 0, receipt: 0, owner: 0};
+function screen({finish = false, statusCheck = false, automatic = false, deployed = true, pendingTransfer = true, pendingAt = 1, initialOwner = owner, receipt, ownerRead = async () => safe} = {}) {
+  const calls = {addSafe: 0, saved: [], relayed: 0, receipt: 0, owner: 0, alerts: []};
   const handover = {safe, owners: [owner], threshold: 1, factory: safe, data: '0x', ...(finish ? {acceptMessage: hash} : {}), ...(statusCheck ? {acceptTx: hash} : {})};
   let saved = handover;
   let readOwner = ownerRead;
-  const pending = pendingTransfer ? {address: safe, at: 1} : null;
+  const pending = pendingTransfer ? {address: safe, at: pendingAt} : null;
   const state = [automatic ? safe : initialOwner, 0, pending, false, handover, deployed, finish ? {ready: true, signature: '0x', signers: [owner], threshold: 1} : null, false, null, [''], 2, null, null, false, Math.floor(Date.now() / 1000)];
   let slot = 0;
   let effects = [];
@@ -41,7 +41,7 @@ function screen({finish = false, statusCheck = false, automatic = false, deploye
   useVaults.getState = () => vaultState;
   const modules = {
     react,
-    'react-native': {StyleSheet: {create: (x) => x}, Keyboard: {dismiss: () => {}}, Alert: {}},
+    'react-native': {StyleSheet: {create: (x) => x}, Keyboard: {dismiss: () => {}}, Alert: {alert: (...args) => calls.alerts.push(args)}},
     '@react-navigation/native': {useNavigation: () => ({dispatch: () => {}}), useFocusEffect: () => {}, StackActions: {popToTop: () => ({})}},
     viem: {getAddress: (a) => a, isAddress: () => false},
     '@/core/chain': {isTronNetwork: () => false, publicClientFor: () => client},
@@ -54,7 +54,7 @@ function screen({finish = false, statusCheck = false, automatic = false, deploye
       safeDeployed: async () => true, acceptAsMultisig: async () => { calls.relayed++; return hash; }},
     '@/vault/safe': {SafeSignaturePending: class extends Error {}, getSafeMessage: async () => state[6]},
     '@/vault/safe-finish': {finishSafeMessage: async () => { calls.relayed++; return {kind: 'tx', hash}; }},
-    '@/components/Button': {Button: 'Button'}, '@/components/PendingRow': {}, '@/components/SettingsRow': {},
+    '@/components/Button': {Button: 'Button'}, '@/components/PendingRow': {PendingRow: 'PendingRow'}, '@/components/SettingsRow': {},
     '@/components/Toast': {showToast: () => {}},
     '@/components/useVaultWrite': {useVaultWrite: () => ({vault, network: 'sepolia', stable: {address: owner}, busy: null, ready: true})},
     '@/components/CopyButton': {}, '@/components/ScanIcon': {}, '@/components/QrScanner': {},
@@ -83,7 +83,28 @@ function screen({finish = false, statusCheck = false, automatic = false, deploye
   };
   const button = find(tree, statusCheck ? 'mobile.multisigsetup.check_status' : finish ? 'mobile.multisigsetup.finish' : 'mobile.multisigsetup.accept');
   assert.ok(button, 'expected handover action');
-  return {press: button.props.onPress, calls, rerender: render, hasButton: (title) => !!find(render(), title), setOwnerRead: (fn) => { readOwner = fn; }};
+  return {
+    press: button.props.onPress,
+    pressButton: (title) => { const found = find(render(), title); assert.ok(found, `expected ${title}`); return found.props.onPress(); },
+    confirmAlert: () => { const buttons = calls.alerts.at(-1)?.[2]; assert.ok(buttons); return buttons.at(-1).onPress(); },
+    cancelAlert: () => { const buttons = calls.alerts.at(-1)?.[2]; assert.ok(buttons); return buttons[0].onPress?.(); },
+    calls,
+    rerender: render,
+    hasButton: (title) => !!find(render(), title),
+    pendingCancel: () => {
+      const row = (function visit(node) {
+        if (!node || typeof node !== 'object') return null;
+        if (node.type === 'PendingRow') return node;
+        for (const child of node.props?.children ?? []) {
+          const found = Array.isArray(child) ? child.map(visit).find(Boolean) : visit(child);
+          if (found) return found;
+        }
+        return null;
+      })(render());
+      return row?.props.onCancel;
+    },
+    setOwnerRead: (fn) => { readOwner = fn; },
+  };
 }
 
 test('an automatically settled vault still finishes from a confirmed owner read', () => {
@@ -152,6 +173,78 @@ test('a later status check finishes after receipt and owner are confirmed', asyn
   rerender();
   assert.equal(calls.addSafe, 1);
   assert.equal(calls.saved.at(-1), null);
+});
+
+for (const finish of [false, true]) {
+  for (const receipt of [undefined, {status: 'success'}]) {
+    const outcome = receipt ? 'successful receipt with old owner' : 'missing receipt';
+    test(`${finish ? 'Finish' : 'Accept'}: ${outcome} can be deliberately restarted`, async () => {
+      const s = screen({finish, statusCheck: true, receipt: {get promise() { return receipt ? Promise.resolve(receipt) : Promise.reject(new Error('not found')); }}, ownerRead: async () => owner});
+      assert.equal(s.hasButton('mobile.multisigsetup.recover'), true);
+      s.pressButton('mobile.multisigsetup.recover');
+      assert.equal(s.calls.saved.length, 0, 'the warning must not clear the hash');
+      await s.confirmAlert();
+      assert.equal(s.calls.relayed, 0, 'recovery never submits on its own');
+      assert.equal(s.calls.saved.at(-1).acceptTx, undefined);
+      assert.equal(s.calls.saved.at(-1).acceptMessage, undefined, 'a fresh signature is needed if the old request executed');
+      assert.equal(s.hasButton('mobile.multisigsetup.accept'), true);
+    });
+  }
+}
+
+test('recovery keeps the saved hash when the owner cannot be checked', async () => {
+  const s = screen({statusCheck: true, receipt: {get promise() { return Promise.reject(new Error('not found')); }}, ownerRead: async () => { throw Error('RPC unavailable'); }});
+  s.pressButton('mobile.multisigsetup.recover');
+  await s.confirmAlert();
+  assert.equal(s.calls.saved.length, 0);
+  assert.equal(s.calls.relayed, 0);
+  assert.equal(s.hasButton('mobile.multisigsetup.check_status'), true);
+});
+
+test('dismissing the recovery warning keeps the saved transaction and actions unchanged', () => {
+  const s = screen({finish: true, statusCheck: true, ownerRead: async () => owner});
+  s.pressButton('mobile.multisigsetup.recover');
+  s.cancelAlert();
+  assert.equal(s.calls.alerts.length, 1);
+  assert.equal(s.calls.saved.length, 0);
+  assert.equal(s.hasButton('mobile.multisigsetup.check_status'), true);
+  assert.equal(s.hasButton('mobile.multisigsetup.finish'), false);
+});
+
+test('recovery rechecks a reverted receipt and restores the existing Finish signatures', async () => {
+  const s = screen({finish: true, statusCheck: true, receipt: {promise: Promise.resolve({status: 'reverted'})}, ownerRead: async () => owner});
+  s.pressButton('mobile.multisigsetup.recover');
+  await s.confirmAlert();
+  assert.equal(s.calls.saved.at(-1).acceptTx, undefined);
+  assert.equal(s.calls.saved.at(-1).acceptMessage, hash);
+  assert.equal(s.hasButton('mobile.multisigsetup.finish'), true);
+  assert.equal(s.calls.relayed, 0);
+});
+
+test('Finish recovery restores the pending handover Cancel action', async () => {
+  const s = screen({finish: true, statusCheck: true, pendingAt: Math.floor(Date.now() / 1000) + 3600, ownerRead: async () => owner});
+  assert.equal(s.pendingCancel(), undefined);
+  s.pressButton('mobile.multisigsetup.recover');
+  await s.confirmAlert();
+  assert.equal(typeof s.pendingCancel(), 'function');
+  assert.equal(s.calls.relayed, 0);
+});
+
+test('recovery with no pending transfer returns to setup without resubmitting', async () => {
+  const s = screen({finish: true, statusCheck: true, pendingTransfer: false, ownerRead: async () => owner});
+  s.pressButton('mobile.multisigsetup.recover');
+  await s.confirmAlert();
+  assert.equal(s.hasButton('mobile.multisigsetup.start'), true);
+  assert.equal(s.calls.relayed, 0);
+});
+
+test('recovery completes instead of restarting when the latest receipt and owner confirm the Safe', async () => {
+  const s = screen({finish: true, statusCheck: true, ownerRead: async () => safe});
+  s.pressButton('mobile.multisigsetup.recover');
+  await s.confirmAlert();
+  assert.equal(s.calls.saved.at(-1), null);
+  assert.equal(s.calls.addSafe, 1);
+  assert.equal(s.calls.relayed, 0);
 });
 
 for (const finish of [false, true]) {

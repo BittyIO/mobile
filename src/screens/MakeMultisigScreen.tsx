@@ -337,6 +337,48 @@ export function MakeMultisigScreen() {
     }
   };
 
+  const onRecover = () => {
+    if (!vault || !handover?.acceptTx) return;
+    Alert.alert(t('mobile.multisigsetup.recover'), t('mobile.multisigsetup.recover_warning'), [
+      {text: t('common.cancel'), style: 'cancel'},
+      {
+        text: t('mobile.multisigsetup.restart_acceptance'),
+        onPress: async () => {
+          setWorking(true);
+          setError(null);
+          try {
+            // A receipt may have arrived since the alert opened. Never discard a confirmed handover.
+            const h = savedHandover(network, vault);
+            if (!h?.acceptTx || h.acceptTx !== handover.acceptTx) return;
+            const status = await acceptanceStatus(network, vault, h.safe, h.acceptTx, false);
+            if (status === 'confirmed') return done(h.safe);
+            if (status === 'reverted') {
+              const retry = {...h, acceptTx: undefined};
+              saveHandover(network, vault, retry);
+              setHandover(retry);
+              setError(t('vault.tx_failed'));
+              return;
+            }
+            const latestOwner = await publicClientFor(network).readContract({address: vault, abi: VAULT_OWNERSHIP_ABI, functionName: 'owner'});
+            if (latestOwner.toLowerCase() === h.safe.toLowerCase()) return done(h.safe);
+            setOwner(latestOwner);
+            // A missing receipt can still arrive. This explicit choice only releases the UI; it
+            // never submits another transaction. A new acceptance also needs new Safe signatures:
+            // the old ForwardRequest's nonce may already have been consumed.
+            const retry = {...h, acceptTx: undefined, acceptMessage: undefined};
+            saveHandover(network, vault, retry);
+            setHandover(retry);
+            setAcceptStatus(null);
+          } catch {
+            setError(t('mobile.multisigsetup.recover_unreadable'));
+          } finally {
+            setWorking(false);
+          }
+        },
+      },
+    ]);
+  };
+
   const cancel = () =>
     run(
       'cancel',
@@ -427,6 +469,7 @@ export function MakeMultisigScreen() {
             <View style={styles.card}>
               <Text style={styles.hint}>{t('vault.confirming')}</Text>
               <Button title={t('mobile.multisigsetup.check_status')} onPress={onPull} loading={refreshing} disabled={refreshing || working} />
+              <Button title={t('mobile.multisigsetup.recover')} onPress={onRecover} disabled={refreshing || working} />
             </View>
           ) : !deployed ? (
             <View style={styles.card}>
