@@ -12,6 +12,8 @@ const vault = '0x0000000000000000000000000000000000000001';
 const safe = '0x0000000000000000000000000000000000000002';
 const owner = '0x0000000000000000000000000000000000000003';
 const hash = `0x${'ab'.repeat(32)}`;
+const replacementHash = `0x${'cd'.repeat(32)}`;
+const receiptBlock = 42n;
 
 const deferred = () => {
   let resolve;
@@ -21,11 +23,12 @@ const deferred = () => {
 
 // As in vault-balances.test.mjs, run the production module with its React Native imports replaced.
 // Render only this screen's element tree; child components and navigation are not under test.
-function screen({finish = false, statusCheck = false, automatic = false, deployed = true, pendingTransfer = true, pendingAt = 1, initialOwner = owner, receipt, ownerRead = async () => safe} = {}) {
-  const calls = {addSafe: 0, saved: [], relayed: 0, receipt: 0, owner: 0, alerts: []};
+function screen({finish = false, statusCheck = false, automatic = false, deployed = true, pendingTransfer = true, pendingAt = 1, initialOwner = owner, receipt, ownerRead = async () => safe, ownerAtReceipt = ownerRead} = {}) {
+  const calls = {addSafe: 0, saved: [], relayed: 0, receipt: 0, owner: 0, ownerBlocks: [], alerts: []};
   const handover = {safe, owners: [owner], threshold: 1, factory: safe, data: '0x', ...(finish ? {acceptMessage: hash} : {}), ...(statusCheck ? {acceptTx: hash} : {})};
   let saved = handover;
   let readOwner = ownerRead;
+  let readOwnerAtReceipt = ownerAtReceipt;
   const pending = pendingTransfer ? {address: safe, at: pendingAt} : null;
   const state = [automatic ? safe : initialOwner, 0, pending, false, handover, deployed, finish ? {ready: true, signature: '0x', signers: [owner], threshold: 1} : null, false, null, [''], 2, null, null, false, Math.floor(Date.now() / 1000)];
   let slot = 0;
@@ -34,9 +37,14 @@ function screen({finish = false, statusCheck = false, automatic = false, deploye
   const react = {__esModule: true, default: {createElement: element}, useState: (initial) => { const i = slot++; return [i in state ? state[i] : typeof initial === 'function' ? initial() : initial, (value) => { state[i] = typeof value === 'function' ? value(state[i]) : value; }]; }, useCallback: (fn) => fn, useEffect: (fn) => effects.push(fn)};
   const vaultState = {vaults: [{index: 0, imported: true, signer: owner, owner}], activeIndex: 0,
     addSafe: () => { calls.addSafe++; return 1; }, rename: () => {}};
-  const client = {waitForTransactionReceipt: async () => { calls.receipt++; return receipt?.promise ?? {status: 'success'}; },
-    getTransactionReceipt: async () => { calls.receipt++; return receipt?.promise ?? {status: 'success'}; },
-    readContract: async ({functionName}) => { if (functionName !== 'owner') throw Error(functionName); calls.owner++; return readOwner(); }};
+  const getReceipt = async () => { calls.receipt++; return {status: 'success', transactionHash: hash, blockNumber: receiptBlock, ...(await (receipt?.promise ?? {}))}; };
+  const client = {waitForTransactionReceipt: getReceipt, getTransactionReceipt: getReceipt,
+    readContract: async ({functionName, blockNumber}) => {
+      if (functionName !== 'owner') throw Error(functionName);
+      calls.owner++;
+      calls.ownerBlocks.push(blockNumber);
+      return blockNumber === undefined ? readOwner() : readOwnerAtReceipt();
+    }};
   const useVaults = (selector) => selector(vaultState);
   useVaults.getState = () => vaultState;
   const modules = {
@@ -103,7 +111,7 @@ function screen({finish = false, statusCheck = false, automatic = false, deploye
       })(render());
       return row?.props.onCancel;
     },
-    setOwnerRead: (fn) => { readOwner = fn; },
+    setOwnerRead: (fn) => { readOwner = fn; readOwnerAtReceipt = fn; },
   };
 }
 
@@ -173,6 +181,44 @@ test('a later status check finishes after receipt and owner are confirmed', asyn
   rerender();
   assert.equal(calls.addSafe, 1);
   assert.equal(calls.saved.at(-1), null);
+});
+
+test('a successful receipt with the old owner at its block releases the saved acceptance', async () => {
+  const s = screen({finish: true, statusCheck: true, ownerRead: async () => owner, ownerAtReceipt: async () => owner});
+  await s.press();
+  assert.equal(s.calls.ownerBlocks.includes(receiptBlock), true);
+  assert.equal(s.calls.addSafe, 0);
+  assert.equal(s.calls.saved.at(-1).acceptTx, undefined);
+  assert.equal(s.calls.saved.at(-1).acceptMessage, undefined, 'a successful transaction may have consumed the signed nonce');
+  assert.equal(s.hasButton('mobile.multisigsetup.accept'), true);
+  assert.equal(s.calls.relayed, 0);
+});
+
+test('a replaced transaction with a successful receipt cannot confirm an old owner', async () => {
+  const s = screen({finish: true, receipt: {promise: Promise.resolve({status: 'success', transactionHash: replacementHash})}, ownerRead: async () => owner, ownerAtReceipt: async () => owner});
+  await s.press();
+  assert.equal(s.calls.addSafe, 0);
+  assert.equal(s.calls.saved.at(-1).acceptMessage, undefined);
+  assert.equal(s.calls.saved.at(-1).acceptTx, undefined);
+  assert.equal(s.hasButton('mobile.multisigsetup.accept'), true);
+});
+
+test('an owner read at the receipt block cannot complete a handover if the current owner differs', async () => {
+  const s = screen({finish: true, statusCheck: true, ownerRead: async () => owner, ownerAtReceipt: async () => safe});
+  await s.press();
+  assert.equal(s.calls.ownerBlocks.includes(receiptBlock), true);
+  assert.equal(s.calls.addSafe, 0);
+  assert.equal(s.calls.saved.length, 0);
+  assert.equal(s.hasButton('mobile.multisigsetup.check_status'), true);
+});
+
+test('a later Safe owner can complete the handover even when the receipt block had the old owner', async () => {
+  const s = screen({statusCheck: true, ownerRead: async () => safe, ownerAtReceipt: async () => owner});
+  await s.press();
+  s.rerender();
+  assert.equal(s.calls.ownerBlocks.includes(receiptBlock), true);
+  assert.equal(s.calls.saved.at(-1), null);
+  assert.equal(s.calls.addSafe, 1);
 });
 
 for (const finish of [false, true]) {
@@ -288,10 +334,13 @@ for (const finish of [false, true]) {
     assert.equal(calls.saved.at(-1).acceptTx, hash);
   });
 
-  test(`${action}: a receipt with the old owner still visible does not finish`, async () => {
-    const {press, calls} = screen({finish, ownerRead: async () => owner});
+  test(`${action}: a successful receipt without Safe ownership starts a new acceptance`, async () => {
+    const {press, calls, hasButton} = screen({finish, ownerRead: async () => owner});
     await press();
     assert.equal(calls.addSafe, 0);
-    assert.equal(calls.saved.at(-1).acceptTx, hash);
+    assert.equal(calls.ownerBlocks.includes(receiptBlock), true);
+    assert.equal(calls.saved.at(-1).acceptTx, undefined);
+    assert.equal(calls.saved.at(-1).acceptMessage, undefined);
+    assert.equal(hasButton('mobile.multisigsetup.accept'), true);
   });
 }

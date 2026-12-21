@@ -50,15 +50,25 @@ function keyOf(v: VaultRef | undefined): {index?: number; address: Address; phra
 
 /** A hash alone does not mean the receiving Safe owns the wallet. A missing receipt or owner read
  * stays uncertain, so checking again never submits a second acceptance. */
-async function acceptanceStatus(network: Network, vault: Address, safe: Address, hash: Hex, wait: boolean): Promise<'confirmed' | 'reverted' | 'uncertain'> {
+async function acceptanceStatus(network: Network, vault: Address, safe: Address, hash: Hex, wait: boolean): Promise<'confirmed' | 'reverted' | 'not-owner' | 'uncertain'> {
   const client = publicClientFor(network);
   try {
     const receipt = wait
       ? await client.waitForTransactionReceipt({hash, timeout: 30_000})
       : await client.getTransactionReceipt({hash});
     if (receipt.status !== 'success') return 'reverted';
+    // The receipt and a latest-state read can come from different RPC nodes. Pin the first owner
+    // read to the receipt block so a lagging node cannot make an executed acceptance look absent.
+    const ownerAtReceipt = await client.readContract({address: vault, abi: VAULT_OWNERSHIP_ABI, functionName: 'owner', blockNumber: receipt.blockNumber});
     const owner = await client.readContract({address: vault, abi: VAULT_OWNERSHIP_ABI, functionName: 'owner'});
-    return owner.toLowerCase() === safe.toLowerCase() ? 'confirmed' : 'uncertain';
+    if (owner.toLowerCase() === safe.toLowerCase()) return 'confirmed';
+    // viem's wait can return a replacement transaction's successful receipt. It did not confirm
+    // this acceptance; a genuinely successful acceptance with no Safe owner also needs fresh
+    // signatures, because the old ForwardRequest nonce may have been consumed.
+    if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase() || ownerAtReceipt.toLowerCase() !== safe.toLowerCase()) return 'not-owner';
+    // It owned the vault at the receipt block but a current read disagrees: keep checking rather
+    // than selecting a wallet that the Safe may no longer control.
+    return 'uncertain';
   } catch {
     return 'uncertain';
   }
@@ -143,6 +153,13 @@ export function MakeMultisigScreen() {
         saveHandover(network, vault, retry);
         setHandover(retry);
         setError(t('vault.tx_failed'));
+      }
+      if (status === 'not-owner') {
+        const retry = {...h, acceptTx: undefined, acceptMessage: undefined};
+        saveHandover(network, vault, retry);
+        setHandover(retry);
+        setAcceptStatus(null);
+        setError(t('mobile.multisigsetup.not_accepted'));
       }
     }
   }, [vault, network, t]);
@@ -298,6 +315,13 @@ export function MakeMultisigScreen() {
         setHandover(handover);
         setError(t('vault.tx_failed'));
       }
+      if (status === 'not-owner') {
+        const retry = {...handover, acceptTx: undefined, acceptMessage: undefined};
+        saveHandover(network, vault, retry);
+        setHandover(retry);
+        setAcceptStatus(null);
+        setError(t('mobile.multisigsetup.not_accepted'));
+      }
     } catch (e) {
       if (e instanceof SafeSignaturePending) {
         const h = {...handover, acceptMessage: e.status.messageHash};
@@ -330,6 +354,13 @@ export function MakeMultisigScreen() {
         setHandover(handover);
         setError(t('vault.tx_failed'));
       }
+      if (status === 'not-owner') {
+        const retry = {...handover, acceptTx: undefined, acceptMessage: undefined};
+        saveHandover(network, vault, retry);
+        setHandover(retry);
+        setAcceptStatus(null);
+        setError(t('mobile.multisigsetup.not_accepted'));
+      }
     } catch (e) {
       setError(String((e as Error)?.message ?? e));
     } finally {
@@ -357,6 +388,14 @@ export function MakeMultisigScreen() {
               saveHandover(network, vault, retry);
               setHandover(retry);
               setError(t('vault.tx_failed'));
+              return;
+            }
+            if (status === 'not-owner') {
+              const retry = {...h, acceptTx: undefined, acceptMessage: undefined};
+              saveHandover(network, vault, retry);
+              setHandover(retry);
+              setAcceptStatus(null);
+              setError(t('mobile.multisigsetup.not_accepted'));
               return;
             }
             const latestOwner = await publicClientFor(network).readContract({address: vault, abi: VAULT_OWNERSHIP_ABI, functionName: 'owner'});
