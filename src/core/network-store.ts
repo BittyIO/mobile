@@ -35,8 +35,18 @@ const readShown = (): Shown => {
 };
 const isShown = (shown: Shown, n: Network): boolean => shown[n] ?? !TESTNETS.has(n);
 
+/**
+ * Tron (mainnet and Nile) in this build. Off: the app ships the EVM chains only — the picker,
+ * Settings › Network, RPC nodes, bridge and payee destinations never offer Tron (and so neither
+ * SunSwap nor energy rental nor TRX staking), and a phone left on Tron opens on Ethereum. The Tron
+ * code stays in place; only the way in is closed.
+ */
+export const TRON_ENABLED = false;
+
 /** Every vault network, listed in the picker or not (see {useNetworks}), in the picker's order. */
-export const NETWORKS: Network[] = ['mainnet', 'tron', 'base', 'arbitrum', 'bsc', 'robinhood', 'sepolia', 'base-sepolia', 'tron-nile'];
+export const NETWORKS: Network[] = (
+  ['mainnet', 'tron', 'base', 'arbitrum', 'bsc', 'robinhood', 'sepolia', 'base-sepolia', 'tron-nile'] as Network[]
+).filter((n) => TRON_ENABLED || (n !== 'tron' && n !== 'tron-nile'));
 
 /*
  * The Tron wallet has left the app. A phone left on Nile's wallet opens on Nile's vault; one left on
@@ -79,6 +89,8 @@ export const useNetwork = create<NetworkState>((set, get) => ({
   // A phone already on a testnet keeps it listed, rather than opening on a network it can't pick.
   shown: withShown(readShown(), initialNetwork),
   setNetwork: (network) => {
+    // Never onto a network this build does not offer (Tron, while TRON_ENABLED is off).
+    if (!NETWORKS.includes(network)) return;
     store.set(KEY, network);
     // Reached another way (a vault on a hidden network): listed again, so the picker shows where you are.
     set({network, shown: withShown(get().shown, network)});
