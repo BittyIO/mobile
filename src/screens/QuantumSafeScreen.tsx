@@ -65,8 +65,8 @@ type Status = {
   pending: {address: Address; at: number} | null;
   timelock: bigint | null;
   locked: boolean;
-  /** Null means the order sources could not be checked. */
-  orders: boolean | null;
+  /** Null means the order sources could not be checked; 'checking' is an in-progress read. */
+  orders: boolean | null | 'checking';
 };
 
 /**
@@ -94,7 +94,7 @@ export function QuantumSafeScreen() {
 
   const load = useCallback(async () => {
     if (!vault) return;
-    setStatus((previous) => previous ? {...previous, orders: null} : previous);
+    setStatus((previous) => previous ? {...previous, orders: 'checking'} : previous);
     const client = publicClientFor(network);
     const [owner, pending, risk, lock, orders] = await Promise.all([
       vaultOwnerOf(network, vault),
@@ -163,11 +163,13 @@ export function QuantumSafeScreen() {
         ? 'handing'
         : status?.locked
           ? 'locked'
-          : status?.orders === null
-            ? 'unreachable'
-            : status?.orders
-              ? 'orders'
-              : 'used';
+          : status?.orders === 'checking'
+            ? 'checking'
+            : status?.orders === null
+              ? 'unreachable'
+              : status?.orders
+                ? 'orders'
+                : 'used';
   const canHandOver = on && ours && state === 'used' && ready && !refreshing;
   const transferGate = useCapability('transferOwnership');
 
@@ -175,6 +177,9 @@ export function QuantumSafeScreen() {
   const showAction = (ours && state === 'used') || retryOrders;
   const actionDisabled = retryOrders ? refreshing : !canHandOver || !transferGate.allowed;
   const actionLabel = retryOrders ? t('vault.retry') : t('mobile.quantum.hand_over_now');
+  const stateFooter = state === 'checking'
+    ? t('mobile.safe.checking')
+    : t(state === 'unreachable' ? 'mobile.quantum.held_unreachable' : `mobile.quantum.state_${state}`);
   const handOver = () =>
     canHandOver &&
     run('rotate', t('mobile.quantum.hand_over_now'), (b) => handOverToFreshKey(b), t('mobile.quantum.hand_over_confirm'));
@@ -193,7 +198,7 @@ export function QuantumSafeScreen() {
 
       {on && status ? (
         <View style={styles.section}>
-          <SettingsGroup footer={t(state === 'unreachable' ? 'mobile.quantum.held_unreachable' : `mobile.quantum.state_${state}`)}>
+          <SettingsGroup footer={stateFooter}>
             {/* The key in charge, with a handover action or a retry when orders could not be checked. */}
             <SettingsRow
               icon="recovery"
@@ -201,7 +206,9 @@ export function QuantumSafeScreen() {
               value={showAction ? undefined : owner ? shortAddress(owner) : undefined}
               sub={showAction && owner ? shortAddress(owner) : undefined}
               right={
-                showAction ? (
+                state === 'checking' ? (
+                  <ActivityIndicator size="small" color={c.accent} />
+                ) : showAction ? (
                   <Pressable
                     onPress={retryOrders ? onPull : handOver}
                     disabled={actionDisabled}

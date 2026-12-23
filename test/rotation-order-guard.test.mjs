@@ -32,7 +32,7 @@ function moduleFrom(file, modules) {
 }
 
 const response = (body, status = 200) => ({ok: status >= 200 && status < 300, status, json: async () => body});
-const order = (status, i) => ({
+const order = (status, i, signingScheme) => ({
   uid: `0x${String(i).padStart(112, '0')}`,
   kind: 'sell',
   sellToken: owner,
@@ -41,9 +41,10 @@ const order = (status, i) => ({
   buyAmount: '1',
   validTo: 4_000_000_000,
   status,
+  ...(signingScheme ? {signingScheme} : {}),
 });
 
-function setup({cow = () => response([]), twap = () => response({data: []}), ux = () => response({orders: []}), network = 'mainnet', cloneCancellation = null} = {}) {
+function setup({cow = () => response([]), twap = () => response({data: []}), ux = () => response({orders: []}), network = 'mainnet', cloneCancellation = null, cloneLookupFails = false} = {}) {
   const cowCalls = [];
   const twapCalls = [];
   const usedKeys = [];
@@ -74,7 +75,13 @@ function setup({cow = () => response([]), twap = () => response({data: []}), ux 
     '@/core/chain': chain,
     '@/core/cow': {cowSupported: () => network !== 'tron', cowApiBase: () => 'https://cow.test/api/v1'},
     '@/core/abi': {},
-    '@/core/protocols': {intentAdapters: () => cloneCancellation ? [adapterA, adapterB] : []},
+    '@/core/protocols': {
+      intentAdapters: () => cloneCancellation ? [adapterA, adapterB] : [],
+      adapterByName: (_network, name) => {
+        assert.equal(name, 'CoW Swap');
+        return adapterA;
+      },
+    },
     '@/core/assets': {},
     './relay': {},
     './trade-setup': {},
@@ -92,12 +99,28 @@ function setup({cow = () => response([]), twap = () => response({data: []}), ux 
     '@/core/language-store': {},
   });
   const client = {
-    readContract: async ({functionName}) => functionName === 'trustedForwarder' ? owner : 0n,
+    readContract: async ({functionName, address, args}) => {
+      if (functionName === 'trustedForwarder') return owner;
+      if (functionName === 'getClone') {
+        assert.equal(args[0], adapterA);
+        if (cloneLookupFails) throw new Error('clone lookup failed');
+        return cloneA;
+      }
+      if (functionName === 'isOrderCancelled') {
+        const value = cloneCancellation?.[address === cloneA ? 0 : 1];
+        if (value === 'error') throw new Error('cancellation read failed');
+        return value ?? false;
+      }
+      return 0n;
+    },
     getTransactionCount: async () => 0,
     getCode: async () => undefined,
     multicall: async ({contracts}) => contracts.map(({functionName, address}, i) => {
       if (functionName === 'getClone') return {status: 'success', result: i === 0 ? cloneA : cloneB};
-      if (functionName === 'isOrderCancelled') return {status: 'success', result: cloneCancellation?.[address === cloneA ? 0 : 1] ?? false};
+      if (functionName === 'isOrderCancelled') {
+        const value = cloneCancellation?.[address === cloneA ? 0 : 1];
+        return value === 'error' ? {status: 'failure', error: new Error('cancellation read failed')} : {status: 'success', result: value ?? false};
+      }
       throw new Error(`Unexpected contract read: ${functionName}`);
     }),
   };
@@ -146,18 +169,25 @@ test('a rejected CoW request leaves rotation unreachable', async () => {
 });
 
 test('a failed later CoW page cannot be treated as the end', async () => {
-  const closed = Array.from({length: 30}, (_, i) => order('fulfilled', i));
-  const s = setup({cow: (url) => response(url.includes('offset=30') ? null : closed, url.includes('offset=30') ? 503 : 200)});
+  const closed = Array.from({length: 1000}, (_, i) => order('fulfilled', i));
+  const s = setup({cow: (url) => response(url.includes('offset=1000') ? null : closed, url.includes('offset=1000') ? 503 : 200)});
   await assert.rejects(s.check());
   assert.equal((await s.plan()).held, 'unreachable');
-  assert.equal(s.cowCalls.some((url) => url.includes('offset=30')), true);
+  assert.equal(s.cowCalls[0].includes('limit=1000'), true);
+  assert.equal(s.cowCalls.some((url) => url.includes('offset=1000')), true);
 });
 
-test('an open CoW order after 30 closed orders holds rotation', async () => {
-  const orders = [...Array.from({length: 30}, (_, i) => order('fulfilled', i)), order('open', 30)];
-  const s = setup({cow: (url) => response(orders.slice(Number(new URL(url).searchParams.get('offset') ?? 0), Number(new URL(url).searchParams.get('offset') ?? 0) + 30))});
+test('an open CoW order after 1000 closed orders holds rotation', async () => {
+  const orders = [...Array.from({length: 1000}, (_, i) => order('fulfilled', i)), order('open', 1000)];
+  const s = setup({cow: (url) => {
+    const params = new URL(url).searchParams;
+    const offset = Number(params.get('offset') ?? 0);
+    return response(orders.slice(offset, offset + Number(params.get('limit'))));
+  }});
   assert.equal(await s.check(), true);
   assert.equal((await s.plan()).held, 'orders');
+  assert.equal(s.cowCalls[0].includes('limit=1000'), true);
+  assert.equal(s.cowCalls.some((url) => url.includes('offset=1000')), true);
 });
 
 test('a known open CoW order holds rotation', async () => {
@@ -166,11 +196,49 @@ test('a known open CoW order holds rotation', async () => {
   assert.equal((await s.plan()).held, 'orders');
 });
 
-test('cancellation on only one of two intent clones does not clear an open order for rotation', async () => {
-  const s = setup({cow: () => response([order('open', 0)]), cloneCancellation: [true, false]});
+test('cancellation on a different intent clone does not clear an open CoW order', async () => {
+  const s = setup({cow: () => response([order('open', 0)]), cloneCancellation: [false, true]});
   assert.equal((await s.displayRecent())[0].status, 'cancelled');
   assert.equal(await s.check(), true);
   assert.equal((await s.plan()).held, 'orders');
+});
+
+test('cancellation on the CoW adapter clone clears its open order for rotation', async () => {
+  const s = setup({cow: () => response([order('open', 0)]), cloneCancellation: [true, false]});
+  assert.equal(await s.check(), false);
+  assert.equal((await s.plan()).to, next);
+});
+
+test('a failed CoW clone cancellation read keeps rotation held', async () => {
+  const s = setup({cow: () => response([order('open', 0)]), cloneCancellation: ['error', false]});
+  await assert.rejects(s.check());
+  assert.equal((await s.plan()).held, 'unreachable');
+});
+
+test('a failed CoW clone lookup keeps rotation held', async () => {
+  const s = setup({cow: () => response([order('open', 0)]), cloneLookupFails: true});
+  await assert.rejects(s.check());
+  assert.equal((await s.plan()).held, 'unreachable');
+});
+
+test('a completed TWAP does not hold key rotation', async () => {
+  const s = setup({twap: () => response({data: [{appData: '0x1234', status: 'done'}]})});
+  assert.equal(await s.check(), false);
+  assert.equal((await s.plan()).to, next);
+
+  const active = setup({twap: () => response({data: [{appData: '0x1234', status: 'active'}]})});
+  assert.equal(await active.check(), true);
+  assert.equal((await active.plan()).held, 'orders');
+});
+
+test('unsigned CoW presign requests do not hold rotation', async () => {
+  const ignored = setup({cow: () => response([order('presignaturePending', 0, 'presign')])});
+  assert.equal(await ignored.check(), false);
+  assert.equal((await ignored.plan()).to, next);
+
+  const other = setup({cow: () => response([order('presignaturePending', 0, 'eip1271')])});
+  assert.equal(await other.check(), true);
+  assert.equal((await other.plan()).held, 'orders');
 });
 
 test('unknown order and schedule statuses cannot prove the sources are empty', async () => {

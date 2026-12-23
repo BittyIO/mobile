@@ -188,7 +188,7 @@ export async function postTwapSchedule(o: {
 export type TwapSchedule = {
   appData: string;
   side: string;
-  status: string; // 'active' | 'finished' | 'cancelled'
+  status: string; // 'active' | 'done' | 'cancelled'
   startTime: number;
   partDuration: number;
   parts: number;

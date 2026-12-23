@@ -189,7 +189,7 @@ export async function hasOpenOrders(vault: Address, network: Network): Promise<b
     hasOpenLimitOrdersForRotation(vault, network),
     cowSupported(network) ? fetchTwapSchedulesForRotation(vault, network) : Promise.resolve([]),
   ]);
-  return orders || twaps.some((s) => s.status !== 'finished' && s.status !== 'cancelled');
+  return orders || twaps.some((s) => s.status !== 'done' && s.status !== 'cancelled');
 }
 
 /** The next fresh one-time key of account `index`, or null when none of the next few is. */

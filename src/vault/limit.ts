@@ -14,7 +14,7 @@ import type {Signer} from '@/wallet/signer';
 import {apiFetch, CHAIN_ID, publicClientFor, type Network} from '@/core/chain';
 import {BALANCE_ERC20, GPV2_SETTLEMENT, KIND_BUY, KIND_SELL, LIMIT_APP_DATA_HASHES, ORDER_712_TYPES, ORDER_TUPLE, VAULT_ORDER_712_TYPES, VAULT_ORDER_SINCE, buildLimitAppData, cowAdapterVersion, cowFeeBps, cowApiBase, cowFeeRecipient, cowSupported, orderSignerSig, vaultOrderDomain} from '@/core/cow';
 import {VAULT_INTENT_ABI} from '@/core/abi';
-import {intentAdapters} from '@/core/protocols';
+import {adapterByName, intentAdapters} from '@/core/protocols';
 import {assetMeta} from '@/core/assets';
 import {relayVaultWrite, relayVaultMulticall, type VaultCall} from './relay';
 import {buildSetupCalls} from './trade-setup';
@@ -31,6 +31,7 @@ export type CowOrder = {
   buyAmount: string;
   validTo: number;
   status: string;
+  signingScheme?: string;
   /**
    * When CoW accepted the order, ISO-8601. Present on every order the account endpoint returns.
    *
@@ -358,7 +359,9 @@ export async function fetchRecentOrders(vault: Address, network: Network): Promi
 export async function hasOpenLimitOrdersForRotation(vault: Address, network: Network): Promise<boolean> {
   const cow = async (): Promise<boolean> => {
     if (!cowSupported(network)) return false;
-    const limit = 30;
+    const limit = 1000;
+    const client = publicClientFor(network);
+    let clone: Address | undefined;
     for (let offset = 0; ; offset += limit) {
       const res = await apiFetch(`${cowApiBase(network)}/account/${vault}/orders?limit=${limit}&offset=${offset}`);
       if (!res.ok) throw new Error(`CoW orders: HTTP ${res.status}`);
@@ -368,9 +371,29 @@ export async function hasOpenLimitOrdersForRotation(vault: Address, network: Net
             'uid' in o && typeof o.uid === 'string' && o.uid.length > 2 && isHex(o.uid))) {
         throw new Error('CoW orders: invalid response');
       }
-      // Cancellation is recorded per adapter clone. The vault accepts a signature if ANY intent
-      // clone validates it, so a display relabel from one clone cannot prove it cannot fill.
-      if ((page as CowOrder[]).some(mayBeOpenForRotation)) return true;
+      const possible = (page as CowOrder[]).filter((o) =>
+        !(o.status === 'presignaturePending' && o.signingScheme === 'presign') && mayBeOpenForRotation(o));
+      // Unknown statuses and pending non-presign orders cannot be proved closed.
+      if (possible.some((o) => o.status !== 'open')) return true;
+      if (possible.length) {
+        if (!clone) {
+          const adapter = adapterByName(network, 'CoW Swap');
+          if (!adapter) throw new Error('CoW adapter: unavailable');
+          clone = await client.readContract({address: vault, abi: CLONE_ABI, functionName: 'getClone', args: [adapter]});
+        }
+        // CoW can keep reporting an on-chain-cancelled order as open until it expires.
+        // A missing clone cannot prove that the open orders were cancelled.
+        const ownClone = clone;
+        if (/^0x0+$/.test(ownClone)) return true;
+        const reads = await client.multicall({
+          allowFailure: true,
+          contracts: possible.map((o) => ({address: ownClone, abi: CLONE_ABI, functionName: 'isOrderCancelled', args: [o.uid as Hex]}) as const),
+        });
+        if (reads.length !== possible.length || reads.some((r) => r.status !== 'success' || typeof r.result !== 'boolean')) {
+          throw new Error('CoW order cancellations: unavailable');
+        }
+        if (reads.some((r) => r.result !== true)) return true;
+      }
       if (page.length < limit) return false;
     }
   };
