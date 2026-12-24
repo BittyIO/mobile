@@ -474,7 +474,8 @@ export function VaultHomeScreen() {
   const guardCount = guards?.waiting ?? pendingCount;
   // A multisig vault: requests waiting on this phone's signature, counted on Transactions.
   const activeRef = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex));
-  const toSign = useMultisigToSign(activeRef, network, badgeNonce);
+  // On every network on show, as the page it opens lists them (no multisig on Tron).
+  const toSign = useMultisigToSign(activeRef, (showsAll ? everyNetwork : [network]).filter((n) => !isTronNetwork(n)), badgeNonce);
   useFocusEffect(
     useCallback(() => {
       if (bal.vault) getPendingChanges(bal.vault, network).then((p) => setPendingCount(p.length));

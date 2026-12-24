@@ -975,7 +975,7 @@ export function TransactionsScreen() {
         ListHeaderComponent={header}
         ListEmptyComponent={
           waiting && multisig ? (
-            <MultisigWaiting vault={multisig} network={front} reload={reload} />
+            <MultisigWaiting vault={multisig} networks={(showsAll ? main : [front]).filter((n) => !isTronNetwork(n))} reload={reload} />
           ) : error ? null : loading ? <ActivityIndicator color={c.accent} /> : <Text style={styles.note}>{t('vault.no_operations')}</Text>
         }
         // The next page while the last screenful is still in view, so it is there before the end is.
