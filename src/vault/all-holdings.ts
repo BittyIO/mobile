@@ -15,7 +15,7 @@ import {getPref, setPref} from '@/core/prefs';
 import {fetchPrices, type PriceMap} from '@/core/prices';
 import {useVaults} from '@/core/vault-store';
 import {useRotationStore} from '@/wallet/rotation-store';
-import {fetchFlows, flowMap, type Flows} from './flows';
+import {fetchFlows, flowMap, withPendingFlows, type Flows} from './flows';
 import {holdingRows, type HoldingData} from './holding-rows';
 import {getLidoUnstake, queuedStakeAdapter, queueUnits} from './lido';
 import {vaultOwnerOf} from './owned-vaults';
@@ -89,6 +89,7 @@ async function read(network: Network, address: Address, isVault: boolean, fresh:
   if (!hasCatalog(network)) await catalogIn;
   const catalog = currentCatalog(network);
   const queue = queuedStakeAdapter(network);
+  const from = Date.now();
   let whole = true;
   const failed = <T,>(v: T) => () => {
     whole = false;
@@ -104,7 +105,8 @@ async function read(network: Network, address: Address, isVault: boolean, fresh:
     fetchSkyPosition(address, network).catch(() => undefined),
     fetchHeldStethPosition(address, network).catch(() => undefined),
     queue ? getLidoUnstake(address, queue.protocol, network).catch(failed(null)) : null,
-    fetchFlows(address, network).catch(() => null),
+    // With what this phone has sent and the server does not hold yet, or a new deposit reads as earned.
+    fetchFlows(address, network).then((f) => withPendingFlows(f, address, network, from)).catch(() => null),
     fetchPrices(catalog.map((a) => a.symbol), network),
   ]);
   if (balances.failedTokens.length) whole = false;
@@ -184,7 +186,7 @@ async function fromServer(s: ServedNetwork, network: Network, address: Address, 
     const loose = looseStethPosition(BigInt(s.vault.looseSteth), network);
     if (loose && !positions.some((p) => p.kind === 'staked' && p.protocolName === 'Lido')) positions.push(loose);
     queued = BigInt(s.vault.queued);
-    flows = s.vault.flows && {stake: flowMap(s.vault.flows.stake), supply: flowMap(s.vault.flows.supply)};
+    flows = s.vault.flows && withPendingFlows({stake: flowMap(s.vault.flows.stake), supply: flowMap(s.vault.flows.supply)}, address, network, s.at);
   }
   const owner = isVault && s.vault && !s.vault.ownerIsContract ? s.vault.owner : null;
   const built = rowsOf(network, {owner, balances, positions, queued, flows, prices, whole: true});
@@ -194,6 +196,8 @@ async function fromServer(s: ServedNetwork, network: Network, address: Address, 
 
 const seq = new Map<string, number>();
 type Account = {network: Network; address: Address; isVault: boolean};
+/** The settled transactions each slot was last read for: the Overview and Earn both watch for them. */
+const readFor = new Map<string, string>();
 
 /** Starts a read of one network; what it gives writes to the slot, unless a later one has started. */
 function begin(network: Network, address: Address) {
@@ -363,7 +367,12 @@ export function useAllHoldings(on: boolean): AllHoldings {
     const before = new Set(seen.split(','));
     const moved = new Set(settled.split(',').filter((x) => !before.has(x)).map((x) => x.split(':')[0]));
     setSeen(settled);
-    for (const a of accounts) if (moved.has(a.network)) void load(a, true);
+    for (const a of accounts) {
+      const key = keyOf(a.network, a.address);
+      if (!moved.has(a.network) || readFor.get(key) === settled) continue;
+      readFor.set(key, settled);
+      void load(a, true);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [on, settled, sig]);
 

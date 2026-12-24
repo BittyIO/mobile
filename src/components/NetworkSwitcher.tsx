@@ -123,7 +123,7 @@ export function AllNetworksIcon({size}: {size: number}) {
 
 /**
  * Network selector for the nav header — the current chain's icon, opening the same picker sheet as the asset selectors.
- * `home`: the Overview's, which offers every network at once too (core/network-view).
+ * `home`: the Overview's and Earn's, which offer every network at once too (core/network-view).
  */
 export function NetworkSwitcher({stack = false, home = false}: {stack?: boolean; home?: boolean} = {}) {
   const {t} = useT();
@@ -183,7 +183,7 @@ function NetworkSheet({
   visible: boolean;
   networks: Network[];
   front: Network;
-  /** The Overview's first row: every network at once. */
+  /** The first row on the Overview and Earn: every network at once. */
   all?: {on: boolean; onSelect: () => void};
   onSelect: (n: Network) => void;
   onClose: () => void;

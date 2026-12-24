@@ -1,4 +1,3 @@
-import {useTransparentHeaderInset} from '@/components/header-inset';
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useState} from 'react';
 import {Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import Svg, {Path, Rect} from 'react-native-svg';
@@ -69,7 +68,6 @@ import {useCapability} from '@/vault/gate';
 export function EarnDetailScreen() {
   const {t} = useT();
   const styles = useStyles(makeStyles);
-  const headerHeight = useTransparentHeaderInset();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const {params} = useRoute<RouteProp<RootStackParamList, 'EarnDetail'>>();
   const {protocol, asset, name, lend} = params;
@@ -409,15 +407,15 @@ export function EarnDetailScreen() {
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={[styles.body, {paddingTop: headerHeight + 8}]}
+      // The header's room is left to iOS, as on every pushed page: the height known here is a guess for
+      // the first moments, and the page moved when the real one came.
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={[styles.body, {paddingTop: 8}]}
       showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl
           refreshing={pulled && busy}
           onRefresh={onRefresh}
-          // The header is transparent and the content scrolls under it, so the spinner has to
-          // start below the bar or it turns behind it.
-          progressViewOffset={headerHeight}
           tintColor={c.text}
           colors={[c.accent]}
         />

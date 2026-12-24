@@ -11,6 +11,7 @@ import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {VaultOnly} from '@/components/VaultOnly';
 import {useWallet} from '@/wallet/store';
 import {TabIcon, type TabName} from '@/components/TabIcon';
+import {FrontNetwork} from '@/components/FrontNetwork';
 import {NetworkSwitcher} from '@/components/NetworkSwitcher';
 import {VaultSwitcher} from '@/components/VaultSwitcher';
 import {useVaultAppCheck} from '@/vault/useVaultAppCheck';
@@ -18,6 +19,7 @@ import {startFollowingOwner} from '@/vault/follow-owner';
 import {useGuardProtocols} from '@/core/guard-catalog';
 import {useAutoUpgradePlan} from '@/vault/auto-upgrade';
 import {networkLabel, useNetwork} from '@/core/network-store';
+import {useShowsAll} from '@/core/network-view';
 import type {NodeChain} from '@/core/rpc-store';
 import type {VaultRef} from '@/core/vault-store';
 import {RISK_TITLE} from '@/components/riskFormat';
@@ -50,6 +52,8 @@ const HEADER_TRANSPARENT = Platform.OS === 'ios';
  * is opaque and does not have this transition.
  */
 const MAIN_NATIVE_BAR = Platform.OS === 'ios';
+/** The tabs that can be of every network at once, their network picker offering it (core/network-view). */
+const ofEveryNetwork = (tab: string) => tab === 'Overview' || tab === 'Earn';
 function mainBarOptions(home: boolean) {
   return {
     headerShown: true,
@@ -321,6 +325,12 @@ function EarnTab() {
   const noDefi = useNoDefi();
   const network = useNetwork((s) => s.network);
   const tronWallet = isTronNetwork(network);
+  const showsAll = useShowsAll();
+  // Of every network: whichever is in front, that one having no Earn takes nothing off the others.
+  if (showsAll) {
+    const {EarnScreen} = require('@/screens/EarnScreen') as typeof import('@/screens/EarnScreen');
+    return <EarnScreen />;
+  }
   if (noDefi) {
     const {TronUnavailableScreen} = require('@/screens/TronUnavailableScreen');
     return <TronUnavailableScreen feature="earn" />;
@@ -362,6 +372,8 @@ function MainTabs() {
   const earnOn = useService('earn');
   const tradeOn = useService('trade');
   return (
+    <>
+    <FrontNetwork />
     <Tab.Navigator
       screenOptions={({route}) => ({
         /**
@@ -405,9 +417,9 @@ function MainTabs() {
          * made the page's name shift with the chain's name. The corner is also where a thumb
          * already goes for it.
          */
-        headerRight: () => <NetworkSwitcher home={route.name === 'Overview'} />,
+        headerRight: () => <NetworkSwitcher home={ofEveryNetwork(route.name)} />,
         // The vault, opposite the chain, on every tab.
-        headerLeft: () => <VaultSwitcher home={route.name === 'Overview'} />,
+        headerLeft: () => <VaultSwitcher home={ofEveryNetwork(route.name)} />,
         // iOS: the bar is the stack's native one, on the Main screen below — see {MAIN_NATIVE_BAR}.
         headerShown: !MAIN_NATIVE_BAR,
         /**
@@ -452,6 +464,7 @@ function MainTabs() {
           nobody has to learn beats one that is a shade more accurate. */}
       <Tab.Screen name="Settings" options={{title: t('vault.settings')}} getComponent={() => require('@/screens/SettingsScreen').SettingsScreen} />
     </Tab.Navigator>
+    </>
   );
 }
 
@@ -541,7 +554,7 @@ function Root() {
           // As above: a pushed screen covers the tabs, and the tabs keep measuring underneath it.
           freezeOnBlur: true,
         }}>
-        <Stack.Screen name="Main" component={MainTabs} options={({route}) => (MAIN_NATIVE_BAR ? mainBarOptions((getFocusedRouteNameFromRoute(route) ?? 'Overview') === 'Overview') : {headerShown: false})} />
+        <Stack.Screen name="Main" component={MainTabs} options={({route}) => (MAIN_NATIVE_BAR ? mainBarOptions(ofEveryNetwork(getFocusedRouteNameFromRoute(route) ?? 'Overview')) : {headerShown: false})} />
         <Stack.Screen name="WalletSend" getComponent={() => require('@/screens/WalletSendScreen').WalletSendScreen} options={{title: t('vault.send')}} />
         <Stack.Screen
           name="Payments"
