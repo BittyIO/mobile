@@ -65,7 +65,8 @@ type Status = {
   pending: {address: Address; at: number} | null;
   timelock: bigint | null;
   locked: boolean;
-  orders: boolean;
+  /** Null means the order sources could not be checked; 'checking' is an in-progress read. */
+  orders: boolean | null | 'checking';
 };
 
 /**
@@ -93,13 +94,14 @@ export function QuantumSafeScreen() {
 
   const load = useCallback(async () => {
     if (!vault) return;
+    setStatus((previous) => previous ? {...previous, orders: 'checking'} : previous);
     const client = publicClientFor(network);
     const [owner, pending, risk, lock, orders] = await Promise.all([
       vaultOwnerOf(network, vault),
       getPendingChanges(vault, network).catch(() => []),
       getRiskConfig(vault, network).catch(() => null),
       getLockLevel(vault, network).catch(() => 0),
-      hasOpenOrders(vault, network).catch(() => false),
+      hasOpenOrders(vault, network).catch(() => null),
     ]);
     // Signed for this vault through the relayer: the forwarder has counted a request from it.
     const lane = owner
@@ -161,13 +163,23 @@ export function QuantumSafeScreen() {
         ? 'handing'
         : status?.locked
           ? 'locked'
-          : status?.orders
-            ? 'orders'
-            : 'used';
-  const canHandOver = on && ours && state === 'used' && ready;
+          : status?.orders === 'checking'
+            ? 'checking'
+            : status?.orders === null
+              ? 'unreachable'
+              : status?.orders
+                ? 'orders'
+                : 'used';
+  const canHandOver = on && ours && state === 'used' && ready && !refreshing;
   const transferGate = useCapability('transferOwnership');
 
-  const showHandOver = state === 'used' && ours;
+  const retryOrders = state === 'unreachable';
+  const showAction = (ours && state === 'used') || retryOrders;
+  const actionDisabled = retryOrders ? refreshing : !canHandOver || !transferGate.allowed;
+  const actionLabel = retryOrders ? t('vault.retry') : t('mobile.quantum.hand_over_now');
+  const stateFooter = state === 'checking'
+    ? t('mobile.safe.checking')
+    : t(state === 'unreachable' ? 'mobile.quantum.held_unreachable' : `mobile.quantum.state_${state}`);
   const handOver = () =>
     canHandOver &&
     run('rotate', t('mobile.quantum.hand_over_now'), (b) => handOverToFreshKey(b), t('mobile.quantum.hand_over_confirm'));
@@ -186,28 +198,29 @@ export function QuantumSafeScreen() {
 
       {on && status ? (
         <View style={styles.section}>
-          <SettingsGroup footer={t(`mobile.quantum.state_${state}`)}>
-            {/* The key in charge, and — when it has signed and nothing is handing it on yet — the
-                button that hands it on now, on its right, with the address under the title. */}
+          <SettingsGroup footer={stateFooter}>
+            {/* The key in charge, with a handover action or a retry when orders could not be checked. */}
             <SettingsRow
               icon="recovery"
               title={t('mobile.quantum.owner_address')}
-              value={showHandOver ? undefined : owner ? shortAddress(owner) : undefined}
-              sub={showHandOver && owner ? shortAddress(owner) : undefined}
+              value={showAction ? undefined : owner ? shortAddress(owner) : undefined}
+              sub={showAction && owner ? shortAddress(owner) : undefined}
               right={
-                showHandOver ? (
+                state === 'checking' ? (
+                  <ActivityIndicator size="small" color={c.accent} />
+                ) : showAction ? (
                   <Pressable
-                    onPress={handOver}
-                    disabled={!canHandOver || !transferGate.allowed}
+                    onPress={retryOrders ? onPull : handOver}
+                    disabled={actionDisabled}
                     hitSlop={8}
                     accessibilityRole="button"
-                    accessibilityLabel={t('mobile.quantum.hand_over_now')}
-                    style={[styles.pill, (!canHandOver || !transferGate.allowed) && styles.pillOff]}>
-                    {busy === 'rotate' ? (
+                    accessibilityLabel={actionLabel}
+                    style={[styles.pill, actionDisabled && styles.pillOff]}>
+                    {busy === 'rotate' || (retryOrders && refreshing) ? (
                       <ActivityIndicator size="small" color={c.accent} />
                     ) : (
-                      <Text style={[styles.pillText, (!canHandOver || !transferGate.allowed) && styles.pillTextOff]}>
-                        {t('mobile.quantum.hand_over_now')}
+                      <Text style={[styles.pillText, actionDisabled && styles.pillTextOff]}>
+                        {actionLabel}
                       </Text>
                     )}
                   </Pressable>

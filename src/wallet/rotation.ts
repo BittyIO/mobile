@@ -43,9 +43,9 @@ import {
 } from './rotation-store';
 import {fetchOwnedVaults, vaultOwnerOf} from '@/vault/owned-vaults';
 import {getLockLevel, getPendingChanges} from '@/vault/risk';
-import {fetchRecentOrders, isOrderOpen} from '@/vault/limit';
-import {fetchTwapSchedules} from '@/vault/twap';
-import {fetchUniswapXOrders} from '@/vault/uniswapx';
+import {cowSupported} from '@/core/cow';
+import {hasOpenLimitOrdersForRotation} from '@/vault/limit';
+import {fetchTwapSchedulesForRotation} from '@/vault/twap';
 
 /** A network's name in the user's language. */
 const networkName = (n: Network) => networkLabel(n, (k: string) => translate(useLanguage.getState().language, k));
@@ -193,14 +193,13 @@ async function isFresh(address: Address, network: Network, vault: Address): Prom
   return elsewhere.every((n) => n === 0);
 }
 
-/** An open limit order, or a recurring order still running. */
+/** An open limit order, or a recurring order still running. Throws when a source cannot be checked. */
 export async function hasOpenOrders(vault: Address, network: Network): Promise<boolean> {
-  const [orders, ux, twaps] = await Promise.all([
-    fetchRecentOrders(vault, network).catch(() => []),
-    fetchUniswapXOrders(vault, network).catch(() => []),
-    fetchTwapSchedules(vault, network),
+  const [orders, twaps] = await Promise.all([
+    hasOpenLimitOrdersForRotation(vault, network),
+    cowSupported(network) ? fetchTwapSchedulesForRotation(vault, network) : Promise.resolve([]),
   ]);
-  return orders.some(isOrderOpen) || ux.some(isOrderOpen) || twaps.some((s) => s.status === 'active');
+  return orders || twaps.some((s) => s.status !== 'done' && s.status !== 'cancelled');
 }
 
 /** The next fresh one-time key of account `index`, or null when none of the next few is. */
