@@ -61,9 +61,6 @@ react {
 // Version comes from package.json ("1.0.N"), same as the iOS MARKETING_VERSION, so both apps
 // report one version. versionCode is derived (major*10000 + minor*100 + patch) and must only grow.
 def bittyKeystore = rootProject.file('keystore.properties')
-// -PbittyTest: a build for trying something on a phone. It is its own app ("Bitty Test",
-// io.bitty.vault.test), so it installs beside the real one and cannot touch its wallet.
-def bittyTest = project.hasProperty('bittyTest')
 def bittyVersionName = new groovy.json.JsonSlurper().parse(file("../../package.json")).version
 def bittyVersionParts = bittyVersionName.tokenize('.').collect { it.toInteger() }
 def bittyVersionCode = bittyVersionParts[0] * 10000 + bittyVersionParts[1] * 100 + bittyVersionParts[2]
@@ -91,13 +88,11 @@ android {
     namespace "com.bitty"
     defaultConfig {
         applicationId "io.bitty.vault"
-        if (bittyTest) applicationIdSuffix ".test"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode bittyVersionCode
         versionName bittyVersionName
     }
-    if (bittyTest) sourceSets.release.res.srcDirs += 'src/bittyTest/res'
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
@@ -124,7 +119,7 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
-            signingConfig bittyKeystore.exists() && !bittyTest ? signingConfigs.release : signingConfigs.debug
+            signingConfig bittyKeystore.exists() ? signingConfigs.release : signingConfigs.debug
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
         }
@@ -135,7 +130,7 @@ android {
 // could be passed off as ours. Refuse to build one unless a sideload build was asked for by name.
 gradle.taskGraph.whenReady { graph ->
     def releasing = graph.allTasks.any { it.project == project && it.name =~ /(?i)^(assemble|bundle|package|install).*Release/ }
-    if (releasing && !bittyKeystore.exists() && !project.hasProperty('bittySideload') && !bittyTest) {
+    if (releasing && !bittyKeystore.exists() && !project.hasProperty('bittySideload')) {
         throw new GradleException("Release signing: android/keystore.properties is missing. Add the upload key, or pass -PbittySideload for a local build signed with the debug key.")
     }
 }
