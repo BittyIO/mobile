@@ -13,7 +13,7 @@
  */
 const DESCRIPTIONS: Record<string, string> = {
   // --- crypto ---------------------------------------------------------------
-  WETH: 'Ether, wrapped as an ERC-20 token so contracts can hold and move it like any other. The vault wraps ETH the moment it arrives, and shows the balance as ETH.',
+  WETH: 'Ether, wrapped as an ERC-20 token so contracts can hold and move it like any other. Your smart wallet wraps ETH the moment it arrives, and shows the balance as ETH.',
   WBTC: 'Bitcoin held in custody and issued one-for-one as an ERC-20 token, so it can be used on Ethereum.',
   cbBTC: "Bitcoin held by Coinbase and issued one-for-one as an ERC-20 token on Base and Ethereum.",
   XAUt: 'A token backed one-for-one by physical gold held in Switzerland, issued by Tether. One unit tracks one troy ounce.',

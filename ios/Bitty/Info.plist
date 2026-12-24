@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Bitty Vault</string>
+	<string>Bitty Wallet</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -27,7 +27,7 @@
 			<string>io.bitty.vault</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>bittyvault</string>
+				<string>bitty</string>
 			</array>
 		</dict>
 	</array>
@@ -58,10 +58,12 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Bitty uses Bluetooth to connect to your Ledger, so you can approve transactions on it.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Bitty uses the camera to scan address QR codes.</string>
+	<string>Bitty uses the camera to scan QR codes: an address to send to, or a private key to import.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Unlock your Bitty Vault and approve each signature with Face ID.</string>
+	<string>Unlock your Bitty Wallet and approve each signature with Face ID.</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

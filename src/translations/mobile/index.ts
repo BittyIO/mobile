@@ -21,6 +21,16 @@ import {scan} from './scan';
 import {protocols} from './protocols';
 import {tron} from './tron';
 import {rpc} from './rpc';
+import {bridge} from './bridge';
+import {phrases} from './phrases';
+import {safemode} from './safemode';
+import {multisigsetup} from './multisigsetup';
+import {account} from './account';
+import {services} from './services';
+import {hardware} from './hardware';
+import {walletdetail} from './walletdetail';
+import {premium} from './premium';
+import {watch} from './watch';
 
 export const MOBILE_STRINGS: Record<string, MobileTable> = {
   settings,
@@ -39,4 +49,14 @@ export const MOBILE_STRINGS: Record<string, MobileTable> = {
   protocols,
   tron,
   rpc,
+  bridge,
+  phrases,
+  safemode,
+  multisigsetup,
+  account,
+  services,
+  hardware,
+  walletdetail,
+  premium,
+  watch,
 };

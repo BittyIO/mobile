@@ -1,8 +1,11 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
+import {EarnFeeRate, PremiumIcon, usePremiumCheck} from '@/components/PremiumNudge';
+import {useYieldFeeRates} from '@/components/useYieldFeeRates';
 import {Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View} from 'react-native';
 import type {RouteProp} from '@react-navigation/native';
 import {useNavigation, useRoute} from '@react-navigation/native';
 import {ConfirmButton} from '@/components/Button';
+import {useWatching} from '@/vault/watch-only';
 import {showTx} from '@/components/Toast';
 import {exceedsMax} from '@/components/AmountInput';
 import {ClearBtn} from '@/components/ClearBtn';
@@ -11,10 +14,10 @@ import {useEndCaret} from '@/components/useEndCaret';
 import {useWallet} from '@/wallet/store';
 import {useNetwork} from '@/core/network-store';
 import {useVaultBalances} from '@/vault/useVaultBalances';
-import {balanceOfSymbol} from '@/vault/read';
+import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
 import {depositFromSources, depositToProtocol, withdrawFromProtocol} from '@/vault/actions';
 import {lendingPoolRevert, useLendingReserve} from '@/vault/lending-reserve';
-import {parseUnits, type Address} from 'viem';
+import {maxUint256, parseUnits, type Address} from 'viem';
 import {VAULT_AUTOYIELD_ABI, VAULT_DEFI_ABI} from '@/core/abi';
 import {encodeVaultCalls, relayVaultMulticall, type VaultCall} from '@/vault/relay';
 import {estimateRelayGas, relayGasFor} from '@/vault/fee-quote';
@@ -26,7 +29,7 @@ import {useVaultPositions} from '@/vault/useVaultPositions';
 import Svg, {Path} from 'react-native-svg';
 import {TokenIcon} from '@/components/TokenIcon';
 import {PickerSheet, type PickerItem} from '@/components/AssetPicker';
-import {adapterByName, protocolMeta} from '@/core/protocols';
+import {currentAdapter, adapterByName, protocolMeta} from '@/core/protocols';
 import {recordFlow} from '@/vault/flows';
 import {feeWeth, feeCoinForSpend, resolveFeeReserve, reserveHeld, useWethFeeCoin} from '@/vault/stableCoinAsGas';
 import type {RootStackParamList} from '@/App';
@@ -38,12 +41,18 @@ import {useT} from '@/i18n';
 import {useAssetCatalog} from '@/core/asset-catalog';
 import {activeVaultAddress} from '@/core/active-vault';
 import {useCapability} from '@/vault/gate';
+import {NATIVE} from '@/core/chain';
+import {usdValue} from '@/core/prices';
+import {usePrices} from '@/vault/usePrices';
 
 /**
  * Deposit / Withdraw. `route.params.mode` picks the action. When protocol+asset are passed (a
  * per-position withdraw from the Earn/Lend list) it targets THAT position; otherwise it's the default
  * Sky stable-coin flow with a coin picker. Signed in-app, gasless.
  */
+/** The ETH a first withdrawal of received stETH stakes in front of itself: see `firstDeposit`. */
+const FIRST_STAKE = '0.0001';
+
 export function EarnActionScreen() {
   const {t} = useT();
   const styles = useStyles(makeStyles);
@@ -53,6 +62,7 @@ export function EarnActionScreen() {
   const specific = !!(params.protocol && params.asset);
 
   const unlocked = useWallet((s) => s.unlocked);
+  const watching = useWatching(useNetwork((s) => s.network));
   const getSigner = useWallet((s) => s.signer);
   const owner = useWallet((s) => s.address);
   const network = useNetwork((s) => s.network);
@@ -82,6 +92,13 @@ export function EarnActionScreen() {
    * default, as the web's dialog has it. Left on, the withdraw is a temporary one.
    */
   const offerStopAuto = !isDeposit && !!params.autoOn;
+  /**
+   * stETH sent to the vault, with no Lido clone (see Position.noClone): the vault withdraws only
+   * through a clone, and only a deposit makes one. So this withdrawal stakes FIRST_STAKE of the
+   * vault's WETH in front of itself, in one transaction. The clone books the stETH already there at
+   * its value with nothing owed, so Bitty's earn fee never touches what was received.
+   */
+  const firstDeposit = !isDeposit && !!params.firstDeposit;
   const [stopAuto, setStopAuto] = useState(true);
   const stopAutoCall = (asset: Address): VaultCall => ({
     abi: VAULT_AUTOYIELD_ABI,
@@ -90,8 +107,9 @@ export function EarnActionScreen() {
   });
 
   const selected = stablecoins.find((s) => s.symbol === coin) ?? stablecoins[0];
+  // Never a retired adapter: a route read before the guard swapped it would be refused (see currentAdapter).
   const protocol = specific
-    ? (params.protocol as `0x${string}`)
+    ? currentAdapter(network, params.protocol as `0x${string}`)
     : adapterByName(network, 'Sky');
   // A fixed route deposits or withdraws exactly the asset it was opened for. See {source}.
   const targetAsset = specific ? (params.asset as `0x${string}`) : selected?.address;
@@ -125,7 +143,31 @@ export function EarnActionScreen() {
    * Only ever bites on the coin the float is held in: anything else deposits in full. A withdrawal
    * is untouched — it brings the coin BACK, so there is nothing to protect.
    */
-  const reserve = resolveFeeReserve({
+  /**
+   * Wallet mode (core/account-mode): the key deposits in its own name (wallet/earn) and pays its own
+   * gas in the chain's coin, so no relay float is kept back — only that gas, and only when the coin
+   * itself (shown as its wrapped token) is what goes in.
+   */
+  const walletOn = bal.kind === 'wallet';
+  const premium = usePremiumCheck(bal.vault, network, walletOn);
+  const fee = useYieldFeeRates(walletOn ? null : bal.vault, network, protocol);
+  const feeHalved = premium.halved && fee.premium < fee.full;
+  const [walletGas, setWalletGas] = useState<number | null>(null);
+  useEffect(() => {
+    setWalletGas(null);
+    if (!walletOn) return;
+    let live = true;
+    const {estimateWalletGas} = require('@/wallet/earn') as typeof import('@/wallet/earn');
+    estimateWalletGas(network)
+      .then((g: number) => live && setWalletGas(g))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [walletOn, network]);
+  const spendsCoin = targetSymbol === NATIVE[network].wrapped;
+  const walletKeep = walletOn && isDeposit && spendsCoin ? (walletGas ?? 0) * 1.2 : 0;
+  const vaultReserve = resolveFeeReserve({
     network,
     vault: bal.vault,
     heldStables: [
@@ -138,6 +180,7 @@ export function EarnActionScreen() {
     spendSymbol: isDeposit ? targetSymbol : undefined,
     floorUsd: feeFloor,
   });
+  const reserve = walletOn ? {coin: walletKeep > 0 ? targetSymbol : null, size: walletKeep, keep: walletKeep} : vaultReserve;
   const freeBal = isDeposit ? floor6(Number(balanceOfSymbol(bal.balances, targetSymbol) || 0)) : 0;
   /**
    * What there is to deposit of ONE coin: its balance, less the float if it is the coin holding it.
@@ -196,8 +239,8 @@ export function EarnActionScreen() {
         ...sourceAssets.map((a) => ({
           key: specific ? 'free' : a.symbol,
           label: displaySymbol(a.symbol),
-          sub: `${fmtNum(depositableOf(a.symbol))} ${displaySymbol(a.symbol)}`,
-          icon: <TokenIcon symbol={a.symbol} size={30} />,
+          sub: `${balanceReadFailed(bal.balances, a.symbol) ? '—' : fmtNum(depositableOf(a.symbol))} ${displaySymbol(a.symbol)}`,
+          icon: <TokenIcon symbol={a.symbol} size={30} network={network} />,
         })),
         ...(reserveCoin
           ? [
@@ -205,10 +248,10 @@ export function EarnActionScreen() {
                 key: 'reserve',
                 label: `${displaySymbol(reserveCoin.symbol)} ${t('mobile.trade.fee_reserved')}`,
                 // Never more than the coin actually holds — see {reserveHeld}.
-                sub: `${fmtNum(
-                  reserveHeld(reserve.size, floor6(Number(balanceOfSymbol(bal.balances, reserveCoin.symbol) || 0))),
-                )} ${displaySymbol(reserveCoin.symbol)}`,
-                icon: <TokenIcon symbol={reserveCoin.symbol} size={30} />,
+                sub: `${balanceReadFailed(bal.balances, reserveCoin.symbol)
+                  ? '—'
+                  : fmtNum(reserveHeld(reserve.size, floor6(Number(balanceOfSymbol(bal.balances, reserveCoin.symbol) || 0))))} ${displaySymbol(reserveCoin.symbol)}`,
+                icon: <TokenIcon symbol={reserveCoin.symbol} size={30} network={network} />,
                 disabled: true,
               },
             ]
@@ -240,7 +283,7 @@ export function EarnActionScreen() {
     : params.max;
   // A lock pauses deposits; a withdrawal always goes through — value may always come home.
   const depositGate = useCapability('deposit');
-  const gateBlocked = isDeposit && !depositGate.allowed;
+  const gateBlocked = isDeposit && !walletOn && !depositGate.allowed;
   /**
    * The lending pool's own state, read before signing: a frozen reserve still pays out, so only a
    * deposit is refused; a paused or inactive one refuses both. Null for Sky and Lido, which have no
@@ -255,12 +298,20 @@ export function EarnActionScreen() {
         : poolState === 'frozen' && isDeposit
           ? 'mobile.earn.reserve_frozen'
           : null;
+  // The vault's free WETH must cover the first stake; without it the withdrawal cannot go. Read by
+  // the wrapped coin's own symbol (the page may name it ETH, the chain's coin, which the vault holds
+  // none of), and only once the balances are in: loading is not short.
+  const firstStakeShort =
+    firstDeposit && !!bal.balances && Number(balanceOfSymbol(bal.balances, feeWeth(network)) || 0) < Number(FIRST_STAKE);
   const canSubmit =
+    !firstStakeShort &&
     !gateBlocked &&
     !reserveNotice &&
-    unlocked && !!owner && !!protocol && !!targetAsset && !!feeCoin && Number(amount) > 0 && status !== 'busy' && !exceedsMax(amount, max);
+    !watching && unlocked && !!owner && !!protocol && !!targetAsset && !!feeCoin && Number(amount) > 0 && status !== 'busy' && !exceedsMax(amount, max);
 
   const nav = useNavigation();
+  const nativePrices = usePrices(network, 0, useMemo(() => [NATIVE[network].wrapped], [network]));
+  const walletFeeUsd = walletOn && walletGas != null ? usdValue(walletGas, NATIVE[network].wrapped, nativePrices) : null;
   const amountCaret = useEndCaret(amount);
   const hasMax = max != null && max !== '' && Number(max) > 0;
   const over = exceedsMax(amount, max);
@@ -310,6 +361,7 @@ export function EarnActionScreen() {
   const [feeGas, setFeeGas] = useState<bigint>(modelGas);
   useEffect(() => {
     setFeeGas(modelGas);
+    if (walletOn) return;
     const vault = activeVaultAddress(network);
     if (!vault || !owner || !protocol || !targetAsset || !(Number(amount) > 0)) return;
     let raw: bigint;
@@ -353,6 +405,43 @@ export function EarnActionScreen() {
      * the badge and a toast carry the rest.
      */
     let tx: ReturnType<typeof showTx> | null = null;
+    if (walletOn) {
+      try {
+        const account = await useWallet.getState().walletSigner();
+        const wallet = bal.wallet;
+        const meta = catalog.find((a) => a.address.toLowerCase() === targetAsset.toLowerCase());
+        if (!wallet || !meta) throw new Error('No wallet');
+        tx = showTx(
+          t(isDeposit ? 'mobile.actions.deposit_amount' : 'mobile.actions.withdraw_amount', {
+            amount: `${fmtShort(Number(amount))} ${displaySymbol(targetSymbol)}`,
+          }),
+          network,
+        );
+        nav.goBack();
+        const {walletEarn} = require('@/wallet/earn') as typeof import('@/wallet/earn');
+        const category = protocolMeta(network, protocol).category;
+        const {hash} = await walletEarn({
+          account,
+          network,
+          route: {protocol, name: protocolMeta(network, protocol).name, asset: meta, kind: category === 'lending' ? 'lending' : 'staking'},
+          wallet,
+          mode: isDeposit ? 'deposit' : 'withdraw',
+          raw: parseUnits(amount, targetDecimals),
+          // The whole position: withdrawn in full, interest to the last unit included.
+          all: !isDeposit && !!params.max && Number(amount) >= Number(params.max),
+        });
+        tx.success(hash);
+        setStatus('done');
+      } catch (e) {
+        const raw = String((e as Error)?.message ?? e);
+        const pool = lendingPoolRevert(raw);
+        const msg = pool ? t(pool) : raw;
+        tx?.error(msg);
+        setErr(msg);
+        setStatus('error');
+      }
+      return;
+    }
     try {
       const acct = await getSigner();
       // Formatted, not the raw field: see the Trade screen's `payLeg`.
@@ -371,6 +460,8 @@ export function EarnActionScreen() {
       const pinned = isDeposit ? feeCoinForSpend(network, reserve.coin, targetSymbol) : null;
       const billCoin = pinned ?? feeCoin;
       const pinFee = !!pinned;
+      // Premium ticked over Confirm (a deposit): bought in the same transaction, in front of it.
+      if (isDeposit) premium.arm();
       const h = withdrawals.length
         ? await depositFromSources({
             account: acct,
@@ -383,6 +474,25 @@ export function EarnActionScreen() {
             stableCoin: billCoin,
             pinFee,
           })
+        : firstDeposit
+          ? (
+              await relayVaultMulticall({
+                account: acct,
+                vault,
+                network,
+                calls: [
+                  {abi: VAULT_DEFI_ABI, functionName: 'deposit', args: [protocol, targetAsset, parseUnits(FIRST_STAKE, targetDecimals)]},
+                  // All of it: the received stETH and the first stake with it.
+                  {
+                    abi: VAULT_DEFI_ABI,
+                    functionName: 'withdraw',
+                    args: [protocol, targetAsset, params.max && Number(amount) >= Number(params.max) ? maxUint256 : parseUnits(amount, targetDecimals)],
+                  },
+                ],
+                stableCoin: billCoin,
+                pinFee,
+              })
+            ).hash
         : offerStopAuto && stopAuto
           ? (
               await relayVaultMulticall({
@@ -408,6 +518,7 @@ export function EarnActionScreen() {
         stableCoin: billCoin,
         pinFee,
       });
+      premium.disarm();
       tx.success(h);
       /**
        * Ledger every move this transaction made, so "earned" has a principal to measure against:
@@ -431,6 +542,7 @@ export function EarnActionScreen() {
       });
       setStatus('done');
     } catch (e) {
+      premium.disarm();
       const raw = String((e as Error)?.message ?? e);
       // A lending-pool refusal from the wallet path, where nothing named it on the way here.
       const pool = lendingPoolRevert(raw);
@@ -496,7 +608,7 @@ export function EarnActionScreen() {
               */}
             {canPickSource ? (
               <Pressable style={styles.symPill} onPress={() => setPicker(true)} hitSlop={6}>
-                <TokenIcon symbol={targetSymbol} size={20} />
+                <TokenIcon symbol={targetSymbol} size={20} network={network} />
                 <Text style={styles.fieldSym}>{displaySymbol(targetSymbol)}</Text>
                 {/* Where it comes from, when not the free balance — as the order sheet's pay pill says. */}
                 {tickedPositions.length ? (
@@ -517,7 +629,7 @@ export function EarnActionScreen() {
               </Pressable>
             ) : (
               <View style={styles.symPill}>
-                <TokenIcon symbol={targetSymbol} size={20} />
+                <TokenIcon symbol={targetSymbol} size={20} network={network} />
                 <Text style={styles.fieldSym}>{displaySymbol(targetSymbol)}</Text>
               </View>
             )}
@@ -550,6 +662,11 @@ export function EarnActionScreen() {
         ) : null}
 
         {reserveNotice ? <Text style={styles.notice}>{t(reserveNotice)}</Text> : null}
+        {firstDeposit ? (
+          <Text style={styles.notice}>
+            {t(firstStakeShort ? 'mobile.earn.first_stake_short' : 'mobile.earn.first_stake', {amount: FIRST_STAKE})}
+          </Text>
+        ) : null}
 
         {status === 'error' && err ? <Text style={styles.err}>{err}</Text> : null}
 
@@ -557,7 +674,25 @@ export function EarnActionScreen() {
             Pinned to the bottom it floated a long way from the thing it confirms, and in a short
             sheet it collided with it. */}
         {/* A lock refuses a deposit; a withdrawal still goes through. */}
-        <ConfirmButton onPress={onSubmit} disabled={!canSubmit} gas={feeGas} style={styles.submit} locked={isDeposit && !depositGate.allowed} />
+        {walletOn ? (
+          <ConfirmButton onPress={onSubmit} disabled={!canSubmit} style={styles.submit} fee={walletFeeUsd != null} networkFeeUsd={walletFeeUsd ?? undefined} />
+        ) : (
+          <>
+            {/* Bitty's share of what it earns, last thing read before confirming: with the crown and the
+                full rate struck when premium is on, or bought with this deposit. */}
+            {isDeposit && fee.full > 0 ? (
+              <View style={styles.feeLine}>
+                {premium.crown ? <PremiumIcon inline={false} /> : <Text style={styles.feeLabel}>{t('mobile.trade.bitty_fee')}</Text>}
+                {/* The rate, then the crown that buys premium with this deposit. */}
+                <View style={styles.feeLead}>
+                  <EarnFeeRate style={styles.feeLabel} full={fee.full / 100} half={fee.premium / 100} halved={feeHalved} />
+                  {premium.element}
+                </View>
+              </View>
+            ) : null}
+            <ConfirmButton onPress={onSubmit} disabled={!canSubmit} gas={feeGas} style={styles.submit} locked={isDeposit && !depositGate.allowed} />
+          </>
+        )}
       </ScrollView>
       {/* Inside the form sheet, like the order form's own pickers: presented from outside it, a
           sheet opens behind the one being looked at. */}
@@ -571,7 +706,7 @@ export function EarnActionScreen() {
               <FundRow
                 key={k}
                 label={p ? `${displaySymbol(targetSymbol)} ${t(p.kind === 'supplied' ? 'vault.lending' : 'vault.yielding')}` : displaySymbol(targetSymbol)}
-                sub={p ? `${fmtNum(capOf(k))} ${displaySymbol(targetSymbol)} · ${p.protocolName}` : `${t('vault.balance')} · ${fmtNum(capOf(k))}`}
+                sub={p ? `${fmtNum(capOf(k))} ${displaySymbol(targetSymbol)} · ${p.protocolName}` : `${t('vault.balance')} · ${balanceReadFailed(bal.balances, targetSymbol) ? '—' : fmtNum(capOf(k))}`}
                 symbol={targetSymbol}
                 cap={capOf(k)}
                 on={!!fundOn[k]}
@@ -588,7 +723,9 @@ export function EarnActionScreen() {
             <FundRow
               inert
               label={`${displaySymbol(reserveCoin.symbol)} ${t('mobile.trade.fee_reserved')}`}
-              sub={`${fmtNum(reserveHeld(reserve.size, floor6(Number(balanceOfSymbol(bal.balances, reserveCoin.symbol) || 0))))} ${displaySymbol(reserveCoin.symbol)}`}
+              sub={`${balanceReadFailed(bal.balances, reserveCoin.symbol)
+                ? '—'
+                : fmtNum(reserveHeld(reserve.size, floor6(Number(balanceOfSymbol(bal.balances, reserveCoin.symbol) || 0))))} ${displaySymbol(reserveCoin.symbol)}`}
               symbol={reserveCoin.symbol}
               cap={0}
               on={false}
@@ -613,6 +750,9 @@ export function EarnActionScreen() {
 }
 
 const makeStyles = (c: Colors) => StyleSheet.create({
+    feeLine: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4, marginTop: 8},
+    feeLabel: {fontSize: 13, color: c.subtext},
+    feeLead: {flexDirection: 'row', alignItems: 'center'},
     stopAuto: {gap: 6, marginTop: 4},
     stopAutoRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12},
     stopAutoLabel: {color: c.text, fontSize: 15, fontWeight: '600', flex: 1},
@@ -634,7 +774,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   overText: {color: c.danger, fontSize: 12},
   sourceTag: {color: c.subtext, fontSize: 11, fontWeight: '600'},
   input: {
-    height: 44,
+    minHeight: 44,
     borderRadius: 10,
     backgroundColor: c.input,
     color: c.text,

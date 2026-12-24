@@ -1,19 +1,24 @@
-import {isTestnet, isTronNetwork, NATIVE, NETWORK_FEATURES} from '@/core/chain';
+import {useAssetShown, useService} from '@/core/services-store';
+import {isTronNetwork, NATIVE, NETWORK_FEATURES, type Network} from '@/core/chain';
+import {ReceiveDialog} from '@/components/ReceiveDialog';
+import {acrossServes} from '@/vault/bridge';
+import {FIT} from '@/core/text-scale';
 import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {ActivityIndicator, Alert, Animated, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {checkVaultUpgrade} from '@/vault/manage';
+import {appAheadOfVault} from '@/core/app-version';
+import {useVaultVersionRow} from '@/components/useVaultVersionRow';
+import {autoUpgradeVault, useAutoUpgradeVersion} from '@/core/auto-upgrade-store';
+import {ActivityIndicator, Alert, Animated, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useFocusEffect, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import Svg, {Circle, Line, Path} from 'react-native-svg';
 import type {RootStackParamList} from '@/App';
 import {MarketRow} from '@/components/MarketRow';
-import {ProtocolIcon} from '@/components/ProtocolIcon';
 import {TokenIcon} from '@/components/TokenIcon';
 import {HoldingRow, MASK} from '@/components/HoldingRow';
 import {Amount} from '@/components/Amount';
-import {ReceiveDialog} from '@/components/ReceiveDialog';
-import {ActivateBanner} from '@/components/ActivateBanner';
 import {Sheet} from '@/components/Sheet';
 import type {PieSlice} from '@/components/PortfolioPie';
 import {useNetwork, networkLabel} from '@/core/network-store';
@@ -22,26 +27,44 @@ import {useSyncFeeReserve} from '@/vault/stableCoinAsGas';
 import {useReorder} from '@/components/useReorder';
 import {useVaultPositions} from '@/vault/useVaultPositions';
 import {useFlows} from '@/vault/useFlows';
-import {earnedRaw} from '@/vault/flows';
+import {openAllDistribution, openDistribution} from '@/vault/distribution-store';
+import {useAllHoldings} from '@/vault/all-holdings';
+import {holdingRows, type HoldingData} from '@/vault/holding-rows';
+import {AssetNetworksSheet} from '@/components/AssetNetworksSheet';
+import {Leg, PositionLeg} from '@/components/AssetLeg';
+import {actOn, useMainNetworks, useShowsAll} from '@/core/network-view';
+import {useWatching, useWatchingOn} from '@/vault/watch-only';
+import {mergeAssets, mergeLegs} from '@/core/all-networks';
+import {warmChart} from '@/components/PriceChart';
+import {useWatchMarkets} from '@/vault/useWatchMarkets';
 import {usePriceFeed} from '@/vault/usePrices';
-import {getLidoUnstake, NO_UNSTAKE, type LidoUnstake} from '@/vault/lido';
+import {getLidoUnstake, NO_UNSTAKE, queuedStakeAdapter, queueUnits, type LidoUnstake} from '@/vault/lido';
 import {adapterByName, protocolDisplayName} from '@/core/protocols';
 import {useMarketStats, type MarketStat, type MarketStatMap} from '@/vault/useMarketStats';
 
-import {usdValue, fmtValue} from '@/core/prices';
-import {fmtNum, displaySymbol} from '@/core/format';
+import {fmtValue} from '@/core/prices';
+import {fmtNum, displaySymbol, shortAddress} from '@/core/format';
+import {CopyAddress} from '@/components/CopyAddress';
+import {useActiveAccount} from '@/core/account-mode';
+import {AccountSwitch} from '@/components/AccountSwitch';
 
-import {currentCatalog, useAssetCatalog, useCatalogSettled} from '@/core/asset-catalog';
-import {assetCategory, type AssetCategory} from '@/core/assets';
-import {isAssetsList, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
+import {currentCatalog, useAssetCatalog, useCatalogSettled, useCatalogVersion} from '@/core/asset-catalog';
+import {assetCategory} from '@/core/assets';
+import {assetId, isAssetsList, quietWhenEmpty, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
 import {getFlag, setFlag, getPref, setPref, HIDE_BALANCES, FEE_TIP_DISMISSED, feeTipSeenKey} from '@/core/prefs';
 import {GasIcon} from '@/components/GasIcon';
+import {useGuardLevel} from '@/vault/guard';
+import {useGuardSummary} from '@/vault/all-guards';
+import {GuardShield} from '@/components/GuardShield';
+import {useVaults} from '@/core/vault-store';
+import {useMultisigToSign} from '@/components/MultisigWaiting';
 import {useWatchDraft} from '@/core/watch-draft';
-import {balanceOfSymbol} from '@/vault/read';
 import {getPendingChanges} from '@/vault/risk';
-import {formatUnits} from 'viem';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
+
+/** How often the Overview re-reads prices while it is in view: the server holds each answer for a minute. */
+const PRICE_REFRESH_MS = 60_000;
 
 /** Eye (visible) / eye-off (hidden) toggle icon. */
 export function EyeIcon({off, color, size = 20}: {off: boolean; color: string; size?: number}) {
@@ -64,12 +87,29 @@ export function EyeIcon({off, color, size = 20}: {off: boolean; color: string; s
   );
 }
 
-/** Send (arrow out, up-right) / Receive (arrow in, down-left) / History (clock) / Pending (hourglass) action icons. */
-function ActionIcon({name, color, size = 22}: {name: 'send' | 'receive' | 'history' | 'pending'; color: string; size?: number}) {
+/** Payees (address book) / Bridge / Send / Receive / History (clock) / Pending (hourglass) action icons. */
+function ActionIcon({name, color, size = 22}: {name: 'payees' | 'bridge' | 'send' | 'receive' | 'history' | 'guard' | 'energy'; color: string; size?: number}) {
   const c = {stroke: color, strokeWidth: 2.2, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const};
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24">
-      {name === 'send' ? (
+      {name === 'payees' ? (
+        // The address book the vault pays from (lucide book-user).
+        <>
+          <Path d="M15 13a3 3 0 1 0-6 0" {...c} />
+          <Path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" {...c} />
+          <Circle cx={12} cy={8} r={2} {...c} />
+        </>
+      ) : name === 'bridge' ? (
+        // The mark the Bridge tab wore: one node linked out to others, money leaving for another network.
+        <>
+          <Path d="M5.931 6.936l1.275 4.249m5.607 5.609l4.251 1.275" {...c} />
+          <Path d="M11.683 12.317l5.759 -5.759" {...c} />
+          <Circle cx={5.5} cy={5.5} r={1.5} {...c} />
+          <Circle cx={18.5} cy={5.5} r={1.5} {...c} />
+          <Circle cx={18.5} cy={18.5} r={1.5} {...c} />
+          <Circle cx={8.5} cy={15.5} r={4.5} {...c} />
+        </>
+      ) : name === 'send' ? (
         // Out and away: the diagonal arrow wallets use for Send (lucide arrow-up-right).
         <>
           <Path d="M7 17L17 7" {...c} />
@@ -81,13 +121,15 @@ function ActionIcon({name, color, size = 22}: {name: 'send' | 'receive' | 'histo
           <Path d="M17 7L7 17" {...c} />
           <Path d="M16 17H7V8" {...c} />
         </>
-      ) : name === 'pending' ? (
-        // Pending: what is waiting out the timelock (lucide hourglass, as on the web).
+      ) : name === 'energy' ? (
+        // Energy: TRX staked for it (lucide zap).
+        <Path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" {...c} />
+      ) : name === 'guard' ? (
+        // Guard: the timelock, the two daily limits and what is waiting out the timelock (lucide
+        // shield-check; its level's colour once read, see GuardShield).
         <>
-          <Path d="M5 22h14" {...c} />
-          <Path d="M5 2h14" {...c} />
-          <Path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22" {...c} />
-          <Path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2" {...c} />
+          <Path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" {...c} />
+          <Path d="m9 12 2 2 4-4" {...c} />
         </>
       ) : (
         <>
@@ -114,39 +156,35 @@ const MASK_TOTAL = '••••••';
 /** The longest the Overview waits for every source before showing what it has. */
 const READY_TIMEOUT_MS = 12_000;
 
-type Row = {
-  symbol: string;
-  icon?: string;
-  address: string;
-  free: number;
-  yielding: number;
-  lending: number;
-  /** Each position behind the totals, with what it has earned, for the expanded row. */
-  legs: {protocol: string; kind: 'staked' | 'supplied' | 'unstaking'; amount: number; earned: number}[];
-  earned: number;
-  total: number;
-  usd: number | null;
-  price: number | null;
-  stable: boolean;
-  category: AssetCategory;
-};
+type Row = HoldingData;
+/** Where a position's Earn page is: its network put in front, then the page. */
+type EarnOf = (row: Row, leg: Row['legs'][number]) => {prepare: () => void; open: () => void} | null;
 
 /** The assets card for one category: its rows, or the loading / empty / error state. */
 function AssetList({
   rows,
+  network,
   loading,
   error,
+  showRowsOnError,
   hidden,
   onTrade,
+  onDetails,
+  earnOf,
   onReorder,
   onDragging,
   reorder,
   markets,
-  stats,
+  statOf,
 }: {
   rows: Row[];
+  /** The network of a row that names none of its own. */
+  network: Network;
+  /** Said above the rows, quietly. */
   loading: boolean;
   error: string | null;
+  /** A prior complete read or saved snapshot can stay visible beside the read error. */
+  showRowsOnError: boolean;
   /** The eye above the total is off: every figure that is the user's own is masked. */
   hidden: boolean;
   /**
@@ -157,8 +195,8 @@ function AssetList({
    * have the day's move at all: the figures were there, withheld because of how the list reads.
    */
   markets: boolean;
-  /** Price, day change and market cap by symbol, for the whole catalog — see {useMarketStats}. */
-  stats: MarketStatMap;
+  /** Day change and market cap of an asset — see {useMarketStats}. */
+  statOf: (symbol: string) => MarketStat | undefined;
   /**
    * Can these rows be picked up and dragged into a new order?
    *
@@ -169,6 +207,9 @@ function AssetList({
    */
   reorder: boolean;
   onTrade: (row: Row) => (() => void) | null;
+  /** See {AssetRow}. */
+  onDetails: (row: Row) => void;
+  earnOf: EarnOf;
   /** The new order, by symbol, once a drag settles. */
   onReorder: (symbols: string[]) => void;
   /** The parent stops scrolling while a row is in hand. */
@@ -177,6 +218,7 @@ function AssetList({
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const c = useColors();
+
 
   // Long press and drag to reorder — see {useReorder}.
   const drag = useReorder({
@@ -188,9 +230,8 @@ function AssetList({
 
   return (
     <View style={styles.listCard}>
-      {error ? (
-        <Text style={styles.err}>{error}</Text>
-      ) : loading ? (
+      {error ? <Text style={styles.err}>{error}</Text> : null}
+      {error && !showRowsOnError ? null : loading ? (
         <ActivityIndicator color={c.accent} style={{paddingVertical: 20}} />
       ) : rows.length === 0 ? (
         <Text style={styles.note}>{t('vault.no_assets')}</Text>
@@ -199,15 +240,17 @@ function AssetList({
           {rows.map((r, i) => {
             const props = drag.rowProps(i);
             return (
-              <Animated.View key={r.address} {...props} style={[drag.from === i && styles.lifted, props.style]}>
+              <Animated.View key={r.parts ? `all:${displaySymbol(r.symbol)}` : `${r.network ?? network}:${r.address}`} {...props} style={[drag.from === i && styles.lifted, props.style]}>
                 <AssetRow
                   row={r}
                   first={i === 0}
                   hidden={hidden}
                   onTrade={onTrade(r)}
+                  onDetails={onDetails}
+                  earnOf={earnOf}
                   onHold={drag.onHold(i)}
                   markets={markets}
-                  stat={stats.get(r.symbol)}
+                  stat={statOf(r.symbol)}
                 />
               </Animated.View>
             );
@@ -217,6 +260,7 @@ function AssetList({
     </View>
   );
 }
+
 
 /**
  * One asset: the name with the unit price under it, and at the right the balance (principal +
@@ -232,6 +276,8 @@ function AssetRow({
   first,
   hidden,
   onTrade,
+  onDetails,
+  earnOf,
   onHold,
   markets,
   stat,
@@ -242,6 +288,10 @@ function AssetRow({
   hidden: boolean;
   /** Null when this asset has nothing to trade against, which leaves the name inert. */
   onTrade: (() => void) | null;
+  /** Opens where an asset of every network is held and earns (AssetNetworksSheet). */
+  onDetails: (row: Row) => void;
+  /** The Earn page of one of its positions. */
+  earnOf: EarnOf;
   /** A long press picks the row up so it can be dragged to a new place in the list. Undefined on
    *  a list that sorts itself — see {AssetList}'s `reorder`. */
   onHold?: () => void;
@@ -260,7 +310,10 @@ function AssetRow({
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const [open, setOpen] = useState(false);
-  const splittable = row.legs.length > 0 && row.total > 0;
+  const afterClose = React.useRef<(() => void) | null>(null);
+  // What it earns in. With nothing there is nothing to break down: the amount is no target of its own.
+  const legs = useMemo(() => mergeLegs(row.legs, protocolDisplayName), [row.legs]);
+  const splittable = legs.length > 0 && (row.total == null || row.total > 0);
 
   if (markets)
     return (
@@ -282,7 +335,7 @@ function AssetRow({
         symbol={row.symbol}
         icon={row.icon}
         price={row.price}
-        change24h={stat?.change24h}
+        change24h={row.change24h ?? stat?.change24h}
         total={row.total}
         earned={row.earned}
         usd={row.usd}
@@ -290,7 +343,9 @@ function AssetRow({
         first={first}
         onPress={() => onTrade?.()}
         onLongPress={onHold}
-        onAmountPress={splittable ? () => setOpen((o) => !o) : undefined}
+        // A row of every network opens the sheet of its networks, the positions open, were it held on
+        // only one and earning nothing; one network's row, its own.
+        onAmountPress={row.parts ? ((row.total ?? 0) > 0 ? () => onDetails(row) : undefined) : splittable ? () => setOpen(true) : undefined}
       />
       {/* Where the total sits — free balance, then each position — in a sheet rather than opened
           under the row: the list keeps its shape, and the breakdown has room for its own lines. */}
@@ -300,13 +355,18 @@ function AssetRow({
         visible={open}
         title={displaySymbol(row.symbol)}
         onClose={() => setOpen(false)}
-        height={150 + (row.legs.length + 1) * 52}
+        onClosed={() => {
+          const then = afterClose.current;
+          afterClose.current = null;
+          then?.();
+        }}
+        height={150 + (legs.length + 1) * 52}
         right={
           <Text style={styles.legHeadAmt}>
-            {hidden ? MASK : <Amount v={fmt(row.total)} size={17} weight="700" />} {displaySymbol(row.symbol)}
+            {hidden ? MASK : row.total == null ? '—' : <Amount v={fmt(row.total)} size={17} weight="700" />} {displaySymbol(row.symbol)}
           </Text>
         }>
-        <View style={styles.legsSheet}>
+        <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={styles.legsSheet}>
           {/* Balance first: it is the part that can be spent without unwinding anything. Each
               position after it under its protocol's mark, so where the money sits is seen. */}
           <Leg
@@ -316,87 +376,33 @@ function AssetRow({
             symbol={row.symbol}
             hidden={hidden}
           />
-          {row.legs.map((leg, i) => (
-            <Leg
-              key={`${leg.protocol}-${leg.kind}-${i}`}
-              icon={<ProtocolIcon name={leg.protocol} size={28} />}
-              sub={protocolDisplayName(leg.protocol)}
-              label={t(leg.kind === 'staked' ? 'vault.yielding' : leg.kind === 'unstaking' ? 'vault.unstaking' : 'vault.lending')}
-              amount={leg.amount}
-              earned={leg.earned}
-              symbol={row.symbol}
-              hidden={hidden}
-            />
-          ))}
-        </View>
+          {legs.map((leg) => {
+            const earn = earnOf(row, leg);
+            return (
+              <PositionLeg
+                key={`${leg.protocol}-${leg.kind}`}
+                leg={leg}
+                symbol={row.symbol}
+                hidden={hidden}
+                onPress={
+                  earn
+                    ? () => {
+                        afterClose.current = earn.open;
+                        setOpen(false);
+                      }
+                    : undefined
+                }
+              />
+            );
+          })}
+        </ScrollView>
       </Sheet>
     </>
   );
 }
 
-/**
- * One line of the breakdown, indented to the asset name rather than to its icon.
- *
- * A position splits into what was put in and what it has made, the same way the row's total does
- * above it, so the green figure answers "which of these is actually earning, and how much".
- */
-function Leg({
-  label,
-  sub,
-  icon,
-  amount,
-  earned = 0,
-  symbol,
-  hidden,
-}: {
-  label: string;
-  /** The protocol holding this part, under the label. */
-  sub?: string;
-  icon: React.ReactNode;
-  amount: number;
-  earned?: number;
-  symbol: string;
-  hidden: boolean;
-}) {
-  const styles = useStyles(makeStyles);
-  const c = useColors();
-  return (
-    <View style={styles.legRow}>
-      {icon}
-      <View style={styles.legText}>
-        <Text style={styles.legLabel} numberOfLines={1}>
-          {label}
-        </Text>
-        {sub ? (
-          <Text style={styles.legSub} numberOfLines={1}>
-            {sub}
-          </Text>
-        ) : null}
-      </View>
-      <Text style={styles.legAmt}>
-        {hidden ? (
-          <>{MASK} </>
-        ) : earned > 0 ? (
-          <>
-            <Amount v={fmt(amount - earned)} size={15} weight="600" />{' '}
-            <Text style={styles.legEarned}>
-              + <Amount v={fmt(earned)} size={14} color={c.success} weight="600" />
-            </Text>{' '}
-          </>
-        ) : (
-          <>
-            <Amount v={fmt(amount)} size={15} weight="600" />{' '}
-          </>
-        )}
-        {displaySymbol(symbol)}
-      </Text>
-    </View>
-  );
-}
-
-
-/** Below this a position's earned is not shown, as on the Earn tab. */
-const MIN_EARNED_USD = 1;
+/** Upgrade cards closed since the app opened, by `${network}:${vault}:${version}`. */
+const UPGRADE_TIP_CLOSED = new Set<string>();
 
 export function VaultHomeScreen() {
   const headerHeight = useTransparentHeaderInset();
@@ -406,12 +412,68 @@ export function VaultHomeScreen() {
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const network = useNetwork((s) => s.network);
+  const account = useActiveAccount(network);
+  const walletOn = account.kind === 'wallet';
+  // Only watched on the network in front: nothing to send from it there.
+  const watching = useWatching(network);
+  // Labelled "Watch only" above: what it holds is all there is to show, none of this phone's own lists.
+  const everyNetwork = useMainNetworks();
+  const watched = useWatchingOn(useShowsAll() ? everyNetwork : [network], network);
+  // Every network at once (the header's choice): the total and every list are of all of them, while the
+  // actions stay with the network in front.
+  const showsAll = useShowsAll();
+  const all = useAllHoldings(showsAll);
+  /**
+   * The switch between the general and the smart wallet, animated: the top card turns over like a
+   * card flipped to its other side — the way the general wallet comes in from the right and the smart
+   * one from the left — and the page under it fades back in a beat behind. `swap` runs 1 -> 0 on a
+   * spring, so the card starts edge-on (nothing showing the old account) and settles with a small
+   * overshoot. Skipped on the first render: only a change of account is a switch.
+   */
+  const swap = React.useRef(new Animated.Value(0)).current;
+  const swapDir = React.useRef(new Animated.Value(1)).current;
+  const lastKind = React.useRef(account.kind);
+  useEffect(() => {
+    if (lastKind.current === account.kind) return;
+    lastKind.current = account.kind;
+    swapDir.setValue(account.kind === 'wallet' ? 1 : -1);
+    swap.setValue(1);
+    Animated.spring(swap, {toValue: 0, useNativeDriver: true, friction: 7, tension: 40}).start();
+  }, [account.kind, swap, swapDir]);
+  const flipStyle = {
+    transform: [
+      {perspective: 900},
+      {rotateY: Animated.multiply(swap, swapDir).interpolate({inputRange: [-1, 1], outputRange: ['-90deg', '90deg']})},
+      {scale: swap.interpolate({inputRange: [0, 1], outputRange: [1, 0.94], extrapolate: 'clamp'})},
+    ],
+  };
+  const fadeStyle = {
+    opacity: swap.interpolate({inputRange: [0, 0.6, 1], outputRange: [1, 0, 0], extrapolate: 'clamp'}),
+    transform: [{translateY: swap.interpolate({inputRange: [0, 1], outputRange: [0, 18], extrapolate: 'clamp'})}],
+  };
+  // The wallet's Receive sheet: its address as a QR, to copy or share.
+  const [receiveOpen, setReceiveOpen] = useState(false);
+  // Whether Receive is one of the action buttons; where it is not, the address opens the sheet.
+  const hasReceiveAction = walletOn && isTronNetwork(network);
   const bal = useVaultBalances(network);
-  const pos = useVaultPositions(bal.vault, network);
-  const flows = useFlows(bal.vault, network);
+  // What the page shows is read where the balances were (`readAt`); what it does goes to `bal.vault`.
+  const pos = useVaultPositions(bal.readAt, network);
+  const flows = useFlows(bal.readAt, network);
   // Queued changes, counted on the Pending action. Re-read on focus: one call, and a change queued
   // elsewhere (or by someone else holding the key) is exactly what this badge is for.
   const [pendingCount, setPendingCount] = useState(0);
+  // Bumped by a pull: the badges below read again with it.
+  const [badgeNonce, setBadgeNonce] = useState(0);
+  // Guard level 0 (no timelock): Guard gets a red dot, as Send does with no payees.
+  const frontLevel = useGuardLevel(bal.vault, network, badgeNonce);
+  // With every network on show, Guard's shield is the weakest one's and its count all of theirs, as the
+  // page it opens lists them; the network in front's until the server has answered.
+  const guards = useGuardSummary(all.accounts, showsAll && !walletOn, badgeNonce);
+  const guardLevel = guards?.weakest ?? frontLevel;
+  const guardCount = guards?.waiting ?? pendingCount;
+  // A multisig vault: requests waiting on this phone's signature, counted on Transactions.
+  const activeRef = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex));
+  const toSign = useMultisigToSign(activeRef, network, badgeNonce);
   useFocusEffect(
     useCallback(() => {
       if (bal.vault) getPendingChanges(bal.vault, network).then((p) => setPendingCount(p.length));
@@ -433,9 +495,13 @@ export function VaultHomeScreen() {
     setFlag(HIDE_BALANCES, next);
     setHidden(next);
   };
-  const [receiveOpen, setReceiveOpen] = useState(false);
 
   const catalog = useAssetCatalog(network);
+  const bridgeOn = useService('bridge');
+  const tradeOn = useService('trade');
+  const earnOn = useService('earn');
+  const assetShown = useAssetShown();
+  const stocksOn = useService('stocks');
   // The keeper sweeps auto-yield around this vault's fee float; this tab is up whenever the app is.
   useSyncFeeReserve(network, bal.vault, bal.balances, catalog);
   // Priced from the catalog the rows actually render, so an asset that exists only in the live
@@ -443,6 +509,38 @@ export function VaultHomeScreen() {
   const catalogSymbols = useMemo(() => catalog.map((a) => a.symbol), [catalog]);
   const [priceNonce, setPriceNonce] = useState(0);
   const {prices, loaded: pricesLoaded} = usePriceFeed(network, priceNonce, catalogSymbols);
+  /**
+   * Prices keep moving after the first load, and this tab mounts at launch and stays up — so read
+   * once, they went on showing launch-time prices until a pull. They are re-read every minute while
+   * the tab is in view and the app in front, and on coming back to either once a minute has passed.
+   * Nothing shows a loading state for it: the rows and the total just take the new prices.
+   */
+  const pricesAt = React.useRef(Date.now());
+  const pricesInView = React.useRef(false);
+  const refreshPrices = useCallback((force = false) => {
+    if (!force && Date.now() - pricesAt.current < PRICE_REFRESH_MS) return;
+    pricesAt.current = Date.now();
+    setPriceNonce((n) => n + 1);
+  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      pricesInView.current = true;
+      refreshPrices();
+      const timer = setInterval(() => {
+        if (AppState.currentState === 'active') refreshPrices();
+      }, PRICE_REFRESH_MS);
+      return () => {
+        pricesInView.current = false;
+        clearInterval(timer);
+      };
+    }, [refreshPrices]),
+  );
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active' && pricesInView.current) refreshPrices();
+    });
+    return () => sub.remove();
+  }, [refreshPrices]);
   const catalogSettled = useCatalogSettled(network);
   /**
    * ETH withdrawn from Lido and still in its queue (or finalized and not yet claimed).
@@ -452,20 +550,23 @@ export function VaultHomeScreen() {
    * back on the claim. Read from the chain, as the web does, and counted into WETH, which is what
    * the claim pays back. `unstakeFor` says which vault the figure is for, so a switch waits again.
    */
-  const lidoAdapter = adapterByName(network, 'Lido');
+  // Lido's queue, or on Tron TRON Stake's unstake: the same shape, paid back in the wrapped coin.
+  const queued = queuedStakeAdapter(network);
+  const lidoAdapter = queued?.protocol ?? null;
+  const queuedName = queued?.name ?? 'Lido';
   const [unstake, setUnstake] = useState<{key: string; v: LidoUnstake} | null>(null);
   React.useEffect(() => {
-    const key = bal.vault ? `${network}:${bal.vault.toLowerCase()}` : '';
-    if (!bal.vault) return;
+    const key = bal.readAt ? `${network}:${bal.readAt.toLowerCase()}` : '';
+    if (!bal.readAt) return;
     if (!lidoAdapter) return setUnstake({key, v: NO_UNSTAKE});
     let live = true;
-    getLidoUnstake(bal.vault, lidoAdapter, network)
+    getLidoUnstake(bal.readAt, lidoAdapter, network)
       .then((v) => live && setUnstake({key, v}))
       .catch(() => live && setUnstake((u) => (u?.key === key ? u : {key, v: NO_UNSTAKE})));
     return () => {
       live = false;
     };
-  }, [bal.vault, network, lidoAdapter, pos.positions, priceNonce]);
+  }, [bal.readAt, network, lidoAdapter, pos.positions, priceNonce]);
   /**
    * Every figure the total is made of has arrived: the live catalog (which decides which tokens are
    * read), the balances read against it, the Earn positions, and prices for all of it.
@@ -479,9 +580,9 @@ export function VaultHomeScreen() {
    * source that never answers releases the latch after {READY_TIMEOUT_MS}, so a slow request costs
    * a few seconds of spinner, never an empty screen.
    */
-  const readyKey = bal.vault ? `${network}:${bal.vault.toLowerCase()}` : '';
+  const readyKey = bal.readAt ? `${network}:${bal.readAt.toLowerCase()}` : '';
   const settledNow =
-    !!bal.vault &&
+    !!bal.readAt &&
     catalogSettled &&
     ((bal.current && !!bal.balances) || !!bal.error) &&
     pos.loaded &&
@@ -513,12 +614,9 @@ export function VaultHomeScreen() {
    * after a network switch, and seeding in between gave Arbitrum the previous network's stocks.
    */
   const seedStocks = useFavorites((s) => s.seedStocks);
-  const repairStocks = useFavorites((s) => s.repairStocks);
-  const listsHere = useFavorites((s) => s.lists[network]);
+  const savedLists = useFavorites((s) => s.lists);
   React.useEffect(() => {
     const here = currentCatalog(network);
-    // Only against the answered catalog: before it, a stock only the server lists would look foreign.
-    if (catalogSettled) repairStocks(network, new Set(here.map((a) => a.symbol)));
     const ranked = here
       .filter((a) => assetCategory(a.category) === 'stock')
       .map((a) => ({symbol: a.symbol, cap: marketStats.get(a.symbol)?.marketCap ?? null}))
@@ -526,57 +624,23 @@ export function VaultHomeScreen() {
       .sort((x, y) => y.cap - x.cap)
       .slice(0, 7)
       .map((x) => x.symbol);
-    if (ranked.length) seedStocks(network, ranked);
+    if (ranked.length && stocksOn) seedStocks(network, ranked);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [network, catalog, catalogSettled, marketStats, listsHere]);
-  const unstakeKey = bal.vault ? `${network}:${bal.vault.toLowerCase()}` : '';
-  const rowsLive = useMemo<Row[]>(() => {
-    // Stablecoins lead the list, then the rest in catalog order.
-    const assets = [...catalog].sort((x, y) => Number(y.kind === 'stable') - Number(x.kind === 'stable'));
-    return assets.map((a) => {
-      const free = Number(bal.balances ? balanceOfSymbol(bal.balances, a.symbol) : '0');
-      const yielding = pos.positions
-        .filter((p) => p.kind === 'staked' && p.symbol === a.symbol)
-        .reduce((s, p) => s + Number(p.formatted), 0);
-      const lending = pos.positions
-        .filter((p) => p.kind === 'supplied' && p.symbol === a.symbol)
-        .reduce((s, p) => s + Number(p.formatted), 0);
-      /**
-       * Earned on one position, by the Earn tab's rule: only on a position still worth more than a
-       * dollar. A withdrawal leaves dust behind, and its lifetime earned beside it outweighed the
-       * dust itself — the row then read as a negative principal plus earned. Unpriced shows nothing.
-       */
-      const earnedOn = (p: (typeof pos.positions)[number]): number => {
-        if (!flows.flows) return 0;
-        const amount = Number(p.formatted);
-        const value = a.kind === 'stable' ? amount : usdValue(amount, a.symbol, prices);
-        if (value == null || value <= MIN_EARNED_USD) return 0;
-        const raw = earnedRaw(p, flows.flows);
-        const earned = raw != null ? Number(formatUnits(raw, p.decimals)) : 0;
-        return earned < amount ? earned : 0;
-      };
-      const legs = pos.positions
-        .filter((p) => p.symbol === a.symbol && Number(p.formatted) > 0)
-        .map((p): Row['legs'][number] => ({
-          protocol: p.protocolName,
-          kind: p.kind as 'staked' | 'supplied',
-          amount: Number(p.formatted),
-          earned: earnedOn(p),
-        }))
-        // Yielding above lending, always, rather than whatever order the positions arrived in.
-        .sort((x, y) => Number(x.kind === 'supplied') - Number(y.kind === 'supplied'));
-      // Lido's queue pays back in WETH: count it there, as a leg of its own.
-      const queued =
-        a.symbol === 'WETH' && unstake && unstake.key === unstakeKey
-          ? Number(formatUnits(unstake.v.unstaking + unstake.v.claimable, 18))
-          : 0;
-      if (queued > 0) legs.push({protocol: 'Lido', kind: 'unstaking', amount: queued, earned: 0});
-      // Earnings accrued on this asset's yield/lend positions: what its legs show, summed.
-      const earned = legs.reduce((s, l) => s + l.earned, 0);
-      const total = free + yielding + lending + queued;
-      return {legs, symbol: a.symbol, icon: a.icon, address: a.address, free, yielding, lending, earned, total, usd: usdValue(total, a.symbol, prices), price: usdValue(1, a.symbol, prices), stable: a.kind === 'stable', category: assetCategory(a.category)};
-    });
-  }, [catalog, bal.balances, pos.positions, flows.flows, network, prices, unstake, unstakeKey]);
+  }, [network, catalog, catalogSettled, marketStats, savedLists, stocksOn]);
+  const unstakeKey = bal.readAt ? `${network}:${bal.readAt.toLowerCase()}` : '';
+  const rowsLive = useMemo<Row[]>(
+    () =>
+      holdingRows({
+        network,
+        catalog,
+        balances: bal.balances,
+        positions: pos.positions,
+        flows: flows.flows,
+        prices,
+        queued: unstake && unstake.key === unstakeKey ? {amount: unstake.v.unstaking + unstake.v.claimable, decimals: queueUnits(network), name: queuedName} : null,
+      }),
+    [catalog, bal.balances, pos.positions, flows.flows, network, prices, unstake, unstakeKey, queuedName],
+  );
 
   /**
    * The last complete Overview of this vault, shown at once while the fresh one loads.
@@ -597,22 +661,27 @@ export function VaultHomeScreen() {
     }
   }, [snapKey]);
   React.useEffect(() => {
-    if (!ready || !snapKey) return;
+    // The readiness latch also opens on timeout or a balance/position read error. Do not cache those rows.
+    if (!ready || !settledNow || !bal.current || !bal.balances || bal.balances.failedTokens.length || bal.loading || bal.error || pos.loading || pos.error || !snapKey) return;
     try {
       setPref(snapKey, JSON.stringify(rowsLive));
     } catch {
       // Storage unavailable: the next launch simply waits, as it did before.
     }
-  }, [ready, snapKey, rowsLive]);
-  const showingSnapshot = !ready && !!snapshot;
-  const rows = ready || !snapshot ? rowsLive : snapshot;
+  }, [ready, settledNow, bal.current, bal.balances, bal.loading, bal.error, pos.loading, pos.error, snapKey, rowsLive]);
+  const showingSnapshot = (!ready || (!!bal.error && !bal.balances)) && !!snapshot;
+  const rows = showingSnapshot && snapshot ? snapshot : rowsLive;
+  const balanceNotice = bal.error || bal.balances?.failedTokens.length
+    ? t('mobile.home.balances_incomplete')
+    : null;
+  const totalKnown = showingSnapshot || (bal.current && !!bal.balances && bal.balances.failedTokens.length === 0);
 
   /**
    * Tapping an asset's name opens Trade on a pair for it.
    *
    * The quote is a stable coin the vault actually HOLDS, because a pair the user cannot fund is a
-   * dead end: with USDT and no USDC, the pair is ASSET/USDT. Dollars are interchangeable enough
-   * that USDC wins when both are funded, and it is the fallback when neither is.
+   * dead end. USDT wins whenever the vault holds it, then USDC; USDC is the fallback when the
+   * vault holds no stable coin.
    *
    * A stable coin trades against another stable coin, so USDC opens as USDC/USDT. On a network
    * with only one, there is no second side and the name does nothing rather than opening a pair
@@ -621,22 +690,156 @@ export function VaultHomeScreen() {
    * The destination is the Trade screen PUSHED over the Overview, the same component the tab
    * renders, so the Trade tab keeps whatever pair the user last left it on.
    */
-  const tradeFor = useCallback(
-    (row: Row): (() => void) | null => {
-      // No protocol, no market to trade on (Tron Nile): the row offers no trade.
-      if (!NETWORK_FEATURES[network].defi) return null;
-      const held = (sym: string) => (rows.find((r) => r.symbol === sym)?.total ?? 0) > 0;
-      const options = catalog.filter((a) => a.kind === 'stable').map((a) => a.symbol).filter((s) => s !== row.symbol);
+  const tradeTarget = useCallback(
+    (row: Row): {prepare: () => void; open: () => void} | null => {
+      // No protocol, no market to trade on (Tron Nile): the row offers no trade. Nor with Trade
+      // switched off in Settings › Services.
+      if (!tradeOn || !NETWORK_FEATURES[row.network ?? network].defi) return null;
+      // Spendable only: USDT all in Yielding or Lending, none free, opened a pair with Max 0 and
+      // nothing to buy with. The total counts those positions; the quote needs coins in the vault.
+      const on = row.network ?? network;
+      const there = on === network ? rows : (all.slotOf(on) ?? []);
+      const held = (sym: string) => (there.find((r) => r.symbol === sym)?.free ?? 0) > 0;
+      const options = (on === network ? catalog : currentCatalog(on)).filter((a) => a.kind === 'stable').map((a) => a.symbol).filter((s) => s !== row.symbol);
       const quote =
+        options.find((s) => s === 'USDT' && held(s)) ??
         options.find((s) => s === 'USDC' && held(s)) ??
         options.find(held) ??
         options.find((s) => s === 'USDC') ??
         options[0];
       if (!quote) return null;
       // Pushed, not a tab switch: it is a detour into one pair, with a back button out of it.
-      return () => nav.navigate('TradePair', {base: row.symbol, quote});
+      return {
+        prepare: () => {
+          if (on !== network) actOn(on);
+        },
+        open: () => nav.navigate('TradePair', {base: row.symbol, quote}),
+      };
     },
-    [rows, catalog, nav, network],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, catalog, nav, network, tradeOn, all.rows],
+  );
+  /** A position's own Earn page, on its network; null with Earn switched off in Settings › Services. */
+  const earnTarget: EarnOf = useCallback(
+    (row, leg) => {
+      const on = row.network ?? network;
+      const protocol = earnOn ? adapterByName(on, leg.protocol) : null;
+      if (!protocol) return null;
+      return {
+        prepare: () => {
+          if (on !== network) actOn(on);
+        },
+        open: () => nav.navigate('EarnDetail', {protocol, asset: row.address, symbol: row.symbol, name: leg.protocol, lend: leg.kind === 'supplied'}),
+      };
+    },
+    [nav, network, earnOn],
+  );
+  const tradeFor = useCallback(
+    (row: Row): (() => void) | null => {
+      const target = tradeTarget(row);
+      return (
+        target &&
+        (() => {
+          target.prepare();
+          target.open();
+        })
+      );
+    },
+    [tradeTarget],
+  );
+  // One row an asset, however many networks it is on. A coin and its wrapped form are one, as named.
+  const merged = useMemo(() => mergeAssets(all.rows, (r) => `${r.category}|${displaySymbol(r.symbol)}`), [all.rows]);
+  /**
+   * Every asset of every network as one row each, for the watch lists: held or not, with each network
+   * that has it behind it, so tapping one asks where to trade it. Its price and market figures are the
+   * network in front's, or for an asset not there, those of the first network that has it.
+   */
+  const mainNetworks = useMainNetworks().join(',');
+  const catalogVersion = useCatalogVersion();
+  const anyRows = useMemo<(Row & {network: Network; parts: Row[]})[]>(() => {
+    if (!showsAll) return [];
+    const flat = (mainNetworks ? (mainNetworks.split(',') as Network[]) : []).flatMap((n) => {
+      const have = new Map((all.slotOf(n) ?? []).map((r) => [r.symbol, r]));
+      return currentCatalog(n).map((a): Row & {network: Network} => ({
+        ...(have.get(a.symbol) ?? {
+          symbol: a.symbol,
+          address: a.address,
+          free: null,
+          yielding: 0,
+          lending: 0,
+          legs: [],
+          earned: 0,
+          total: null,
+          usd: null,
+          price: null,
+          stable: a.kind === 'stable',
+          category: assetCategory(a.category),
+        }),
+        icon: a.icon,
+        network: n,
+      }));
+    });
+    return mergeAssets(flat, (r) => assetId(r.symbol)) as (Row & {network: Network; parts: Row[]})[];
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the version stands for the catalogs
+  }, [showsAll, mainNetworks, catalogVersion, all.rows]);
+  const inFrontBy = useMemo(() => new Map(catalog.map((a) => [assetId(a.symbol), a.symbol])), [catalog]);
+  const listed = useMemo(() => new Set(savedLists.filter((l) => !isAssetsList(l.id)).flatMap((l) => l.symbols.map(assetId))), [savedLists]);
+  const elsewhere = new Map(
+    anyRows
+      .filter((r) => listed.has(assetId(r.symbol)) && !inFrontBy.has(assetId(r.symbol)))
+      .map((r) => {
+        // The same network whatever is held where, so the figures do not move with a balance.
+        const p = [...r.parts].sort((a, b) => mainNetworks.indexOf(a.network!) - mainNetworks.indexOf(b.network!))[0];
+        return [assetId(r.symbol), `${p.network}:${p.symbol}`] as const;
+      }),
+  );
+  const markets = useWatchMarkets([...elsewhere.values()], priceNonce);
+  const marketOf = (symbol: string) => markets.get(elsewhere.get(assetId(symbol)) ?? '');
+  const statOf = (symbol: string): MarketStat | undefined => marketStats.get(inFrontBy.get(assetId(symbol)) ?? symbol) ?? marketOf(symbol);
+  const everyRow = anyRows.map((r) => ({...r, price: prices.get(inFrontBy.get(assetId(r.symbol)) ?? '') ?? marketOf(r.symbol)?.price ?? r.price}));
+
+  /** The charts behind the largest holdings, fetched ahead so their Trade pages open drawn. Two at a time. */
+  const toWarm = (showsAll ? merged : (rows as (Row & {parts?: Row[]})[]))
+    .filter((r) => (r.total ?? 0) > 0)
+    .sort((a, b) => (b.usd ?? 0) - (a.usd ?? 0))
+    .slice(0, 8)
+    .map((r) => `${r.parts?.[0]?.network ?? r.network ?? network}:${r.symbol}`)
+    .join(',');
+  useEffect(() => {
+    if (!toWarm || !tradeOn) return;
+    const queue = toWarm.split(',');
+    let live = true;
+    const next = async (): Promise<void> => {
+      const [on, symbol] = queue.shift()?.split(':') ?? [];
+      if (!live || !on || !symbol) return;
+      await warmChart(on, symbol);
+      return next();
+    };
+    void next();
+    void next();
+    return () => {
+      live = false;
+    };
+  }, [toWarm, tradeOn]);
+  /** An asset on several networks opens on one of them: which, asked first. */
+  const [tradeOnWhich, setTradeOnWhich] = useState<Row | null>(null);
+  // Apart from the row, which stays until the sheet has left: its list would empty on the way out.
+  const [whichOpen, setWhichOpen] = useState(false);
+  const openAfter = React.useRef<(() => void) | null>(null);
+  const [whichDetailed, setWhichDetailed] = useState(false);
+  const openNetworks = useCallback((row: Row, detailed = false) => {
+    setWhichDetailed(detailed);
+    row.parts?.forEach((p) => p.network && void warmChart(p.network, p.symbol));
+    setTradeOnWhich(row);
+    setWhichOpen(true);
+  }, []);
+  const openDetails = useCallback((row: Row) => openNetworks(row, true), [openNetworks]);
+  const tradeRow = useCallback(
+    (row: Row): (() => void) | null => {
+      const open = (row.parts ?? [row]).map(tradeFor).filter((f) => f != null);
+      return open.length > 1 ? () => openNetworks(row) : (open[0] ?? null);
+    },
+    [tradeFor, openNetworks],
   );
 
 
@@ -652,20 +855,42 @@ export function VaultHomeScreen() {
    * The stablecoins, BTC and ETH are seeded starred, so they show even at zero.
    */
   /**
-   * Every watch list on this network, and the orders for all of them.
+   * Every watch list, and the orders for all of them.
    *
    * The pager renders one page per list, so the per-list hooks (`useAssetOrder`, `useFavoriteSet`)
    * cannot be used here: a hook called once per list changes its call count the moment a list is
    * added or deleted, which React will not have. Reading the whole `order` map once and building a
    * sorter per list from it keeps the hook count fixed whatever the user does.
    */
-  const watch = useWatchLists(network);
+  const watch = useWatchLists();
   const beginDraft = useWatchDraft((s2) => s2.begin);
   const orders = useFavorites((s) => s.order);
   const saveOrder = useFavorites((s) => s.setOrder);
-  /** Where this list's rows were dragged to, by symbol. Empty until the user has moved one. */
+  /**
+   * A drag saves the order of the rows on screen. Rows hidden by Settings › Services, or of assets
+   * the network in front does not have, are still on
+   * the list, so they go back in where they were — after the row that preceded them — rather than
+   * being dropped from the saved order, which would undo the whole arrangement once they reappear.
+   */
+  const withHidden = (listId: string, visible: string[]): string[] => {
+    const list = watch.lists.find((l) => l.id === listId);
+    if (!list) return visible;
+    const out = visible.map(assetId);
+    const ids = list.symbols.map(assetId);
+    const hidden = ids.filter((id) => !out.includes(id));
+    if (!hidden.length) return out;
+    const prev = (orders[listId] ?? []).map(assetId);
+    const seq = [...prev.filter((id) => ids.includes(id)), ...ids.filter((id) => !prev.includes(id))];
+    for (const h of hidden) {
+      let at = -1;
+      for (let j = seq.indexOf(h) - 1; j >= 0 && at < 0; j--) at = out.indexOf(seq[j]);
+      out.splice(at + 1, 0, h);
+    }
+    return out;
+  };
+  /** Where this list's rows were dragged to, by asset. Empty until the user has moved one. */
   const rankFor = (listId: string) =>
-    new Map((orders[`${network}:${listId}`] ?? []).map((sym, i) => [sym, i]));
+    new Map((orders[listId] ?? []).map((sym, i) => [assetId(sym), i]));
   /**
    * How a watch list is arranged: BIGGEST MARKET CAP first, unless the user has hand-arranged the
    * whole list.
@@ -687,17 +912,17 @@ export function VaultHomeScreen() {
    */
   /** How big the market thinks this asset is. Zero for one the catalog has no figure for, which
    *  sorts it last wherever the cap is the tie-break. */
-  const capOf = (symbol: string) => marketStats.get(symbol)?.marketCap ?? 0;
+  const capOf = (symbol: string) => statOf(symbol)?.marketCap ?? 0;
   const sortFor = (listId: string) => {
     const rank = rankFor(listId);
     return <T extends {symbol: string}>(items: T[]): T[] => {
       // Honour a hand order only while it still names every row — otherwise a new addition has no
       // place in it and the list sorts by cap, so the new row lands in its market-cap position.
-      const handArranged = items.length > 0 && items.every((it) => rank.has(it.symbol));
+      const handArranged = items.length > 0 && items.every((it) => rank.has(assetId(it.symbol)));
       return [...items].sort((a, b) => {
         if (handArranged) {
-          const ra = rank.get(a.symbol) ?? Infinity;
-          const rb = rank.get(b.symbol) ?? Infinity;
+          const ra = rank.get(assetId(a.symbol)) ?? Infinity;
+          const rb = rank.get(assetId(b.symbol)) ?? Infinity;
           if (ra !== rb) return ra < rb ? -1 : 1;
         }
         return capOf(b.symbol) - capOf(a.symbol);
@@ -744,12 +969,34 @@ export function VaultHomeScreen() {
    * funded. TRX shows again the moment the vault holds any.
    */
   const hideEmptyNative = (r: Row) => isTronNetwork(network) && r.symbol === NATIVE[network].wrapped && r.total === 0;
+  /**
+   * Empty rows Assets leaves off by default ({quietWhenEmpty}) — unless the owner ticked them in the
+   * editor, which is a request to see them. Held, they show as always.
+   */
+  const hideEmptyDefault = (r: Row, picked: Set<string>) => r.total === 0 && quietWhenEmpty(r.symbol, walletOn) && !picked.has(assetId(r.symbol));
+  /**
+   * Tron has no watch lists: Assets only, and only its two assets, TRX and USDT. The wallet shows
+   * both even when empty; the vault keeps leaving an empty TRX off ({hideEmptyNative}).
+   */
+  const tron = isTronNetwork(network);
+  const tronAsset = (r: Row) => r.symbol === NATIVE[network].wrapped || r.symbol === 'USDT';
   const rowsForList = (listId: string): Row[] => {
     const held = isAssetsList(listId);
-    const starred = new Set(watch.lists.find((l) => l.id === listId)?.symbols ?? []);
-    const visible = held
-      ? rows.filter((r) => (starred.has(r.symbol) && !hideEmptyNative(r)) || r.total > 0)
-      : rows.filter((r) => starred.has(r.symbol));
+    const list = watch.lists.find((l) => l.id === listId);
+    const starred = new Set((list?.symbols ?? []).map(assetId));
+    const picked = new Set((list?.picked ?? []).map(assetId));
+    // With every network on show, a list of the user's own is of all of them.
+    const from: Row[] = showsAll && !held ? everyRow : rows;
+    // Settings › Services: crypto or stock assets switched off are left off every list — unless the
+    // account holds some. A balance is never hidden by a display switch, and the total counts all.
+    const visible = (tron
+      ? rows.filter((r) => tronAsset(r) && (walletOn || !hideEmptyNative(r) || (r.total ?? 0) > 0))
+      : watched
+      ? rows.filter((r) => (r.total ?? 0) > 0)
+      : held
+        ? rows.filter((r) => (starred.has(assetId(r.symbol)) && !hideEmptyNative(r) && !hideEmptyDefault(r, picked)) || (r.total ?? 0) > 0)
+        : from.filter((r) => starred.has(assetId(r.symbol)))
+    ).filter((r) => assetShown(r) || (r.total ?? 0) > 0);
     // A list of the user's own keeps the order they dragged it into: they chose what is on it,
     // so they choose the sequence, and it shows no balance to sort by anyway.
     if (!held) return sortFor(listId)(visible);
@@ -806,6 +1053,7 @@ export function VaultHomeScreen() {
   }, [rows]);
 
 
+
   /**
    * The "no ETH needed" announcement, at the top of an EMPTY vault.
    *
@@ -822,8 +1070,62 @@ export function VaultHomeScreen() {
   const [feeTipSeenTick, setFeeTipSeenTick] = useState(0);
   const feeTipKey = bal.vault ? feeTipSeenKey(network, bal.vault) : null;
   const feeTipSeen = useMemo(() => (feeTipKey ? getFlag(feeTipKey) : false), [feeTipKey, feeTipSeenTick]);
-  const vaultEmpty = ready && !bal.error && !!bal.vault && distribution.held.length === 0;
-  const showFeeTip = vaultEmpty && !feeTipNever && !feeTipSeen;
+  const vaultEmpty = ready && totalKnown && !bal.error && !!bal.vault && distribution.held.length === 0;
+  const allEmpty = !showsAll || (all.ready && all.missing.length === 0 && all.rows.length === 0);
+  const showFeeTip = !watched && vaultEmpty && allEmpty && !feeTipNever && !feeTipSeen;
+
+  /**
+   * "Upgrade your smart wallet", at the top: the server offers a newer release this app runs, and
+   * the app is a minor release ahead of the smart wallet (app 1.3.x on 1.2.x; not 1.2.1 on 1.2.0).
+   *
+   * An app update reaches the phone on its own; the smart wallet stays on the release it was created
+   * or last upgraded on until its owner signs an upgrade. Each release the app is built for adds what
+   * the smart wallet can do, and on an older one those parts are off or refused — so the Overview
+   * says so where it is seen first, and a tap upgrades it after a confirmation. Only with Auto upgrade off. ✕ hides it until the app is
+   * next opened; it is back while the smart wallet is still behind.
+   */
+  // Tagged with the network and smart wallet it was read for: a switch shows nothing until the new
+  // one answers, rather than the last network's card.
+  // Tapped, the card upgrades in place: the same confirmation (version jump, what is new, fee, Face
+  // ID) and relayed upgrade as Settings › Smart contracts, without going there.
+  const upgradeRow = useVaultVersionRow();
+  const [upgradeDue, setUpgradeDue] = useState<{key: string; from: string | null; to: string | null} | null>(null);
+  const upgradeKey = bal.vault ? `${network}:${bal.vault.toLowerCase()}` : null;
+  useFocusEffect(
+    useCallback(() => {
+      if (walletOn || !bal.vault) {
+        setUpgradeDue(null);
+        return;
+      }
+      let live = true;
+      const key = `${network}:${bal.vault.toLowerCase()}`;
+      checkVaultUpgrade(bal.vault, network)
+        .then((u) => {
+          if (!live) return;
+          // No implementation read: the chain did not answer (or the smart wallet is not activated).
+          // Keep what was known for this one, so a failed read does not take the card away.
+          if (!u.current) return setUpgradeDue((cur) => (cur?.key === key ? cur : null));
+          const due = !!u.latest && !!u.latestVersion && !!u.currentVersion && appAheadOfVault(u.currentVersion);
+          setUpgradeDue({key, from: u.currentVersion, to: due ? u.latestVersion : null});
+        })
+        .catch(() => {});
+      return () => {
+        live = false;
+      };
+      // Read again when an upgrade from the card lands, so the card goes.
+    }, [walletOn, bal.vault, network, badgeNonce, upgradeRow.confirming]),
+  );
+  const [upgradeClosedTick, setUpgradeClosedTick] = useState(0);
+  // With Auto upgrade on (the default) the next write carries the upgrade in front of it
+  // (vault/auto-upgrade), so there is nothing to ask: only a smart wallet set to upgrade by hand.
+  useAutoUpgradeVersion((s) => s.v);
+  const autoOn = !!bal.vault && autoUpgradeVault(network, bal.vault);
+  const showUpgrade =
+    !watching && !autoOn && !!upgradeDue?.to && upgradeDue.key === upgradeKey && !UPGRADE_TIP_CLOSED.has(`${upgradeKey}:${upgradeDue.to}`);
+  const closeUpgrade = () => {
+    if (upgradeKey && upgradeDue?.to) UPGRADE_TIP_CLOSED.add(`${upgradeKey}:${upgradeDue.to}`);
+    setUpgradeClosedTick(upgradeClosedTick + 1);
+  };
   const closeFeeTip = () =>
     Alert.alert(t('mobile.home.fee_tip_close_title'), undefined, [
       {
@@ -843,10 +1145,14 @@ export function VaultHomeScreen() {
     ]);
 
   // The pull spinner belongs to a pull only, never to the first load.
-  const anyLoading = bal.loading || pos.loading;
+  const anyLoading = bal.loading || pos.loading || (showsAll && all.loading);
   const [pulled, setPulled] = useState(false);
   const refreshing = pulled && anyLoading;
   const onRefresh = useCallback(() => {
+    if (showsAll && all.accounts.length) {
+      setPulled(true);
+      all.refresh();
+    }
     // Same guard as the Earn tab: with no vault the hooks start no load, `anyLoading` never moves,
     // and the flag would stay armed to put a spinner on whatever load came next.
     if (!bal.vault) return;
@@ -854,10 +1160,14 @@ export function VaultHomeScreen() {
     bal.refresh();
     pos.refresh();
     flows.refresh();
+    // The action badges too: Timelock's count, Transactions' to-sign count and Send's payee dot
+    // were read only when the page came into view, so a pull left them stale.
+    getPendingChanges(bal.vault, network).then((p) => setPendingCount(p.length));
+    setBadgeNonce((n) => n + 1);
     // Prices too: a pull that refreshed the balances but left last minute's prices behind moved
     // the amounts and not the values, which reads as a bug.
-    setPriceNonce((n) => n + 1);
-  }, [bal, pos, flows]);
+    refreshPrices(true);
+  }, [bal, pos, flows, network, refreshPrices, showsAll, all]);
   React.useEffect(() => {
     if (!anyLoading) setPulled(false);
   }, [anyLoading]);
@@ -898,17 +1208,39 @@ export function VaultHomeScreen() {
   /**
    * Each page's measured height.
    *
-   * Keyed by NETWORK and list, not by list alone. "Assets" is the one list id every network
-   * shares (`DEFAULT_LIST_ID`), so a single key handed Ethereum's measurement to Robinhood the
-   * instant the chain was switched — and the pager sizes itself from these numbers, so the new
-   * network's pages were laid out against the old one's.
+   * Keyed by NETWORK and list, not by list alone: the lists are the same on every network but show
+   * what each one has, and the pager sizes itself from these numbers, so one network's measurement
+   * laid out the next one's pages at the wrong height until they were measured again.
    */
   const [pageH, setPageH] = useState<Record<string, number>>({});
   const hkey = (id: string) => `${network}:${id}`;
-  const pages = watch.lists;
+  // What the card at the top says: every network's, or the one's in front.
+  const heroReady = showsAll ? all.ready : ready || showingSnapshot;
+  const heroKnown = showsAll ? all.ready && all.known : totalKnown;
+  const heroUsd = showsAll ? all.total : totalUsd;
+  const allNotice = all.missing.length ? t('mobile.home.networks_incomplete', {networks: all.missing.map((n) => networkLabel(n, t)).join(', ')}) : null;
+  // Tron: the Assets list alone (no watch lists there).
+  /**
+   * Settings › Services: a watch list whose every asset is switched off and not held — the Stocks
+   * list with stock assets off — goes with them, rather than staying as a tab over an empty page.
+   * Assets is never hidden, and a list with nothing on it yet is the user's to fill.
+   */
+  // Asked of every network's assets: a list may hold ones the network in front does not have.
+  const shownBySymbol = new Map<string, boolean>();
+  const know = (symbol: string, shown: boolean) => shownBySymbol.set(assetId(symbol), shown || !!shownBySymbol.get(assetId(symbol)));
+  for (const n of mainNetworks ? (mainNetworks.split(',') as Network[]) : [])
+    for (const a of currentCatalog(n)) know(a.symbol, assetShown({category: assetCategory(a.category)}));
+  for (const r of showsAll ? all.rows : rows) know(r.symbol, assetShown(r) || (r.total ?? 0) > 0);
+  const listShown = (l: (typeof watch.lists)[number]) =>
+    isAssetsList(l.id) || !l.symbols.length || l.symbols.some((sym) => shownBySymbol.get(assetId(sym)) ?? true);
+  const assetsAlone = tron || watched;
+  const pages = assetsAlone ? watch.lists.filter((l) => isAssetsList(l.id)) : watch.lists.filter(listShown);
+  // The list in front hidden by a switch: show the first one still shown, without saving that as the
+  // choice — turning the switch back brings the user's own selection back with it.
   const activeIdx = Math.max(0, pages.findIndex((l) => l.id === watch.activeId));
+  const activeId = pages[activeIdx]?.id ?? watch.activeId;
   const pickList = (id: string) => {
-    watch.select(network, id);
+    watch.select(id);
     const i = pages.findIndex((l) => l.id === id);
     if (i >= 0 && pageW > 0) pagerRef.current?.scrollTo({x: i * pageW, animated: true});
     revealTab(id);
@@ -917,7 +1249,7 @@ export function VaultHomeScreen() {
     if (pageW <= 0) return;
     const l = pages[Math.max(0, Math.min(pages.length - 1, Math.round(x / pageW)))];
     if (!l) return;
-    if (l.id !== watch.activeId) watch.select(network, l.id);
+    if (l.id !== activeId) watch.select(l.id);
     revealTab(l.id);
   };
   /**
@@ -965,6 +1297,27 @@ export function VaultHomeScreen() {
       scrollIndicatorInsets={{top: headerHeight}}
       automaticallyAdjustContentInsets={false}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.text} colors={[c.accent]} />}>
+      {showUpgrade ? (
+        <Pressable onPress={upgradeRow.onPress} accessibilityRole="button" style={styles.feeTip}>
+          <View style={styles.feeTipIcon}>
+            <Svg width={20} height={20} viewBox="0 0 24 24">
+              <Path d="M12 19V5M5 12l7-7 7 7" stroke={c.accent} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+            </Svg>
+          </View>
+          <View style={styles.feeTipText}>
+            <Text style={styles.feeTipTitle}>{t('mobile.home.upgrade_tip_title')}</Text>
+            <Text style={styles.feeTipBody}>
+              {t(upgradeDue!.from ? 'mobile.home.upgrade_tip_body' : 'mobile.home.upgrade_tip_body_short', {from: upgradeDue!.from ?? '', to: upgradeDue!.to!})}
+            </Text>
+            <Text style={styles.upgradeTipLink}>{t(upgradeRow.confirming ? 'mobile.settings.vault_upgrading' : 'mobile.home.upgrade_tip_action')}</Text>
+          </View>
+          <Pressable onPress={closeUpgrade} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('common.close')} style={styles.feeTipClose}>
+            <Svg width={14} height={14} viewBox="0 0 24 24">
+              <Path d="M6 6l12 12M18 6L6 18" stroke={c.subtext} strokeWidth={2.4} strokeLinecap="round" />
+            </Svg>
+          </Pressable>
+        </Pressable>
+      ) : null}
       {showFeeTip ? (
         <View style={styles.feeTip} accessibilityRole="summary">
           <View style={styles.feeTipIcon}>
@@ -981,69 +1334,121 @@ export function VaultHomeScreen() {
           </Pressable>
         </View>
       ) : null}
-      {/* A Tron vault not activated yet: activation is its own step, before anything else. */}
-      <ActivateBanner onActivated={onRefresh} />
-      <View style={styles.heroCard}>
+      <Animated.View style={[styles.heroCard, flipStyle]}>
+        {/* The figure itself heads the card, no label over it: the pie beside it breaks it down,
+            the eye at the far end masks it. */}
         <View style={styles.totalHeader}>
-          {/* A testnet's figures are test money: said once, beside the total (Sepolia, Tron Nile). */}
-          <View style={styles.totalLabelRow}>
-            <Text style={styles.totalLabel}>{t('vault.total_value_label')}</Text>
-            {isTestnet(network) ? <Text style={styles.testnet}>{t('mobile.app.testnet')}</Text> : null}
+          <View style={styles.totalRow}>
+            {hidden ? (
+              <Text {...FIT} style={styles.totalValue}>{MASK_TOTAL}</Text>
+            ) : !heroReady ? (
+              // The figure's own line height, so the card does not jump when it lands.
+              <View style={styles.totalLoading}>
+                <ActivityIndicator color={c.subtext} />
+              </View>
+            ) : !heroKnown ? (
+              <Text {...FIT} style={styles.totalValue}>—</Text>
+            ) : (
+              <Text {...FIT} style={styles.totalValue}>{heroUsd != null ? fmtValue(heroUsd) : '—'}</Text>
+            )}
+            {/* Disabled while balances are hidden: the page would show the very values the eye
+                toggle is masking. */}
+            <Pressable
+              style={styles.distBtn}
+              onPress={() => {
+                // The page and its Positions start on what is shown here, with the figures just read.
+                if (showsAll) {
+                  const slots: Parameters<typeof openAllDistribution>[1] = {};
+                  for (const a of all.accounts) {
+                    if (all.missing.includes(a.network)) continue;
+                    const held = all.rows
+                      .filter((r) => r.network === a.network && (r.usd ?? 0) > 0)
+                      .map((r) => ({symbol: r.symbol, icon: r.icon, usd: r.usd as number}));
+                    slots[a.network] = {held, total: held.reduce((sum, x) => sum + x.usd, 0)};
+                  }
+                  openAllDistribution(account.address ?? null, slots);
+                } else openDistribution(network, bal.vault ?? null, distribution.held, distribution.total);
+                nav.navigate('Distribution', {vault: bal.vault ?? null, held: distribution.held, total: distribution.total});
+              }}
+              disabled={hidden || !heroKnown}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityState={{disabled: hidden || !heroKnown}}
+              accessibilityLabel={t('mobile.trade.distribution')}>
+              <Svg width={24} height={24} viewBox="0 0 24 24">
+                {/* Two-tone solid pie: the faint full circle is the whole, the accent sector a slice. */}
+                <Circle cx={12} cy={12} r={9} fill={c.subtext} fillOpacity={0.22} />
+                <Path d="M12 12 L12 3 A9 9 0 0 1 17.3 19.3 Z" fill={hidden ? c.border : c.accent} />
+              </Svg>
+            </Pressable>
           </View>
-          <Pressable onPress={toggleHidden} hitSlop={10}>
-            <EyeIcon off={hidden} color={c.subtext} />
-          </Pressable>
+          <View style={styles.totalLabelRow}>
+            <Pressable onPress={toggleHidden} hitSlop={10}>
+              <EyeIcon off={hidden} color={c.subtext} />
+            </Pressable>
+          </View>
         </View>
-        <View style={styles.totalRow}>
-          {hidden ? (
-            <Text style={styles.totalValue}>{MASK_TOTAL}</Text>
-          ) : !ready && !showingSnapshot ? (
-            // The figure's own line height, so the card does not jump when it lands.
-            <View style={styles.totalLoading}>
-              <ActivityIndicator color={c.subtext} />
-            </View>
+        {/* The address of the account in front on this network (T… on Tron), under the figure; tap
+            copies it. The vault / wallet switch at its other end. The only place the address is shown:
+            the header carries the vault's name alone. */}
+        <View style={styles.addressRow}>
+          {account.address ?? bal.readAt ? (
+            <CopyAddress
+              address={(account.address ?? bal.readAt)!}
+              label={shortAddress((account.address ?? bal.readAt)!)}
+              textStyle={styles.address}
+              iconSize={13}
+              // No Receive among the actions (only a Tron wallet has one): the address itself opens
+              // the Receive sheet, and the copy icon still just copies.
+              onPressText={hasReceiveAction || !account.address ? undefined : () => setReceiveOpen(true)}
+            />
           ) : (
-            <Text style={styles.totalValue}>{totalUsd != null ? fmtValue(totalUsd) : '—'}</Text>
+            <View />
           )}
-          {/* Holdings distribution, right after the figure it breaks down. Disabled while balances
-              are hidden: the page would show the very values the eye toggle is masking. */}
-          <Pressable
-            style={styles.distBtn}
-            onPress={() => nav.navigate('Distribution', {vault: bal.vault ?? null, held: distribution.held, total: distribution.total})}
-            disabled={hidden}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityState={{disabled: hidden}}
-            accessibilityLabel={t('mobile.trade.distribution')}>
-            <Svg width={24} height={24} viewBox="0 0 24 24">
-              {/* Two-tone solid pie: the faint full circle is the whole, the accent sector a slice. */}
-              <Circle cx={12} cy={12} r={9} fill={c.subtext} fillOpacity={0.22} />
-              <Path d="M12 12 L12 3 A9 9 0 0 1 17.3 19.3 Z" fill={hidden ? c.border : c.accent} />
-            </Svg>
-          </Pressable>
+          <AccountSwitch network={network} />
         </View>
         <View style={styles.actions}>
+          {/* Payees first: sending starts from whom to pay. Bridge after it, where the network has one
+              (Across does not serve Tron). */}
           {([
-            {label: t('vault.send'), icon: 'send', onPress: () => nav.navigate('Payments')},
-            {label: t('vault.receive'), icon: 'receive', onPress: () => setReceiveOpen(true)},
-            {label: t('mobile.app.history'), icon: 'history', onPress: () => nav.navigate('Transactions')},
-            {label: t('mobile.vault.timelock_page'), icon: 'pending', onPress: () => nav.navigate('PendingChanges')},
+            // The wallet sends as any wallet does — to an address, no payee book (its Send page offers
+            // the vault's own address as a one-tap recipient); the vault pays from its book.
+            walletOn
+              ? {label: t('vault.send'), icon: 'send' as const, onPress: () => nav.navigate('WalletSend')}
+              : {label: t('vault.send'), icon: 'payees' as const, onPress: () => nav.navigate('Payees')},
+            // The Tron wallet's own address as a QR, after Send: a plain wallet is paid by address.
+            ...(hasReceiveAction ? [{label: t('vault.receive'), icon: 'receive' as const, onPress: () => setReceiveOpen(true)}] : []),
+            // Wherever Across serves the network: Tron mainnet too (USDT), not Nile, which has no SpokePool.
+            ...(bridgeOn && acrossServes(network) ? [{label: t('mobile.bridge.tab'), icon: 'bridge' as const, onPress: () => nav.navigate('Bridge')}] : []),
+            {label: t('mobile.app.transactions'), icon: 'history', onPress: () => nav.navigate('Transactions', toSign > 0 ? {tab: 'waiting'} : undefined)},
+            // The vault's waiting changes: a wallet has none.
+            ...(walletOn ? [] : [{label: t('mobile.vault.guard'), icon: 'guard' as const, onPress: () => nav.navigate('PendingChanges')}]),
           ] as const).map((a) => (
-            <Pressable key={a.icon} style={styles.action} onPress={a.onPress}>
+            <Pressable key={a.icon} style={[styles.action, watching && a.icon === 'payees' && styles.actionOff]} disabled={watching && a.icon === 'payees'} onPress={a.onPress}>
               <View style={styles.actionCircle}>
-                <ActionIcon name={a.icon} color={c.accent} />
-                {a.icon === 'pending' && pendingCount > 0 ? (
+                {/* Guard wears its level's colour, the shield the Guard level page shows beside it. */}
+                {a.icon === 'guard' && guardLevel != null ? <GuardShield level={guardLevel} size={24} /> : <ActionIcon name={a.icon} color={c.accent} />}
+                {a.icon === 'guard' && guardCount > 0 ? (
                   <View style={styles.actionBadge}>
-                    <Text style={styles.actionBadgeText}>{pendingCount}</Text>
+                    <Text style={styles.actionBadgeText}>{guardCount}</Text>
+                  </View>
+                ) : null}
+                {a.icon === 'history' && toSign > 0 ? (
+                  <View style={styles.actionBadge}>
+                    <Text style={styles.actionBadgeText}>{toSign}</Text>
                   </View>
                 ) : null}
               </View>
-              <Text style={styles.actionLabel}>{a.label}</Text>
+              <Text style={styles.actionLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                {a.label}
+              </Text>
             </Pressable>
           ))}
         </View>
-      </View>
+      </Animated.View>
 
+      {/* Everything under the card fades back in behind its flip; the same gap as the page's own. */}
+      <Animated.View style={[styles.below, fadeStyle]}>
       {/**
         * The lists, scrolling sideways, then "hide 0" pinned at the end.
         *
@@ -1063,8 +1468,8 @@ export function VaultHomeScreen() {
           scrollEventThrottle={16}
           onLayout={(e) => (tabViewW.current = e.nativeEvent.layout.width)}
           onScroll={(e) => (tabScrollX.current = e.nativeEvent.contentOffset.x)}>
-          {watch.lists.map((l) => {
-            const on = l.id === watch.activeId;
+          {pages.map((l) => {
+            const on = assetsAlone || l.id === activeId;
             return (
               <Pressable
                 key={l.id}
@@ -1076,7 +1481,10 @@ export function VaultHomeScreen() {
                 }}
                 /** A tap selects the list; a tap on the one already in front opens it for editing. */
                 onPress={() => {
+                  if (assetsAlone) return;
                   if (!on) return pickList(l.id);
+                  // Shown in front for a hidden one (see `activeId`): the editor opens the store's.
+                  if (l.id !== watch.activeId) watch.select(l.id);
                   nav.navigate('Watchlist');
                 }}>
                 <Text style={[styles.listTitle, on && styles.listTitleOn]}>
@@ -1089,6 +1497,7 @@ export function VaultHomeScreen() {
               thing a new list demanded be the least interesting thing about it — the page it opens
               has the name as a field at the top and the assets underneath, which is where both
               questions actually get answered. */}
+          {assetsAlone ? null : (
           <Pressable
             style={styles.tabHit}
             accessibilityRole="button"
@@ -1102,6 +1511,7 @@ export function VaultHomeScreen() {
             }}>
             <Text style={styles.listAdd}>＋</Text>
           </Pressable>
+          )}
         </ScrollView>
       </View>
       <View onLayout={(e) => setPageW(e.nativeEvent.layout.width)}>
@@ -1129,17 +1539,26 @@ export function VaultHomeScreen() {
                     setPageH((prev) => (prev[k] === h ? prev : {...prev, [k]: h}));
                   }}>
                   <AssetList
-                    rows={rowsForList(l.id)}
+                    // Every network's holdings; none anywhere, the rows waiting to be funded here.
+                    rows={showsAll && isAssetsList(l.id) && (merged.length > 0 || !all.ready || watched) ? merged : rowsForList(l.id)}
+                    network={network}
                     // Holdings wait with the total, so the rows never show the half-read sum either.
                     // A watch list shows market data, not balances, and does not.
-                    loading={isAssetsList(l.id) ? !ready && !showingSnapshot && !bal.error : bal.loading && !bal.balances}
-                    error={bal.error}
+                    loading={isAssetsList(l.id) ? (showsAll ? !all.ready : !ready && !showingSnapshot && !bal.error) : !showsAll && bal.loading && !bal.balances}
+                    error={isAssetsList(l.id) ? (showsAll ? allNotice : balanceNotice) : null}
+                    showRowsOnError={showsAll || !!bal.balances || showingSnapshot}
                     hidden={hidden}
                     markets={!isAssetsList(l.id)}
                     reorder={!isAssetsList(l.id)}
-                    stats={marketStats}
-                    onTrade={tradeFor}
-                    onReorder={(symbols) => saveOrder(network, symbols)}
+                    statOf={statOf}
+                    onTrade={tradeRow}
+                    onDetails={openDetails}
+                    earnOf={earnTarget}
+                    onReorder={(symbols) => {
+                      // The store writes the list it has in front; make it this one (see `activeId`).
+                      if (l.id !== watch.activeId) watch.select(l.id);
+                      saveOrder(withHidden(l.id, symbols));
+                    }}
                     onDragging={setDragging}
                   />
                 </View>
@@ -1149,13 +1568,49 @@ export function VaultHomeScreen() {
         ) : null}
       </View>
 
+      </Animated.View>
+
+      <AssetNetworksSheet
+        visible={whichOpen}
+        row={tradeOnWhich}
+        detailed={whichDetailed}
+        hidden={hidden}
+        canTrade={(part) => !!tradeFor(part)}
+        onSelect={(part) => {
+          const target = tradeTarget(part);
+          if (!target) return;
+          openAfter.current = target.open;
+          // The network is switched while the sheet slides away, a beat in so the slide has started,
+          // and the page pushed once it is gone: together they made the push stutter.
+          setTimeout(target.prepare, 50);
+        }}
+        earnOf={(part, leg) => {
+          const target = earnTarget(part, leg);
+          return (
+            target &&
+            (() => {
+              openAfter.current = target.open;
+              setTimeout(target.prepare, 50);
+            })
+          );
+        }}
+        onClose={() => setWhichOpen(false)}
+        onClosed={() => {
+          setTradeOnWhich(null);
+          const open = openAfter.current;
+          openAfter.current = null;
+          open?.();
+        }}
+      />
       <ReceiveDialog
         visible={receiveOpen}
         onClose={() => setReceiveOpen(false)}
-        vault={bal.vault}
+        vault={account.address ?? null}
         networkLabel={networkLabel(network, t)}
+        sub={t(account.kind === 'vault' ? 'mobile.home.your_vault_on' : 'mobile.home.your_wallet_on', {network: networkLabel(network, t)})}
       />
-
+      {/* The upgrade card's confirmation: the version jump, what is new, the fee, Face ID. */}
+      {upgradeRow.sheet}
     </ScrollView>
   );
 }
@@ -1164,6 +1619,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   container: {flex: 1, backgroundColor: c.bg},
   // paddingBottom is set inline from the tab bar's height; see the ScrollView.
   content: {flexGrow: 1, padding: 16, gap: 16},
+  below: {flexGrow: 1, gap: 16},
   card: {backgroundColor: c.card, borderRadius: 20, padding: 16, gap: 6},
   // Labels only: the selected one is in the primary text colour, the rest grey.
   // Pages keep their own height (no stretch to the tallest neighbour).
@@ -1176,14 +1632,18 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   feeTipTitle: {color: c.text, fontSize: 15, fontWeight: '700'},
   feeTipBody: {color: c.textMuted, fontSize: 13, lineHeight: 18},
   feeTipClose: {position: 'absolute', top: 14, right: 14, padding: 2},
+  upgradeTipLink: {color: c.accent, fontSize: 13, fontWeight: '600', marginTop: 2},
   totalHeader: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
-  totalLabel: {color: c.subtext, fontSize: 13, fontWeight: '600'},
+  address: {color: c.subtext, fontSize: 13},
+  // Clear of the figure above it: the card's own 6 alone left the two reading as one block.
+  addressRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 6},
   totalLabelRow: {flexDirection: 'row', alignItems: 'center', gap: 8},
-  testnet: {color: c.warning, backgroundColor: c.warningSoft, fontSize: 12, fontWeight: '700', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, overflow: 'hidden'},
   totalValue: {color: c.text, fontSize: 34, fontWeight: '800'},
   totalLoading: {height: 41, justifyContent: 'center'},
   actions: {flexDirection: 'row', justifyContent: 'space-around', marginTop: 16, paddingTop: 18, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
-  action: {alignItems: 'center', gap: 8},
+  // An equal share each, so a long label shrinks rather than pushing the row apart.
+  actionOff: {opacity: 0.4},
+  action: {flex: 1, alignItems: 'center', gap: 8, minWidth: 0},
   actionCircle: {width: 54, height: 54, borderRadius: 27, backgroundColor: c.accentSoft, alignItems: 'center', justifyContent: 'center'},
   actionLabel: {color: c.text, fontSize: 13, fontWeight: '600'},
   actionBadge: {position: 'absolute', top: -2, right: -2, minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 5, backgroundColor: c.danger, alignItems: 'center', justifyContent: 'center'},
@@ -1218,7 +1678,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   // on every side: it sits where it did, and each name is a finger-sized target.
   listHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, marginTop: -12, marginBottom: -18},
   // The total value and the distribution pie icon beside it, on one line in the hero card.
-  totalRow: {flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2},
+  totalRow: {flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1},
   distBtn: {flexShrink: 0},
   // The same weight and colour as "hide 0" across from it: the two ends of this row are both
   // labels on the list below, not a heading over a control. The one in front takes the text
@@ -1251,12 +1711,6 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   // Indented to the asset NAME, not its icon: a 28pt icon and the cell's 10pt gap above it.
   legsSheet: {gap: 16, paddingTop: 12},
   legHeadAmt: {color: c.text, fontSize: 17, fontWeight: '700'},
-  legText: {flex: 1, gap: 2, minWidth: 0},
-  legSub: {color: c.subtext, fontSize: 12},
-  legRow: {flexDirection: 'row', alignItems: 'center', gap: 12},
-  legLabel: {color: c.text, fontSize: 15, fontWeight: '600'},
-  legAmt: {color: c.text, fontSize: 15, fontVariant: ['tabular-nums']},
-  legEarned: {color: c.success, fontSize: 14},
   // Sized to the icon and the name, never to the cell: the gap to its right is the row's.
   badge: {width: 28, height: 28, borderRadius: 14, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center'},
   badgeText: {color: c.subtext, fontSize: 10, fontWeight: '700'},

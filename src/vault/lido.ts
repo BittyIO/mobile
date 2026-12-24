@@ -1,5 +1,7 @@
 import {parseAbi, type Address, type Hex} from 'viem';
-import {publicClientFor, type Network} from '@/core/chain';
+import {isTronNetwork, NATIVE, publicClientFor, type Network} from '@/core/chain';
+import {adapterByName} from '@/core/protocols';
+import {getTronUnstake, TRON_STAKE} from './tron-stake';
 import {relayVaultWrite} from './relay';
 import type {VaultWriteBase} from '@/components/useVaultWrite';
 
@@ -12,11 +14,20 @@ import type {VaultWriteBase} from '@/components/useVaultWrite';
  * queue showed the money as simply gone. The same reads and the same claim as the web.
  */
 
-/** Lido's unstETH (withdrawal queue NFT) per chain; none where Lido is not deployed. */
+/**
+ * Lido's unstETH (withdrawal queue NFT) per chain; none where Lido is not deployed. Only a fallback
+ * for when the adapter cannot be read: the queue is the adapter's own `unstETH()`, because on Sepolia
+ * the guard runs adapters on two different Lidos (Bitty's own and the public one), and a vault's
+ * requests sit in whichever queue its adapter staked through.
+ */
 const UNSTETH_ADDRESS: Partial<Record<Network, Address>> = {
   mainnet: '0x889edC2eDab5f40e902b864aD4d7AdE8E412F9B1',
-  sepolia: '0x1583C7b3f4C3B008720E6BcE5726336b0aB25fdd',
+  // Bitty's own Sepolia Lido, which the current Lido adapter stakes into. Its queue finalizes only
+  // when an oracle report is sent (contracts sepolia-protocols/lido/run.sh report).
+  sepolia: '0x53F86703Dc96EE8a07A6a0040f8C41d065c737B4',
 };
+
+const ADAPTER_QUEUE_ABI = parseAbi(['function unstETH() view returns (address)']);
 
 const VAULT_WITHDRAWALS_ABI = parseAbi([
   'function getPendingWithdrawalIds(address protocol) view returns (uint256[])',
@@ -37,15 +48,43 @@ export type LidoUnstake = {
   claimableIds: bigint[];
   /** The ids still in the queue, which {fetchLidoEta} estimates. */
   pendingIds: bigint[];
+  /** When the queue already knows its own timing (Tron's unlocks), so no estimate is fetched. */
+  eta?: {start: number; end: number} | null;
 };
 
 export const NO_UNSTAKE: LidoUnstake = {unstaking: 0n, claimable: 0n, claimableIds: [], pendingIds: []};
 
+/**
+ * The staking adapter on this network whose withdrawals QUEUE and then have to be claimed: Lido on
+ * Ethereum, TRON Stake on Tron. Its queue pays back the chain's wrapped coin (WETH, WTRX), in that
+ * coin's decimals — what {queueUnits} and {queueSymbol} give the screens.
+ */
+export function queuedStakeAdapter(network: Network): {protocol: Address; name: string} | null {
+  const name = isTronNetwork(network) ? TRON_STAKE : 'Lido';
+  const protocol = adapterByName(network, name);
+  return protocol ? {protocol, name} : null;
+}
+
+/** Is this registry name one whose withdrawals queue? */
+export const isQueuedStake = (name: string) => name === 'Lido' || name === TRON_STAKE;
+
+/** The decimals the queue's amounts are in: the native coin's (ETH 18, TRX 6). */
+export const queueUnits = (network: Network) => NATIVE[network].decimals;
+
+/** What the queue's amounts are called: the native coin (ETH, TRX). */
+export const queueSymbol = (network: Network) => NATIVE[network].symbol;
+
 /** The vault's open requests with one Lido adapter, split into still-queued and claimable. */
 export async function getLidoUnstake(vault: Address, protocol: Address, network: Network): Promise<LidoUnstake> {
-  const unsteth = UNSTETH_ADDRESS[network];
-  if (!unsteth) return NO_UNSTAKE;
+  // A wallet's own queue (core/account-mode): Lido's requests in its name, or Tron's unstakes.
+  const {isWalletAddress} = require('@/core/account-mode') as typeof import('@/core/account-mode');
+  if (isWalletAddress(vault)) return (require('@/wallet/earn') as typeof import('@/wallet/earn')).walletUnstake(vault, protocol, network);
+  if (isTronNetwork(network)) return getTronUnstake(vault, protocol, network);
+  if (!UNSTETH_ADDRESS[network]) return NO_UNSTAKE;
   const client = publicClientFor(network);
+  const unsteth = await client
+    .readContract({address: protocol, abi: ADAPTER_QUEUE_ABI, functionName: 'unstETH'})
+    .catch(() => UNSTETH_ADDRESS[network]!);
   const ids = await client.readContract({
     address: vault,
     abi: VAULT_WITHDRAWALS_ABI,
@@ -115,4 +154,19 @@ export async function fetchLidoEta(network: Network, ids: bigint[]): Promise<{st
     if (Number.isFinite(fin)) end = Math.max(end, fin / 1000);
   }
   return Number.isFinite(start) && end > start ? {start, end} : null;
+}
+
+/**
+ * How long a withdrawal requested NOW is expected to wait before it can be claimed, in seconds:
+ * Lido's own estimate for a new request (`/v2/request-time/calculate`), which moves with the queue
+ * and validator exits. Null where Lido gives none (another chain, the API down).
+ */
+export async function fetchLidoWait(network: Network): Promise<number | null> {
+  const base = WQ_API[network];
+  if (!base) return null;
+  const res = await fetch(`${base}/v2/request-time/calculate`);
+  if (!res.ok) return null;
+  const body = (await res.json()) as {requestInfo?: {finalizationIn?: number}};
+  const ms = body.requestInfo?.finalizationIn;
+  return typeof ms === 'number' && ms > 0 ? ms / 1000 : null;
 }

@@ -1,5 +1,14 @@
-import React, {useMemo} from 'react';
-import {ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
+import React, {useEffect, useMemo, useState} from 'react';
+import {ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
+import {SettingsGroup, SettingsRow} from '@/components/SettingsRow';
+import {useConfirmAction} from '@/components/ConfirmAction';
+import {showTx} from '@/components/Toast';
+import {useWallet} from '@/wallet/store';
+import {useAssetCatalog} from '@/core/asset-catalog';
+import {usePending} from '@/vault/pending';
+import {relayGasFor} from '@/vault/fee-quote';
+import {gateReasonKey, useCapability} from '@/vault/gate';
+import {forgetVaultVersion} from '@/vault/vault-abi';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {SettingsIcon} from '@/components/SettingsIcon';
@@ -9,6 +18,7 @@ import {useAdapterVersions} from '@/components/useAdapterVersions';
 import {useNetwork} from '@/core/network-store';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {isNamedProtocol, protocolDisplayName, protocolMeta} from '@/core/protocols';
+import {useGuardProtocols} from '@/core/guard-catalog';
 import {
   autoUpgradeProtocol,
   autoUpgradeVault,
@@ -16,7 +26,8 @@ import {
   setAutoUpgradeVault,
   useAutoUpgradeVersion,
 } from '@/core/auto-upgrade-store';
-import {formatVersion} from '@/vault/upgrade-adapter';
+import {useWatching} from '@/vault/watch-only';
+import {formatVersion, upgradeAll} from '@/vault/upgrade-adapter';
 
 /**
  * Upgrade — one card, the vault first and then each protocol, a row apiece and all drawn alike,
@@ -34,8 +45,10 @@ export function UpgradeScreen() {
   const styles = useStyles(makeStyles);
   const network = useNetwork((s) => s.network);
   const vault = useActiveVaultAddress(network);
+  const watching = useWatching(network);
   const version = useVaultVersionRow();
   const adapters = useAdapterVersions();
+  const guardList = useGuardProtocols(network);
   // Redraw on a flip: the switches read through the store's functions.
   useAutoUpgradeVersion((s) => s.v);
 
@@ -46,8 +59,68 @@ export function UpgradeScreen() {
         const name = s.addresses.map((a) => protocolMeta(network, a).name).find(isNamedProtocol);
         return name ? [{...s, name: protocolDisplayName(name)}] : [];
       }),
-    [adapters.statuses, network],
+    // guardList: a bridge is named from the guard's own list (see {protocolMeta}), so redraw when it lands.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [adapters.statuses, network, guardList],
   );
+
+  /**
+   * Upgrade all: everything behind — the smart wallet and each adapter — in one transaction, one
+   * confirmation and one fee, rather than a row at a time. First on the page while anything is.
+   */
+  const getSigner = useWallet((s) => s.signer);
+  const stable = useAssetCatalog(network).find((a) => a.kind === 'stable');
+  const upgradeGate = useCapability('upgradeVault');
+  const allConfirm = useConfirmAction();
+  const adapterUps = (adapters.statuses ?? []).flatMap((s) => (s.upgrade ? [s.upgrade] : []));
+  const items = [
+    ...(version.target ? [{label: t('mobile.settings.upgrade_vault_name'), from: version.target.from ?? '?', to: version.target.to ?? '?'}] : []),
+    ...adapterUps.map((u) => ({
+      label: t('mobile.settings.upgrade_adapter', {name: protocolDisplayName(u.name)}),
+      from: formatVersion(u.currentVersion),
+      to: formatVersion(u.latestVersion),
+    })),
+  ];
+  // As on the rows: the relayer accepting is not the upgrade landing, so the row says Confirming
+  // until the receipt, then everything is read again.
+  const [allTx, setAllTx] = useState<string | null>(null);
+  const [allBusy, setAllBusy] = useState(false);
+  const allPending = usePending((s) => !!allTx && s.txs.some((x) => x.hash === allTx && x.status === 'pending'));
+  useEffect(() => {
+    if (allTx && !allPending) {
+      setAllTx(null);
+      if (vault) forgetVaultVersion(vault, network);
+      version.reload();
+      adapters.reload();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allTx, allPending]);
+  const allWorking = allBusy || allPending;
+  const runAll = async () => {
+    if (!vault || !stable) return;
+    setAllBusy(true);
+    const tx = showTx(t('mobile.settings.upgrade_all'), network);
+    try {
+      const acct = await getSigner();
+      const hash = await upgradeAll({account: acct, vault, network, vaultImpl: version.target?.newImpl ?? null, adapters: adapterUps, stableCoin: stable.address});
+      tx.success(hash);
+      setAllTx(hash);
+    } catch (e) {
+      tx.error(String((e as Error)?.message ?? e));
+    } finally {
+      setAllBusy(false);
+    }
+  };
+  const onAll = () => {
+    if (allWorking || items.length === 0) return;
+    if (!upgradeGate.allowed) return Alert.alert(t('mobile.settings.upgrade_all'), t(gateReasonKey(upgradeGate)!));
+    allConfirm.ask({
+      title: t('mobile.settings.upgrade_all'),
+      message: items.map((i) => `${i.label}: ${i.from} → ${i.to}`).join('\n'),
+      gas: relayGasFor({setup: true}),
+      run: runAll,
+    });
+  };
 
   const checking = t('mobile.settings.vault_checking');
   // The vault row's second line is its version. What the version row says besides — an app update
@@ -58,18 +131,31 @@ export function UpgradeScreen() {
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical contentInsetAdjustmentBehavior="automatic" style={styles.container} contentContainerStyle={styles.page}>
+      {items.length > 0 || allWorking ? (
+        <SettingsGroup>
+          <SettingsRow
+            icon="upgrade"
+            title={t('mobile.settings.upgrade_all')}
+            sub={watching ? t('mobile.watch.label') : allWorking ? t('vault.confirming') : t(items.length === 1 ? 'mobile.settings.upgrade_all_sub_one' : 'mobile.settings.upgrade_all_sub', {n: items.length})}
+            onPress={allWorking || watching ? undefined : onAll}
+            chevron={!watching}
+            last
+          />
+        </SettingsGroup>
+      ) : null}
       <View style={styles.card}>
         <View style={styles.header}>
           <Text style={[styles.headerText, styles.headerName]}>{t('mobile.settings.upgrade_col_protocol')}</Text>
-          <Text style={[styles.headerText, styles.autoCol]}>{t('mobile.settings.upgrade_col_auto')}</Text>
+          <Text style={[styles.headerText, styles.autoHead]}>{t('mobile.settings.upgrade_col_auto')}</Text>
         </View>
         <UpgradeRow
           leading={<Image source={require('@/assets/logo.png')} style={styles.logo} />}
           title={t('mobile.settings.upgrade_vault_name')}
           sub={version.checking ? checking : vaultNote ? `${version.value ?? ''} · ${vaultNote}` : version.value}
           busy={version.confirming || version.checking}
-          onPress={version.confirming ? undefined : version.onPress}
+          onPress={version.confirming || watching ? undefined : version.onPress}
           on={vault ? autoUpgradeVault(network, vault) : true}
+          locked={watching}
           onToggle={(v) => vault && setAutoUpgradeVault(network, vault, v)}
         />
         {adapters.statuses == null ? (
@@ -87,8 +173,9 @@ export function UpgradeScreen() {
                 title={t('mobile.settings.upgrade_adapter', {name: p.name})}
                 sub={mine ? checking : up ? up.value : formatVersion(p.version)}
                 busy={mine || !!up?.confirming}
-                onPress={up ? (up.confirming ? undefined : up.onPress) : () => adapters.recheck(p.lineage)}
+                onPress={watching ? undefined : up ? (up.confirming ? undefined : up.onPress) : () => adapters.recheck(p.lineage)}
                 on={vault ? autoUpgradeProtocol(network, vault, p.lineage) : true}
+                locked={watching}
                 onToggle={(v) => vault && setAutoUpgradeProtocol(network, vault, p.lineage, v)}
               />
             );
@@ -97,6 +184,7 @@ export function UpgradeScreen() {
       </View>
       {version.sheet}
       {adapters.sheet}
+      {allConfirm.sheet}
     </ScrollView>
   );
 }
@@ -115,6 +203,7 @@ function UpgradeRow({
   busy,
   onPress,
   on,
+  locked,
   onToggle,
 }: {
   leading: React.ReactNode;
@@ -123,6 +212,8 @@ function UpgradeRow({
   busy?: boolean;
   onPress?: () => void;
   on?: boolean;
+  /** The switch shows and does not move: a wallet only watched. */
+  locked?: boolean;
   onToggle?: (v: boolean) => void;
 }) {
   const styles = useStyles(makeStyles);
@@ -139,7 +230,7 @@ function UpgradeRow({
           {sub ? <Text style={styles.sub}>{sub}</Text> : null}
         </View>
       </Pressable>
-      <View style={styles.autoCol}>{onToggle ? <Switch value={!!on} onValueChange={onToggle} /> : null}</View>
+      <View style={styles.autoCol}>{onToggle ? <Switch value={!!on} disabled={locked} onValueChange={onToggle} /> : null}</View>
     </View>
   );
 }
@@ -156,6 +247,8 @@ const makeStyles = (c: Colors) =>
     headerName: {flex: 1},
     // A fixed column, so the header's label sits over the switches whatever a name runs to.
     autoCol: {width: 64, alignItems: 'flex-end', textAlign: 'right'},
+    // The header's label may run wider than the switch column under it; it stays right-aligned over it.
+    autoHead: {minWidth: 64, textAlign: 'right'},
     row: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
     rowBody: {flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12},
     pressed: {opacity: 0.6},

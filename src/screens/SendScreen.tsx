@@ -1,41 +1,56 @@
 import {displayAddress, parseAddress} from '@/core/address';
-import React, {useEffect, useMemo, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View} from 'react-native';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View} from 'react-native';
+import {ScanButton} from '@/components/ScanIcon';
+import {QrScanner} from '@/components/QrScanner';
+import {fmtAllowance, fmtWait} from '@/components/riskFormat';
+import {usePayeeAdding} from '@/vault/payees';
+import {softMessage} from '@/core/soft-errors';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {formatUnits, parseUnits, type Address} from 'viem';
 import {isPayableAddress} from '@/core/asset-catalog';
 import {exceedsMax} from '@/components/AmountInput';
 import {useRecipientPick} from '@/core/recipient-pick';
+import {useRecipientName, useRecipientNames} from '@/core/recipient-names';
 import {TokenIcon} from '@/components/TokenIcon';
 import {ClearBtn} from '@/components/ClearBtn';
-import {useNavigation} from '@react-navigation/native';
+import {useFocusEffect, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
 import Svg, {Circle, Path} from 'react-native-svg';
 import {Sheet} from '@/components/Sheet';
 import {SettingsGroup} from '@/components/SettingsRow';
 import {ConfirmButton} from '@/components/Button';
+import {useWatching} from '@/vault/watch-only';
 import {showTx} from '@/components/Toast';
 import {useWallet} from '@/wallet/store';
-import {useNetwork} from '@/core/network-store';
+import {networkLabel, useNetwork} from '@/core/network-store';
+import {actOn, useShowsAll} from '@/core/network-view';
+import {useAllHoldings} from '@/vault/all-holdings';
+import type {Network} from '@/core/chain';
 import {useVaultBalances} from '@/vault/useVaultBalances';
 import {useVaultPositions} from '@/vault/useVaultPositions';
-import {balanceOfSymbol} from '@/vault/read';
+import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {fetchWhitelist, sendToWhitelisted, sendWithWhitelist, type WhitelistedRecipient} from '@/vault/payments';
-import {getRiskConfig, RISK_BOUNDS, useAllowancesOff} from '@/vault/risk';
+import {getRiskConfig, readSentToday, RISK_BOUNDS, useAllowancesOff} from '@/vault/risk';
+import {NO_LIMIT} from '@/vault/capabilities';
 import {useCustomTokens} from '@/vault/custom-tokens';
+import {collectFeeFirst, fetchPositionTokens, FeeCollectionFailed, type PositionToken} from '@/vault/position-send';
 import {WHITELIST_STATUS} from '@/core/abi';
 import type {Position} from '@/vault/positions';
+import {isQueuedStake} from '@/vault/lido';
 
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors, MONO} from '@/theme';
-import {displaySymbol, fmtNum, fmtShort, asShown} from '@/core/format';
+import {displaySymbol, fmtNum, fmtShort, asShown, shortAddress} from '@/core/format';
 import {quoteRelayFeeUsd, relayGasFor} from '@/vault/fee-quote';
 import {useFeeFloor} from '@/vault/useFeeFloor';
 import {feeWeth, feeCoinForSpend, reserveHeld, resolveFeeReserve, useWethFeeCoin} from '@/vault/stableCoinAsGas';
 
 import {useAssetCatalog} from '@/core/asset-catalog';
+import {worthShowing} from '@/core/prices';
+import {usePrices} from '@/vault/usePrices';
 import {useCapability} from '@/vault/gate';
 
 /**
@@ -53,6 +68,11 @@ type Recipient = {
   /** Typed in and not yet in the book: the send writes the entry in the same transaction. */
   needsWhitelist?: boolean;
 };
+
+/** Whether this book entry can be paid now, at `to`. */
+const payableTo = (b: WhitelistedRecipient, to: string) =>
+  b.recipientAddress.toLowerCase() === to.toLowerCase() &&
+  (b.status === undefined || b.status === WHITELIST_STATUS.payable || b.status === WHITELIST_STATUS.removalQueued);
 
 const lineKey = (l: {sym: string; source: Source}) => `${l.sym}:${l.source}`;
 /**
@@ -120,12 +140,17 @@ function AvatarIcon({color}: {color: string}) {
  * position withdraws exactly that amount from it and sends it; nothing is pulled from a position the
  * user did not choose. Sent as one gasless batch.
  */
-export function SendScreen() {
+/**
+ * `anyone`: Payees › Send to anyone — no payee chosen beforehand, so the address is typed (or
+ * scanned) here, with "Save to payees", off by default, to add it to the book with the payment.
+ */
+export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const c = useColors();
   const {height: screenHeight} = useWindowDimensions();
   const unlocked = useWallet((s) => s.unlocked);
+  const watching = useWatching(useNetwork((s) => s.network));
   const getSigner = useWallet((s) => s.signer);
   const owner = useWallet((s) => s.address);
   const network = useNetwork((s) => s.network);
@@ -138,7 +163,7 @@ export function SendScreen() {
   // A locked vault pays only the address book, as an allowance of $0 does: the same route, a
   // different reason. Refused for any other cause (send_allowance_off) it is `sendsOff` above.
   const sendGate = useCapability('send');
-  const lockedSends = !sendGate.allowed && sendGate.reason !== 'send_allowance_off';
+  const lockedSends = !sendGate.allowed && sendGate.reason !== 'send_allowance_off' && sendGate.reason !== 'watch_only';
 
   const bal = useVaultBalances(network);
   const weth = useWethFeeCoin(network, vault);
@@ -147,7 +172,32 @@ export function SendScreen() {
   // Tokens pasted in by contract address. A line on one carries the ADDRESS as its `sym` — a pasted
   // token may call itself anything, "USDC" included, so its name never keys or matches anything.
   const custom = useCustomTokens(network, vault);
-  const customOf = (sym: string) => custom.tokens.find((x) => x.address.toLowerCase() === sym.toLowerCase());
+  /**
+   * Lido's stETH, offered as a token to send: its withdrawal is a queue, so the Yielding line cannot
+   * pay it out, but the stETH itself can go now. Less the earn fee it owes, which is collected before
+   * the send (vault/position-send). It rides the pasted-token path: a line carries its address as
+   * its `sym`.
+   */
+  const [positionTokens, setPositionTokens] = useState<PositionToken[]>([]);
+  const [positionTokensRead, setPositionTokensRead] = useState(0);
+  useEffect(() => {
+    if (!vault) return setPositionTokens([]);
+    let live = true;
+    fetchPositionTokens(vault, network, pos.positions)
+      .then((list) => live && setPositionTokens(list))
+      .catch(() => live && setPositionTokens([]));
+    return () => {
+      live = false;
+    };
+  }, [vault, network, pos.positions, positionTokensRead]);
+  const positionTokenOf = (sym: string) => positionTokens.find((x) => x.address.toLowerCase() === sym.toLowerCase());
+  const customOf = (sym: string) =>
+    custom.tokens.find((x) => x.address.toLowerCase() === sym.toLowerCase()) ?? positionTokenOf(sym);
+  /**
+   * A token pasted in by address: drawn as a lettered badge, never a real token's logo. A position's
+   * own token (stETH) is a known token, so it keeps its logo.
+   */
+  const pastedOnly = (sym: string) => custom.tokens.some((x) => x.address.toLowerCase() === sym.toLowerCase());
   /** What a line's token is called on screen. */
   const nameOf = (sym: string) => customOf(sym)?.symbol ?? displaySymbol(sym);
   /**
@@ -156,15 +206,38 @@ export function SendScreen() {
    * The vault refuses more (`PaymentExceedsRiskCap`) and nothing here said so — a vault holding
    * $11,705 offered a Max of all of it, and the send failed at the signature with a revert nobody
    * could read. Before activation, or when the read fails, it is the contract's ceiling, which no
-   * vault's own allowance is above. What was already sent today is not readable from the vault, so
-   * a second send the same day can still be refused; the vault's own message says why then.
+   * vault's own allowance is above. What was already sent today is taken off it ({sentToday}).
    */
   const [allowance, setAllowance] = useState<number>(Number(RISK_BOUNDS.sendDailyAllowance.max));
+  // No limit (vault 1.1.1 on, where a new vault starts): a plain send takes any asset, any amount.
+  const [unlimited, setUnlimited] = useState(false);
+  // The wait before a saved payee is one, said under "Save to payees".
+  const [timelock, setTimelock] = useState<bigint | null>(null);
+  // Send to anyone: the vault's own daily limit, said under the address ("$500 per 24 hours", or
+  // "$320 left of $500 · resets 14:05" once some of it is used). None until it is read, and none
+  // with no limit.
+  const [limit, setLimit] = useState<bigint | null>(null);
+  // What plain sends have used of it in the vault's current 24 hours, read again on every return
+  // to the page so a send just made is counted.
+  const [sentToday, setSentToday] = useState<{usd: number; resetsAt: number | null} | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      if (!vault) return setSentToday(null);
+      let live = true;
+      readSentToday(vault, network).then((r) => live && setSentToday(r));
+      return () => {
+        live = false;
+      };
+    }, [vault, network]),
+  );
   useEffect(() => {
     if (!vault) return;
     let live = true;
     getRiskConfig(vault, network).then((r) => {
       if (live) setAllowance(Number(r.read ? r.sendDailyAllowance : RISK_BOUNDS.sendDailyAllowance.max));
+      if (live) setUnlimited(r.read && r.sendDailyAllowance === NO_LIMIT);
+      if (live && r.read) setTimelock(r.timelock);
+      if (live) setLimit(r.read && r.sendDailyAllowance !== NO_LIMIT && r.sendDailyAllowance > 0n ? r.sendDailyAllowance : null);
     });
     return () => {
       live = false;
@@ -173,7 +246,14 @@ export function SendScreen() {
   // The address book, for the id a whitelisted payment is made by.
   const [book, setBook] = useState<WhitelistedRecipient[]>([]);
   useEffect(() => {
-    if (vault) fetchWhitelist(vault, network).then(setBook);
+    // Another network's book is never this one's: a payment is made by the entry's id there.
+    setBook([]);
+    if (!vault) return;
+    let live = true;
+    fetchWhitelist(vault, network).then((b) => live && setBook(b));
+    return () => {
+      live = false;
+    };
   }, [vault, network]);
 
   const [recipient, setRecipient] = useState<Recipient>({to: '', lines: [newLine(first)]});
@@ -192,6 +272,23 @@ export function SendScreen() {
     clearPicked();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picked]);
+  // The payee's name as saved on this phone, live: renamed here, it shows at once. A picked label
+  // (a vault of one's own) stands in where none is saved.
+  const savedName = useRecipientName(network, recipient.to || null);
+  const setName = useRecipientNames((st) => st.setName);
+  const toName = savedName ?? recipient.label;
+  /** Name the payee on this phone only: no signature, no fee. Saved empty, the name is cleared. */
+  const renameTo = () =>
+    Alert.prompt(
+      t('mobile.payments.edit_name'),
+      displayAddress(network, recipient.to),
+      [
+        {text: t('common.cancel'), style: 'cancel'},
+        {text: t('vault.save'), onPress: (v?: string) => setName(network, recipient.to, v ?? '')},
+      ],
+      'plain-text',
+      toName ?? '',
+    );
   const [status, setStatus] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
   const [err, setErr] = useState<string | null>(null);
 
@@ -204,17 +301,25 @@ export function SendScreen() {
    * send allowance. Anything else — ETH, BTC, a stock, a pasted token — the vault pays only to a
    * whitelisted recipient whose timelock has run out.
    */
-  const plain = (sym: string) => meta(sym)?.kind === 'stable';
-  const stakePos = (sym: string): Position | undefined => pos.positions.find((p) => p.kind === 'staked' && p.symbol === sym);
+  const plain = (sym: string) => unlimited || meta(sym)?.kind === 'stable';
+  /**
+   * The coin's yielding position: one that pays out at once when there is one. Lido's ETH (and Tron
+   * Stake's TRX) comes out through a queue and a claim days later, so it cannot be withdrawn and sent
+   * in one go; it is offered only as a row that cannot be chosen (see {queued}).
+   */
+  const stakePos = (sym: string): Position | undefined => {
+    const staked = pos.positions.filter((p) => p.kind === 'staked' && p.symbol === sym);
+    return staked.find((p) => !isQueuedStake(p.protocolName)) ?? staked[0];
+  };
   const lendPos = (sym: string): Position | undefined => pos.positions.find((p) => p.kind === 'supplied' && p.symbol === sym);
 
   // One source of one asset: what it holds and, for a position, the adapter to withdraw from.
-  const sourceOf = (sym: string, source: Source): {balance: string; protocol: Address | null} => {
+  const sourceOf = (sym: string, source: Source): {balance: string; protocol: Address | null; queued?: boolean} => {
     const x = customOf(sym);
     if (x) return {balance: source === 'free' ? x.balance : '0', protocol: null};
     if (source === 'yield') {
       const p = stakePos(sym);
-      return {balance: p?.formatted ?? '0', protocol: p?.protocol ?? null};
+      return {balance: p?.formatted ?? '0', protocol: p?.protocol ?? null, queued: !!p && isQueuedStake(p.protocolName)};
     }
     if (source === 'lend') {
       const p = lendPos(sym);
@@ -232,9 +337,22 @@ export function SendScreen() {
   };
   /** Every coin the send pays out, so the float can sit in a coin it does not touch. */
   const spentSyms = recipient.lines.filter((l) => Number(l.amount) > 0).map((l) => l.sym);
+  /**
+   * A fee coin the vault holds in a yield or lending position, worth at least a fee: when nothing
+   * free can pay, a little of it comes out in the same transaction (vault/fee-from-position), so no
+   * reserve need be set aside from the free balance, and none is shown. Lido's is not counted: its
+   * withdrawal is a queue.
+   */
+  const feeInPosition = pos.positions.some((p) => {
+    if (isQueuedStake(p.protocolName)) return false;
+    const usd = meta(p.symbol)?.kind === 'stable' ? 1 : weth && p.symbol === feeWeth(network) ? weth.usd : 0;
+    return Number(p.formatted) * usd >= Math.max(feeFloor, 1);
+  });
   /** The reserve this coin carries, in tokens: its size when it is the reserve coin, else 0. */
   const reserveSize = (sym: string): number =>
-    resolveFeeReserve({
+    feeInPosition
+      ? 0
+      : resolveFeeReserve({
       network,
       vault: bal.vault,
       heldStables: [
@@ -256,14 +374,31 @@ export function SendScreen() {
           ? t('mobile.payments.source_reserve')
           : t('mobile.payments.from_vault');
 
+  // A balance under a cent (0.000074 USDT, ETH dust a withdrawal left) gets no line and no row.
+  const prices = usePrices(network, 0, useMemo(() => assets.map((a) => a.symbol), [assets]));
+  const worth = (o: {asset: {symbol: string; kind: string}; balance: string}) =>
+    worthShowing(Number(o.balance), o.asset.symbol, prices, o.asset.kind === 'stable');
+
   // Every asset/source the vault can actually pay from — the picker's rows.
-  type SourceOption = {asset: {symbol: string; address: Address; decimals: number; kind: string}; source: Source; balance: string; protocol: Address | null};
+  /** `queued`: a position that withdraws through a queue and a claim, shown in the picker but not choosable. */
+  type SourceOption = {
+    asset: {symbol: string; address: Address; decimals: number; kind: string};
+    source: Source;
+    balance: string;
+    protocol: Address | null;
+    queued?: boolean;
+    /** A position's token whose earn fee cannot be collected yet: listed, not choosable. */
+    blocked?: boolean;
+  };
   const sourceOptions = useMemo<SourceOption[]>(
     () =>
       assets.flatMap((a): SourceOption[] =>
         (['free', 'reserve', 'yield', 'lend'] as Source[])
           .map((source) => ({asset: a, source, ...sourceOf(a.symbol, source)}))
-          .filter((o) => o.source === 'free' || Number(o.balance) > 0),
+          .filter((o) => o.source === 'free' || worth(o))
+          // Lido's queued ETH: not listed once its stETH is offered below, which is the same holding
+          // and can be sent now. Without that row (its read failed), the queued row still shows.
+          .filter((o) => !(o.queued && positionTokens.length > 0)),
       ).concat(
         custom.tokens.map((x) => ({
           asset: {symbol: x.address, address: x.address, decimals: x.decimals, kind: 'custom'},
@@ -271,20 +406,34 @@ export function SendScreen() {
           balance: x.balance,
           protocol: null,
         })),
+        positionTokens.map((x) => ({
+          asset: {symbol: x.address, address: x.address, decimals: x.decimals, kind: 'custom'},
+          source: 'free' as Source,
+          balance: x.balance,
+          protocol: null,
+          blocked: x.blocked,
+        })),
       ),
-    [assets, bal.balances, pos.positions, custom.tokens],
+    [assets, bal.balances, pos.positions, custom.tokens, positionTokens, prices],
   );
 
-  // What the recipient starts with: EVERY funded source of one token — a stablecoin the vault holds,
+  // What the recipient starts with: USDT where the chain has it, with every funded source of it (or a
+  // blank line when there is none). Elsewhere EVERY funded source of one token — a stablecoin the vault holds,
   // since that is what people send — so a vault with free, yielding and supplied USDC opens with all
   // three lines ready and nothing to add by hand. Falls back to any funded token, then to a blank
   // line on the first asset.
   const defaultLines = useMemo<Line[]>(() => {
-    const funded = sourceOptions.filter((o) => Number(o.balance) > 0);
+    // USDT first, on every chain that has it, even with none in the vault: it is what people send.
+    const usdt = assets.find((a) => a.symbol === 'USDT');
+    const funded = sourceOptions.filter((o) => worth(o) && !o.queued);
+    if (usdt) {
+      const lines = funded.filter((o) => o.asset.symbol === 'USDT').map((o) => newLine(o.asset.symbol, o.source));
+      return lines.length ? lines : [newLine('USDT')];
+    }
     const pick = funded.find((o) => o.asset.kind === 'stable') ?? funded[0];
     if (!pick) return [newLine(first)];
     return funded.filter((o) => o.asset.symbol === pick.asset.symbol).map((o) => newLine(o.asset.symbol, o.source));
-  }, [sourceOptions, first]);
+  }, [sourceOptions, first, assets]);
 
   // Until the user edits the token lines, the recipient tracks that set.
   //
@@ -298,6 +447,15 @@ export function SendScreen() {
   }, [defaultLines, linesTouched]);
 
   const patchR = (patch: Partial<Recipient>) => setRecipient((r) => ({...r, ...patch}));
+  // Send to anyone: the typed address, and the recipient it makes once it parses (none until then).
+  const [draft, setDraft] = useState('');
+  const [addrFocused, setAddrFocused] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const addGate = useCapability('addWhitelistedRecipient');
+  const typeAddress = (v: string) => {
+    setDraft(v);
+    patchR({to: parseAddress(network, v) ?? '', label: undefined});
+  };
 
   // One transfer per funded line, plus one withdrawal for each distinct position the payment draws
   // on, so funding a line from Earn moves the fee line with it.
@@ -323,7 +481,51 @@ export function SendScreen() {
    * different coin. `k` is the line being changed, or null when the row is being added.
    */
   const [picker, setPicker] = useState<{k: number | null} | null>(null);
-  const fundRows = useMemo(() => sourceOptions.filter((o) => Number(o.balance) > 0), [sourceOptions]);
+  /**
+   * What the wallet holds on the other networks. Picked, the page moves to that network and the card
+   * starts again with it: one send is on one network, so they are offered only while nothing else on
+   * the card has an amount. To a payee, only from networks whose own book can pay that address — it
+   * may be nobody's on the others.
+   */
+  const showsAll = useShowsAll();
+  const all = useAllHoldings(showsAll);
+  const [bookNets, setBookNets] = useState<{to: string; on: Network[]}>({to: '', on: []});
+  const payeeTo = anyone ? '' : recipient.to;
+  const others = all.accounts.filter((a) => a.network !== network);
+  const othersKey = others.map((a) => `${a.network}:${a.address}`).join(',');
+  useEffect(() => {
+    if (!showsAll || !payeeTo) return;
+    let live = true;
+    Promise.all(
+      others.map((a) =>
+        fetchWhitelist(a.address, a.network).then(
+          (b) => (b.some((x) => payableTo(x, payeeTo)) ? [a.network] : []),
+          () => [],
+        ),
+      ),
+    ).then((r) => live && setBookNets({to: payeeTo, on: r.flat()}));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showsAll, payeeTo, othersKey]);
+  const elsewhereFor = (k: number | null) =>
+    !showsAll || recipient.lines.some((l, j) => j !== k && Number(l.amount) > 0)
+      ? []
+      : all.rows.filter(
+          (r) =>
+            r.network !== network &&
+            !r.viewOnly &&
+            (anyone || !payeeTo || (bookNets.to === payeeTo && bookNets.on.includes(r.network))) &&
+            worthShowing(r.free ?? 0, r.symbol, new Map(r.price != null ? [[r.symbol, r.price]] : []), r.stable),
+        );
+  const chooseOn = (on: Network, sym: string) => {
+    actOn(on);
+    setLinesTouched(true);
+    patchR({lines: [newLine(sym)]});
+    setPicker(null);
+  };
+  const fundRows = useMemo(() => sourceOptions.filter(worth), [sourceOptions, prices]);
 
   // The fee for sending what the card holds: one transfer per line, one withdrawal per position,
   // counted whether or not a line has an amount yet — so filling one with Max does not move the
@@ -410,21 +612,33 @@ export function SendScreen() {
   const bookOnly = Array.from(new Set(recipient.lines.filter((l) => Number(l.amount) > 0 && !plain(l.sym)).map((l) => nameOf(l.sym))));
   const entry = recipient.to
     ? book.find(
-        (b) =>
-          b.recipientAddress.toLowerCase() === recipient.to.toLowerCase() &&
-          (b.status === undefined || b.status === WHITELIST_STATUS.payable || b.status === WHITELIST_STATUS.removalQueued),
+        (b) => payableTo(b, recipient.to),
       )
     : undefined;
   // A plain send carries only stablecoins, each counted at a dollar, as the vault meters them.
   const plainTotal = recipient.lines.reduce((n, l) => n + (plain(l.sym) ? Number(l.amount) || 0 : 0), 0);
-  const overPlain = allowance > 0 && plainTotal > allowance;
+  // What is left of the allowance today, cents down: the vault refuses a send over it.
+  const used = sentToday?.resetsAt && sentToday.resetsAt > Date.now() / 1000 ? sentToday.usd : 0;
+  const left = Math.max(0, Math.floor((allowance - used) * 100) / 100);
+  const leftText = `$${left.toLocaleString(undefined, {maximumFractionDigits: 2})}`;
+  const limitText =
+    limit == null
+      ? null
+      : used > 0
+        ? t('mobile.payments.max_send_left', {
+            left: leftText,
+            value: fmtAllowance(limit, t),
+            time: new Date(sentToday!.resetsAt! * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}),
+          })
+        : t('mobile.payments.max_send_daily', {value: fmtAllowance(limit, t)});
+  const overPlain = !unlimited && allowance > 0 && plainTotal > left;
   // With plain sends off, every funded card goes as a whitelisted payment — and so does one over the
   // allowance to a saved recipient that is payable, since the address book is not metered by it.
   const viaBook =
     bookOnly.length > 0 || ((sendsOff || lockedSends) && recipient.lines.some((l) => Number(l.amount) > 0)) || (overPlain && !!entry);
   const bookBlocked = viaBook && !!recipient.to && !entry;
   const overAllowance = overPlain && !viaBook;
-  const canSubmit = unlocked && !!stable && status !== 'busy' && rows.length > 0 && !anyOver && !bookBlocked && !overAllowance;
+  const canSubmit = !watching && unlocked && !!stable && status !== 'busy' && rows.length > 0 && !anyOver && !bookBlocked && !overAllowance;
 
   const onSubmit = async () => {
     if (!vault || !stable) return;
@@ -461,6 +675,12 @@ export function SendScreen() {
     );
     try {
       const acct = await getSigner();
+      // stETH's earn fee first, by Bitty's relayer, and landed before the send is signed: sent out
+      // of the vault without it, the fee on what the stake earned would never be charged.
+      for (const l of recipient.lines) {
+        const p = Number(l.amount) > 0 ? positionTokenOf(l.sym) : undefined;
+        if (p) await collectFeeFirst(network, vault, p);
+      }
       const h =
         viaBook && entry
           ? await sendToWhitelisted({account: acct, vault, network, id: entry.id, rows, stableCoin: billCoin, pinFee})
@@ -475,13 +695,33 @@ export function SendScreen() {
               pinFee,
             });
       tx.success(h);
+      // Saved as a payee with the payment: the Overview's "no payees" dot can go now.
+      if (recipient.needsWhitelist && vault) usePayeeAdding.getState().mark(vault);
       setStatus('done');
-      setRecipient({to: '', lines: defaultLines});
+      // The payee stays: it was chosen before this page, which has no picker of its own now.
+      setRecipient((r) => ({...r, needsWhitelist: false, lines: defaultLines}));
       setLinesTouched(false);
       custom.reload();
+      setPositionTokensRead((n) => n + 1);
+      // Sent: back to where Send was opened from, as the wallet's Send does; the toast follows.
+      if (nav.canGoBack()) nav.goBack();
     } catch (e) {
+      if (e instanceof FeeCollectionFailed) {
+        // Nothing was signed or sent. The figures may be stale (a fee collected by someone else).
+        tx.error(e.message);
+        setPositionTokensRead((n) => n + 1);
+        setErr(t('mobile.payments.fee_collect_failed'));
+        setStatus('error');
+        return;
+      }
       const msg = String((e as Error)?.message ?? e);
       tx.error(msg);
+      // Signed for a multisig and waiting for the other owners: not an error on this page either.
+      if (softMessage(msg)) {
+        setStatus('done');
+        if (nav.canGoBack()) nav.goBack();
+        return;
+      }
       setErr(msg);
       setStatus('error');
     }
@@ -492,13 +732,59 @@ export function SendScreen() {
       {/* The scroll view is the whole page, so a drag anywhere scrolls; the button holds the bottom. */}
       <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical contentInsetAdjustmentBehavior="automatic" style={styles.scroll} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
         {/* Grouped like Settings: who, then what, then a way to add more. */}
+        {anyone ? (
+          <>
+          <SettingsGroup>
+            {/* Send to anyone: the address typed here, and whether to keep it as a payee. */}
+            <View style={styles.addrRow}>
+              {/* A whole address runs past the row: shown short (0x1234ab…cdef12) unless being
+                  edited, so the clear and scan buttons stay in view. */}
+              <TextInput
+                style={[styles.addrInput, draft.length > 0 && !parseAddress(network, draft) && styles.addrErr]}
+                placeholder={t('mobile.vault.enter_address')}
+                placeholderTextColor={c.subtext}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoFocus
+                numberOfLines={1}
+                value={!addrFocused && parseAddress(network, draft) ? shortAddress(draft) : draft}
+                onFocus={() => setAddrFocused(true)}
+                onBlur={() => setAddrFocused(false)}
+                onChangeText={typeAddress}
+              />
+              {/* Typed (or scanned) wrong: cleared in one tap, as the amounts are. */}
+              {draft.length > 0 ? (
+                <View style={styles.addrClear}>
+                  <ClearBtn onPress={() => typeAddress('')} />
+                </View>
+              ) : null}
+              <ScanButton onPress={() => setScanning(true)} />
+            </View>
+            <View style={styles.saveRow}>
+              <View style={styles.toLine}>
+                <Text style={styles.saveLabel}>{t('mobile.payments.save_to_payees')}</Text>
+                {/* With no timelock a payee is payable at once: nothing to say. */}
+                {timelock != null && timelock !== 0n ? (
+                  <Text style={styles.toAddrMuted}>{`${t('mobile.payments.whitelist_wait')} ${fmtWait(timelock, t)}`}</Text>
+                ) : null}
+              </View>
+              <Switch value={!!recipient.needsWhitelist && addGate.allowed} disabled={!addGate.allowed} onValueChange={(v) => patchR({needsWhitelist: v})} />
+            </View>
+          </SettingsGroup>
+          {/* The limit a send to anyone is held to, here rather than under the Payees button. */}
+          {limitText ? <Text style={styles.anyoneLimit}>{limitText}</Text> : null}
+          </>
+        ) : (
         <SettingsGroup>
             {/* Chosen, not typed. The common case on this screen is paying somewhere the vault
                 has paid before, or one of the owner's own vaults, and both are lists the app
                 already holds; typing an address is the exception and lives inside the picker.
                 */}
+              {/* The payee was chosen on Payees before this page opened, so it is shown, not picked
+                  again. Only with none (nothing chosen) does the row still open the picker. */}
               <Pressable
-                style={({pressed}) => [styles.toField, pressed && styles.pressed]}
+                style={({pressed}) => [styles.toField, pressed && !recipient.to && styles.pressed]}
+                disabled={!!recipient.to}
                 onPress={() => nav.navigate('SelectRecipient')}
                 accessibilityRole="button"
                 accessibilityLabel={t('mobile.payments.select_recipient')}>
@@ -512,23 +798,39 @@ export function SendScreen() {
                     a shortened address is one a look-alike can pass for. */}
                 {recipient.to ? (
                   <View style={styles.toLine}>
-                    {recipient.label ? (
-                      <Text style={styles.toValue} numberOfLines={1}>
-                        {recipient.label}
+                    {/* The name, or "Add name" where none is saved, with the pencil: a tap renames
+                        the payee on this phone. */}
+                    <Pressable
+                      onPress={renameTo}
+                      hitSlop={6}
+                      style={({pressed}) => [styles.toNameRow, pressed && styles.pressed]}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('mobile.payments.edit_name')}>
+                      <Text style={toName ? styles.toValue : styles.toNameAdd} numberOfLines={1}>
+                        {toName ?? t('mobile.payments.edit_name')}
                       </Text>
-                    ) : null}
-                    <Text style={recipient.label ? styles.toAddrMuted : styles.toAddr}>
-                      {displayAddress(network, recipient.to)}
-                    </Text>
+                      <Svg width={13} height={13} viewBox="0 0 24 24">
+                        <Path
+                          d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"
+                          stroke={toName ? c.subtext : c.accent}
+                          strokeWidth={2}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          fill="none"
+                        />
+                      </Svg>
+                    </Pressable>
+                    <Text style={styles.toAddrMuted}>{displayAddress(network, recipient.to)}</Text>
                   </View>
                 ) : (
                   <Text style={styles.toPlaceholder} numberOfLines={1}>
                     {t('mobile.payments.select_recipient')}
                   </Text>
                 )}
-                <Text style={styles.chev}>›</Text>
+                {recipient.to ? null : <Text style={styles.chev}>›</Text>}
               </Pressable>
         </SettingsGroup>
+        )}
         <SettingsGroup>
             {recipient.lines.map((l, k) => {
               const max = maxFor(l);
@@ -549,7 +851,7 @@ export function SendScreen() {
                       something. */}
                   <View style={styles.field}>
                     <Pressable style={styles.assetPill} onPress={() => setPicker({k})}>
-                      <TokenIcon symbol={nameOf(l.sym)} size={20} badgeOnly={!!customOf(l.sym)} />
+                      <TokenIcon symbol={nameOf(l.sym)} size={20} badgeOnly={pastedOnly(l.sym)} network={network} />
                       <Text style={styles.assetSym}>{sym}</Text>
                       {l.source !== 'free' ? <Text style={styles.assetSource}>{sourceLabel(l.source)}</Text> : null}
                     </Pressable>
@@ -562,9 +864,9 @@ export function SendScreen() {
                     />
                     {hasAmount ? (
                       <ClearBtn onPress={() => patchLine(k, {amount: '0'})} />
-                    ) : Number(max) > 0 ? (
+                    ) : worthShowing(Number(max), nameOf(l.sym), prices, meta(l.sym)?.kind === 'stable') ? (
                       <Pressable style={styles.maxBtn} onPress={() => patchLine(k, {amount: max})} hitSlop={8}>
-                        <Text style={styles.balInline} numberOfLines={1}>{fmtNum(Number(max))}</Text>
+                        <Text style={styles.balInline} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{fmtNum(Number(max))}</Text>
                         {/* `common.max` and NOT `vault.max`: the latter is the literal "Max" in
                             every locale that has it and missing from seven of them, so the badge
                             was English at best. This is the same key the Trade screen's Max pill
@@ -575,10 +877,18 @@ export function SendScreen() {
                   </View>
 
                   {over ? <Text style={styles.over}>{t('vault.exceeds_balance')}</Text> : null}
+                  {hasAmount && Number(positionTokenOf(l.sym)?.fee ?? 0) > 0 ? (
+                    <Text style={styles.hint}>
+                      {t('mobile.payments.position_token_fee', {fee: fmtShort(Number(positionTokenOf(l.sym)!.fee)), token: sym})}
+                    </Text>
+                  ) : null}
                 </View>
               );
             })}
         </SettingsGroup>
+
+            {/* The one network this goes out on, in words: it follows the asset picked. */}
+            <Text style={styles.anyoneLimit}>{`${t('mobile.settings.network')}: ${networkLabel(network, t)}`}</Text>
 
             {/* Always offered. With every listed token already on the card the sheet still holds
                 the field for a token pasted by contract address, which is the only way to send one
@@ -593,11 +903,14 @@ export function SendScreen() {
         {lockedSends ? (
           <Text style={bookBlocked ? styles.err : styles.hint}>{t('mobile.vault.lock_send_book_only')}</Text>
         ) : sendsOff ? null : overAllowance ? (
-          <Text style={styles.err}>{t('mobile.payments.over_send_allowance', {value: `$${allowance.toLocaleString()}`})}</Text>
-        ) : bookOnly.length > 0 ? (
-          <Text style={bookBlocked ? styles.err : styles.hint}>
-            {t('mobile.payments.whitelisted_only', {tokens: bookOnly.join(', ')})}
+          <Text style={styles.err}>
+            {used > 0
+              ? t('mobile.payments.over_send_left', {left: leftText, value: `$${allowance.toLocaleString()}`})
+              : t('mobile.payments.over_send_allowance', {value: `$${allowance.toLocaleString()}`})}
           </Text>
+        ) : bookOnly.length > 0 && bookBlocked ? (
+          // Only when it stops the send: to a payee whose wait is over it would say nothing new.
+          <Text style={styles.err}>{t('mobile.payments.whitelisted_only', {tokens: bookOnly.join(', ')})}</Text>
         ) : null}
         {status === 'error' && err ? <Text style={styles.err}>{err}</Text> : null}
       </ScrollView>
@@ -621,16 +934,40 @@ export function SendScreen() {
                 const key = `${o.asset.symbol}:${o.source}`;
                 const line = picker.k == null ? null : recipient.lines[picker.k];
                 const on = line != null && lineKey(line) === key;
+                // Send to anyone: what a plain send cannot carry (a coin that is not a stablecoin, while the
+                // vault has limits) goes to a payee only, and a position's own token (stETH) always does —
+                // listed, with why, not choosable.
+                const payeeOnly = anyone && (!plain(o.asset.symbol) || !!positionTokenOf(o.asset.symbol));
                 return (
-                  <Pressable key={key} style={styles.pickRow} onPress={() => choose(picker.k, o.asset.symbol, o.source)}>
-                    <TokenIcon symbol={sym} size={30} badgeOnly={!!pasted} />
+                  <Pressable
+                    key={key}
+                    style={[styles.pickRow, (o.queued || o.blocked || payeeOnly) && styles.pickRowOff]}
+                    disabled={o.queued || o.blocked || payeeOnly}
+                    onPress={() => choose(picker.k, o.asset.symbol, o.source)}>
+                    <TokenIcon symbol={sym} size={30} badgeOnly={pastedOnly(o.asset.symbol)} network={network} />
                     <View style={styles.pickCol}>
                       <Text style={styles.pickLabel}>{o.source === 'free' ? sym : `${sym} ${sourceLabel(o.source)}`}</Text>
                       {/* A pasted token is known by its address, not its name: shown in full. */}
-                      {pasted ? <Text style={styles.pickAddr}>{asShown(pasted.address)}</Text> : null}
+                      {pasted && !positionTokenOf(o.asset.symbol) ? <Text style={styles.pickAddr}>{asShown(pasted.address)}</Text> : null}
+                      {/* stETH: what goes to Bitty before the send, or why it cannot go yet. */}
+                      {payeeOnly ? (
+                        <Text style={styles.pickNote}>{t('mobile.payments.position_token_payee_only', {token: sym})}</Text>
+                      ) : o.blocked ? (
+                        <Text style={styles.pickNote}>{t('mobile.payments.position_token_blocked')}</Text>
+                      ) : Number(positionTokenOf(o.asset.symbol)?.fee ?? 0) > 0 ? (
+                        <Text style={styles.pickNote}>
+                          {t('mobile.payments.position_token_fee', {fee: fmtShort(Number(positionTokenOf(o.asset.symbol)!.fee)), token: sym})}
+                        </Text>
+                      ) : null}
+                      {/* Lido's ETH: shown so the vault's holding is not missing, but it pays out only after a claim. */}
+                      {o.queued ? <Text style={styles.pickNote}>{t('mobile.payments.source_needs_claim')}</Text> : null}
                     </View>
                     <Text style={styles.pickSub}>
-                      {fmtNum(Number(formatUnits(remaining(o.asset.symbol, o.source), o.asset.decimals)))}
+                      {(o.source === 'free' || o.source === 'reserve') && balanceReadFailed(bal.balances, o.asset.symbol)
+                        ? '—'
+                        : o.queued
+                        ? fmtNum(Number(o.balance))
+                        : fmtNum(Number(formatUnits(remaining(o.asset.symbol, o.source), o.asset.decimals)))}
                     </Text>
                     {on ? (
                       <Svg width={18} height={18} viewBox="0 0 24 24">
@@ -640,6 +977,16 @@ export function SendScreen() {
                   </Pressable>
                 );
               })}
+          {(picker == null ? [] : elsewhereFor(picker.k)).map((r) => (
+            <Pressable key={`${r.network}:${r.address}`} style={styles.pickRow} onPress={() => chooseOn(r.network, r.symbol)}>
+              <TokenIcon symbol={r.symbol} uri={r.icon} size={30} network={r.network} />
+              <View style={styles.pickCol}>
+                <Text style={styles.pickLabel}>{displaySymbol(r.symbol)}</Text>
+                <Text style={styles.pickNote}>{networkLabel(r.network, t)}</Text>
+              </View>
+              <Text style={styles.pickSub}>{fmtNum(r.free ?? 0)}</Text>
+            </Pressable>
+          ))}
           <AddByAddress
             onAdd={async (address) => {
               const x = await custom.add(address);
@@ -652,7 +999,16 @@ export function SendScreen() {
           />
         </ScrollView>
       </Sheet>
-
+      {anyone ? (
+        <QrScanner
+          visible={scanning}
+          onScan={(a) => {
+            setScanning(false);
+            typeAddress(displayAddress(network, a));
+          }}
+          onClose={() => setScanning(false)}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -663,14 +1019,23 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   body: {flexGrow: 1, padding: 16, gap: 24, paddingBottom: 16},
   footer: {paddingHorizontal: 16, paddingTop: 8, paddingBottom: 16},
   // The whole bar is the button: the mark, the chosen recipient, and a chevron.
+  addrRow: {flexDirection: 'row', alignItems: 'stretch', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.border},
+  addrInput: {flex: 1, minWidth: 0, minHeight: 56, color: c.text, paddingHorizontal: 16, paddingVertical: 14, fontSize: 15},
+  addrErr: {color: c.danger},
+  addrClear: {justifyContent: 'center', paddingLeft: 4, paddingRight: 8},
+  saveRow: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 10, paddingHorizontal: 16},
+  saveLabel: {color: c.text, fontSize: 15, fontWeight: '600'},
   toField: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 12, paddingHorizontal: 16},
   pressed: {opacity: 0.6},
   // Two lines where a vault has a name, one where the address is all there is.
   toLine: {flex: 1, gap: 2, minWidth: 0},
   // The name yields first; the address is the part that must stay whole.
   toValue: {color: c.text, fontSize: 15, fontWeight: '600', flexShrink: 1},
+  toNameRow: {flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', maxWidth: '100%'},
+  toNameAdd: {color: c.accent, fontSize: 14, fontWeight: '600', flexShrink: 1},
   toAddr: {color: c.text, fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums']},
   toAddrMuted: {color: c.subtext, fontSize: 13, fontVariant: ['tabular-nums']},
+  anyoneLimit: {color: c.subtext, fontSize: 13, marginTop: -8, paddingHorizontal: 16},
   toPlaceholder: {color: c.subtext, fontSize: 15, flex: 1},
   chev: {color: c.subtext, fontSize: 20, fontWeight: '300'},
   inputErr: {borderWidth: 1, borderColor: c.danger},
@@ -687,7 +1052,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   // One row per token in the group, a hairline between, as a Settings group draws its rows.
   line: {gap: 4, paddingHorizontal: 16, paddingVertical: 8},
   lineDivider: {borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.border},
-  field: {flexDirection: 'row', alignItems: 'center', height: 48, gap: 8},
+  field: {flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 8},
   // minWidth 0 so a long balance beside it cannot push the input past the field's edge.
   fieldInput: {flex: 1, minWidth: 0, color: c.text, fontSize: 17, paddingVertical: 0},
   // Balance and badge are one target: tapping either fills the field, as on the web.
@@ -713,6 +1078,8 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   addAddrBtn: {backgroundColor: c.accent, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10},
   addAddrBtnOff: {opacity: 0.5},
   addAddrBtnText: {color: c.onAccent, fontSize: 14, fontWeight: '700'},
+  pickRowOff: {opacity: 0.45},
+  pickNote: {color: c.subtext, fontSize: 12, marginTop: 2},
   pickSub: {color: c.subtext, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums']},
   addRow: {minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16},
   addToken: {color: c.accent, fontSize: 15, fontWeight: '600'},
@@ -739,8 +1106,12 @@ function AddByAddress({onAdd}: {onAdd: (address: string) => Promise<void>}) {
     try {
       await onAdd(text);
       setText('');
-    } catch {
-      setErr(t('mobile.payments.token_not_found'));
+    } catch (e) {
+      setErr(
+        e instanceof Error && e.message === 'receipt-token'
+          ? t('mobile.payments.token_is_position')
+          : t('mobile.payments.token_not_found'),
+      );
     } finally {
       setBusy(false);
     }

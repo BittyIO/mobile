@@ -1,11 +1,10 @@
-import {useEffect} from 'react';
 import {Alert, Linking} from 'react-native';
 import {API_BASE, apiFetch} from '@/core/chain';
-import {getPref, setPref} from '@/core/prefs';
 import {APP_VERSION} from '@/core/app-version';
 
 /**
- * Is there a newer build than this one, and where is it.
+ * Is there a newer build than this one, and where is it. Asked only when the App version row in
+ * Settings is tapped: nothing is raised at launch.
  *
  * Asked of our own server (GET /api/app/version) rather than Apple's lookup directly: the app is on
  * TestFlight, which the lookup does not know, and the server answers for both — its own figures now,
@@ -45,7 +44,7 @@ export const isRequired = (info: UpdateInfo) => compareVersions(CURRENT, info.mi
 type T = (key: string, params?: Record<string, string | number>) => string;
 
 /** The prompt itself: what is out, and a button to it. No "Later" below the minimum. */
-export function promptUpdate(info: UpdateInfo, t: T, onLater?: () => void) {
+export function promptUpdate(info: UpdateInfo, t: T) {
   const required = isRequired(info);
   const open = () => void Linking.openURL(info.url).catch(() => {});
   Alert.alert(
@@ -54,31 +53,9 @@ export function promptUpdate(info: UpdateInfo, t: T, onLater?: () => void) {
     required
       ? [{text: t('mobile.settings.update_now'), onPress: open}]
       : [
-          {text: t('mobile.settings.update_later'), style: 'cancel', onPress: onLater},
+          {text: t('mobile.settings.update_later'), style: 'cancel'},
           {text: t('mobile.settings.update_now'), onPress: open},
         ],
     {cancelable: !required},
   );
-}
-
-/** The version the user said "Later" to, so the launch check does not ask about it again. */
-const SKIPPED = 'update.skipped';
-
-/**
- * Once per launch: when a newer build is out, say so. A version the user put off is not raised
- * again at launch — the App version row in Settings still finds it — unless it is now required.
- */
-export function useLaunchUpdateCheck(t: T) {
-  useEffect(() => {
-    let live = true;
-    fetchUpdateInfo().then((info) => {
-      if (!live || !info || !isNewer(info)) return;
-      if (!isRequired(info) && getPref(SKIPPED) === info.latest) return;
-      promptUpdate(info, t, () => setPref(SKIPPED, info.latest));
-    });
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 }

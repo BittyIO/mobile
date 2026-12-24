@@ -9,7 +9,7 @@ import type {Signer} from '@/wallet/signer';
 import {apiFetch, apiUrl, CHAIN_ID, type Network} from '@/core/chain';
 import {
   BALANCE_ERC20,
-  COW_PARTNER_FEE_BPS,
+  cowFeeBps,
   GPV2_SETTLEMENT,
   KIND_SELL,
   ORDER_TUPLE,
@@ -23,8 +23,9 @@ import {
 import {VAULT_INTENT_ABI} from '@/core/abi';
 import {assetMeta} from '@/core/assets';
 import {relayVaultWrite} from './relay';
+import {translate} from '@/i18n';
+import {useLanguage} from '@/core/language-store';
 
-const FEE_BPS = BigInt(COW_PARTNER_FEE_BPS);
 
 /**
  * Place a TWAP: sell `totalSell` of `sellToken` over `parts` slices, `partDuration` seconds apart, for
@@ -44,14 +45,16 @@ export async function placeTwap(o: {
 }): Promise<number> {
   const chainId = CHAIN_ID[o.network];
   const startTime = Math.floor(Date.now() / 1000);
-  const recipient = await cowFeeRecipient(o.network, o.vault, o.intentProtocol);
-  const {hash: appData, fullAppData} = buildTwapAppData(BigInt(startTime), recipient);
+  // Every part carries the vault's partner fee now: half for a premium vault (core/cow cowFeeBps).
+  const [recipient, bps] = await Promise.all([cowFeeRecipient(o.network, o.vault, o.intentProtocol), cowFeeBps(o.network, o.vault, o.intentProtocol)]);
+  const {hash: appData, fullAppData} = buildTwapAppData(BigInt(startTime), recipient, bps);
+  const FEE_BPS = BigInt(bps);
 
   const sellDec = assetMeta(o.network, o.sellToken).decimals;
   const buyDec = assetMeta(o.network, o.buyToken).decimals;
   const partsBig = BigInt(o.parts);
   const sellAmountPerPart = parseUnits(o.totalSell, sellDec) / partsBig;
-  // Per-part min, discounted for the 0.2% partner fee.
+  // Per-part min, discounted for the partner fee.
   let buyAmountPerPart = parseUnits(o.totalMinBuy, buyDec) / partsBig;
   buyAmountPerPart = buyAmountPerPart - (buyAmountPerPart * FEE_BPS) / BigInt(10000);
 
@@ -206,10 +209,55 @@ export async function fetchTwapSchedules(vault: Address, network: Network): Prom
   }
 }
 
+/** What the vault's owner signs to stop a schedule (web lib/twap-stop): the same on both. */
+const TWAP_STOP_TYPES = {
+  TwapStop: [
+    {name: 'vault', type: 'address'},
+    {name: 'appData', type: 'bytes32'},
+    {name: 'deadline', type: 'uint256'},
+  ],
+} as const;
+/** The server takes a stop signed for at most 10 minutes ahead; a minute is left for the clock. */
+const TWAP_STOP_VALID_SECONDS = 9 * 60;
+
 /**
- * Cancel a TWAP schedule: invalidate its currently-open part order(s) on-chain (gasless) so nothing
- * more settles, then tell the server cron to stop posting future parts. `openPartUids` are the open CoW
- * orders whose appData matches the schedule (the caller filters these from the live order list).
+ * Ask the server to stop posting the schedule's future parts. Only the vault's owner may (web
+ * api/vaults/twapStop): the request carries a TwapStop signed by `account`, which must be the
+ * vault's owner NOW. A Safe's co-owners sign on their own time, past the deadline, so a Safe sends
+ * it unsigned and the server takes a cancelled part as the proof instead. True if the server took it.
+ */
+async function requestTwapStop(o: {account: Signer; vault: Address; network: Network; appData: string}): Promise<boolean> {
+  let body: string | undefined;
+  if (!o.account.isContract) {
+    const deadline = BigInt(Math.floor(Date.now() / 1000) + TWAP_STOP_VALID_SECONDS);
+    const signature = await o.account.signTypedData({
+      domain: {name: 'Bitty TWAP', version: '1', chainId: CHAIN_ID[o.network]},
+      types: TWAP_STOP_TYPES,
+      primaryType: 'TwapStop',
+      message: {vault: o.vault, appData: o.appData as Hex, deadline},
+    });
+    body = JSON.stringify({deadline: deadline.toString(), signature});
+  }
+  return fetch(apiUrl(`/api/ethereum/vaults/twap/${o.vault}?appData=${o.appData}`, o.network), {
+    method: 'DELETE',
+    ...(body ? {headers: {'Content-Type': 'application/json'}, body} : {}),
+  })
+    .then((r) => r.ok)
+    .catch(() => false);
+}
+
+/**
+ * Cancel a TWAP schedule: tell the server cron to stop posting future parts, then invalidate the
+ * currently-open part order(s) on-chain (gasless) so nothing more settles. `openPartUids` are the
+ * open CoW orders whose appData matches the schedule (the caller filters these from the live list).
+ *
+ * The stop goes FIRST: it is signed by the owner's key, and the on-chain cancel may hand the vault
+ * to a new key ("New key after signing"), after which this one is no longer the owner's. Stopped but
+ * with the cancel failed, the open part still shows and can be cancelled again.
+ *
+ * A stop the server did not take is not fatal while a part is being cancelled: the cron stops a
+ * schedule whose part the vault cancelled. With no open part there is nothing to prove it by, so
+ * then it throws.
  */
 export async function cancelTwap(o: {
   account: Signer;
@@ -220,6 +268,7 @@ export async function cancelTwap(o: {
   openPartUids: Hex[];
   stableCoin: Address;
 }): Promise<void> {
+  const stopped = await requestTwapStop(o);
   if (o.openPartUids.length > 0) {
     await relayVaultWrite({
       account: o.account,
@@ -230,9 +279,7 @@ export async function cancelTwap(o: {
       args: [o.intentProtocol, o.openPartUids],
       stableCoin: o.stableCoin,
     });
+  } else if (!stopped) {
+    throw new Error(translate(useLanguage.getState().language, 'mobile.trade.twap_stop_failed'));
   }
-  // Stop the cron from posting the not-yet-posted parts (idempotent).
-  await fetch(apiUrl(`/api/ethereum/vaults/twap/${o.vault}?appData=${o.appData}`, o.network), {
-    method: 'DELETE',
-  }).catch(() => {});
 }

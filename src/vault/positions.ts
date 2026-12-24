@@ -3,9 +3,9 @@
  * (`/api/ethereum/vaults/{vault}/positions`), not per-pair eth_calls. The server reads the chain,
  * caches, and revalidates; the client just formats.
  */
-import {formatUnits, parseUnits, type Address} from 'viem';
-import {apiFetch, apiUrl, type Network} from '@/core/chain';
-import {ASSETS, assetMeta} from '@/core/assets';
+import {erc20Abi, formatUnits, parseAbi, parseUnits, zeroAddress, type Address} from 'viem';
+import {apiFetch, apiUrl, isTronNetwork, publicClientFor, type Network} from '@/core/chain';
+import {ASSETS, assetMeta, RECEIPT_TOKENS} from '@/core/assets';
 import {adapterByName, protocolMeta, type ProtocolCategory} from '@/core/protocols';
 import {fetchYielding} from './yielding';
 
@@ -21,6 +21,13 @@ export type Position = {
   kind: PositionKind;
   raw: bigint;
   formatted: string;
+  /**
+   * stETH the vault holds without a Lido clone of its own - sent to it, never staked here. It is
+   * the vault's ETH at Lido all the same, but nothing can withdraw it until a first deposit to Lido
+   * creates the clone (the vault withdraws only through an existing one). That deposit books it at
+   * its value with nothing owed: Bitty's earn fee is only ever on what it earns from then on.
+   */
+  noClone?: boolean;
 };
 
 /** The positions endpoint's own ceiling. Generous on purpose; it is there to catch a hang. */
@@ -57,7 +64,12 @@ export async function fetchPositions(
   if (!res.ok) throw new Error(`positions ${res.status}`);
   const data = (await res.json()) as {positions?: PositionJson[]};
 
-  return (data.positions ?? [])
+  return positionsFrom(data.positions ?? [], network);
+}
+
+/** The server's rows as positions, the empty ones left out. */
+export function positionsFrom(rows: PositionJson[], network: Network): Position[] {
+  return rows
     .filter((p) => p.kind === 'staked' || p.kind === 'supplied')
     .map((p): Position => {
       const asset = assetMeta(network, p.asset);
@@ -107,4 +119,49 @@ export async function fetchSkyPosition(vault: Address, network: Network): Promis
     raw,
     formatted: formatUnits(raw, usdc.decimals),
   };
+}
+
+const GET_CLONE_ABI = parseAbi(['function getClone(address protocol) view returns (address)']);
+
+/**
+ * stETH the vault holds with no Lido clone (see {Position.noClone}), as its Lido position: the
+ * server's positions come only through a clone, so this one would otherwise be missing - received
+ * stETH showed nowhere at all, neither as staking nor as a coin. Null when there is none, and
+ * `undefined` when the read failed. With a clone the server reports the position as usual.
+ */
+export async function fetchHeldStethPosition(vault: Address, network: Network): Promise<Position | null | undefined> {
+  if (isTronNetwork(network)) return null;
+  const protocol = adapterByName(network, 'Lido');
+  const steth = Object.entries(RECEIPT_TOKENS[network] ?? {}).find(([, t]) => t.symbol === 'stETH')?.[0] as Address | undefined;
+  const weth = ASSETS[network].find((a) => a.symbol === 'WETH');
+  if (!protocol || !steth || !weth) return null;
+  try {
+    const client = publicClientFor(network);
+    const [clone, raw] = await Promise.all([
+      client.readContract({address: vault, abi: GET_CLONE_ABI, functionName: 'getClone', args: [protocol]}),
+      client.readContract({address: steth, abi: erc20Abi, functionName: 'balanceOf', args: [vault]}),
+    ]);
+    return clone === zeroAddress ? looseStethPosition(raw, network) : null;
+  } catch {
+    return undefined;
+  }
+}
+
+/** That stETH, once read, as its Lido position. */
+export function looseStethPosition(raw: bigint, network: Network): Position | null {
+  const protocol = adapterByName(network, 'Lido');
+  const weth = ASSETS[network].find((a) => a.symbol === 'WETH');
+  if (!protocol || !weth || raw === 0n) return null;
+  return {
+      protocol,
+      protocolName: 'Lido',
+      category: 'staking',
+      asset: weth.address,
+      symbol: weth.symbol,
+      decimals: 18,
+      kind: 'staked',
+      raw,
+      formatted: formatUnits(raw, 18),
+      noClone: true,
+    };
 }

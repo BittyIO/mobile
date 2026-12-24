@@ -37,12 +37,24 @@ const fString = (field: number, s: string) => fBytes(field, Array.from(s, (ch) =
 
 const TRANSFER = 1; // ContractType.TransferContract
 const TRIGGER = 31; // ContractType.TriggerSmartContract
+// Stake 2.0 (core/contract/balance_contract.proto): freeze, start unfreezing, take back what has unlocked.
+const FREEZE_V2 = 54; // ContractType.FreezeBalanceV2Contract
+const UNFREEZE_V2 = 55; // ContractType.UnfreezeBalanceV2Contract
+const WITHDRAW_UNFROZEN = 56; // ContractType.WithdrawExpireUnfreezeContract
+/** ResourceCode.ENERGY: what a stake earns here, so the wallet's own contract calls burn less TRX. */
+const ENERGY = 1n;
 
 export type TronCall =
   | {kind: 'trx'; from: string; to: string; amountSun: bigint}
   | {kind: 'trc20'; from: string; token: string; to: string; amount: bigint}
   /** Any contract call: the ABI calldata as it is, and TRX sent with it (call_value, in sun). A vault write. */
-  | {kind: 'call'; from: string; contract: string; data: Uint8Array; callValueSun?: bigint};
+  | {kind: 'call'; from: string; contract: string; data: Uint8Array; callValueSun?: bigint}
+  /** Stake 2.0: freeze TRX for energy. */
+  | {kind: 'freeze'; from: string; amountSun: bigint}
+  /** Stake 2.0: start unfreezing; the TRX unlocks after the network's delay (14 days on mainnet). */
+  | {kind: 'unfreeze'; from: string; amountSun: bigint}
+  /** Stake 2.0: move every unfreeze whose delay has passed back into the balance. */
+  | {kind: 'withdrawUnfrozen'; from: string};
 
 const addr = (a: string) => {
   const b = decodeTronAddress(a);
@@ -60,7 +72,16 @@ export function trc20TransferData(to: string, amount: bigint): Uint8Array {
   return out;
 }
 
+const wrap = (type: number, name: string, value: number[]) => [
+  ...fInt(1, BigInt(type)),
+  ...fBytes(2, [...fString(1, `type.googleapis.com/protocol.${name}`), ...fBytes(2, value)]),
+];
+
 function contractOf(call: TronCall): number[] {
+  // owner_address = 1, frozen_balance / unfreeze_balance = 2, resource = 3.
+  if (call.kind === 'freeze') return wrap(FREEZE_V2, 'FreezeBalanceV2Contract', [...fBytes(1, addr(call.from)), ...fInt(2, call.amountSun), ...fInt(3, ENERGY)]);
+  if (call.kind === 'unfreeze') return wrap(UNFREEZE_V2, 'UnfreezeBalanceV2Contract', [...fBytes(1, addr(call.from)), ...fInt(2, call.amountSun), ...fInt(3, ENERGY)]);
+  if (call.kind === 'withdrawUnfrozen') return wrap(WITHDRAW_UNFROZEN, 'WithdrawExpireUnfreezeContract', [...fBytes(1, addr(call.from))]);
   if (call.kind === 'trx') {
     const value = [...fBytes(1, addr(call.from)), ...fBytes(2, addr(call.to)), ...fInt(3, call.amountSun)];
     const any = [...fString(1, 'type.googleapis.com/protocol.TransferContract'), ...fBytes(2, value)];
@@ -82,20 +103,26 @@ export type RefBlock = {blockID: string; timestamp: number};
  * The raw transaction bytes (what is hashed and signed).
  *
  * Expiry is a minute past the reference block, the node default: long enough to broadcast, short
- * enough that a transaction that did not go out cannot be replayed into the chain later.
+ * enough that a transaction that did not go out cannot be replayed into the chain later. A
+ * transaction handed to someone else to broadcast (tron/usdt-gas) asks for longer.
  */
-export function encodeRaw(call: TronCall, ref: RefBlock, opts: {feeLimitSun?: bigint; now?: number} = {}): Uint8Array {
+export function encodeRaw(call: TronCall, ref: RefBlock, opts: {feeLimitSun?: bigint; now?: number; memo?: string; expiresInMs?: number} = {}): Uint8Array {
   const id = ref.blockID;
   const raw = [
     ...fBytes(1, fromHex(id.slice(12, 16))), // ref_block_bytes: bytes 6–7 of the block number
     ...fBytes(4, fromHex(id.slice(16, 32))), // ref_block_hash: bytes 8–15 of the block id
-    ...fInt(8, BigInt(ref.timestamp + 60_000)), // expiration
+    ...fInt(8, BigInt(ref.timestamp + (opts.expiresInMs ?? 60_000))), // expiration
+    // data: the transaction's note (memo), UTF-8. Tron burns its memo fee (1 TRX) for it.
+    ...(opts.memo ? fBytes(10, [...memoBytes(opts.memo)]) : []),
     ...fBytes(11, contractOf(call)),
     ...fInt(14, BigInt(opts.now ?? Date.now())), // timestamp
     ...fInt(18, opts.feeLimitSun ?? 0n), // fee_limit: the most a contract call may burn
   ];
   return Uint8Array.from(raw);
 }
+
+/** A note's bytes as the chain stores them (UTF-8). */
+export const memoBytes = (memo: string): Uint8Array => new TextEncoder().encode(memo);
 
 /** The transaction id: sha256 of the raw bytes. */
 export const txIdOf = (raw: Uint8Array): string => toHex(sha256(raw));

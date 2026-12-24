@@ -1,6 +1,6 @@
 /**
  * Embedded keyring — the vault owner's key lives ON THIS DEVICE, in the iOS Keychain / Android Keystore
- * behind biometrics (Face ID / fingerprint) — always; there is no other lock and no way to turn it off. The app IS the wallet: it creates a BIP-39 recovery phrase, derives
+ * behind biometrics (Face ID / fingerprint) — always; there is no other lock and no way to turn it off. The app IS the wallet: it creates a BIP-39 seed phrase, derives
  * the account with viem, and signs every vault action locally. The mnemonic is never in JS-readable
  * storage and never leaves the device.
  *
@@ -21,6 +21,7 @@ import {
   type HDAccount,
   type PrivateKeyAccount,
 } from 'viem/accounts';
+import {hdPathOf} from './hd-path';
 import {mnemonicToSeedSync, validateMnemonic} from '@scure/bip39';
 import {wordlist} from '@scure/bip39/wordlists/english';
 import {translate} from '@/i18n';
@@ -31,15 +32,105 @@ const tr = (key: string, params?: Record<string, string | number>) => translate(
 const SERVICE = 'io.bitty.vault.mnemonic';
 
 /**
+ * More than one seed phrase on a phone.
+ *
+ * The phrase this phone has always had is {MAIN_PHRASE}, at {SERVICE} as before, so nothing about an
+ * existing wallet moves. Each phrase added after it sits in its own Keychain item, behind the same
+ * Face ID gate, at `SERVICE.<id>`; MMKV lists them with what is public about each — a name, and the
+ * address of its first account, which is how the same phrase is recognised if it is imported twice.
+ * Each phrase restores only its own vaults, so each has to be written down.
+ */
+export const MAIN_PHRASE = 'main';
+export type PhraseInfo = {id: string; name: string; /** Account 0's address: public, for recognising a phrase imported again. */ first: Address; added: number};
+const phraseList = new MMKV({id: 'bitty.phrases'});
+const PHRASES = 'phrases';
+/** Set when the main phrase has been deleted, so it is no longer listed for the wallets from before. */
+const MAIN_GONE = 'mainGone';
+const NO_ADDRESS = '0x0000000000000000000000000000000000000000' as Address;
+const phraseService = (id: string) => (id === MAIN_PHRASE ? SERVICE : `${SERVICE}.${id}`);
+const normalize = (m: string) => m.trim().toLowerCase().replace(/\s+/g, ' ');
+
+/**
+ * The phrases on this phone, the main one first. The main one is listed whether or not it was ever
+ * recorded here (every wallet from before had it), unless it has been deleted.
+ */
+function savedPhrases(): PhraseInfo[] {
+  try {
+    return JSON.parse(phraseList.getString(PHRASES) ?? '[]') as PhraseInfo[];
+  } catch {
+    return [];
+  }
+}
+export function listPhrases(): PhraseInfo[] {
+  const list = savedPhrases();
+  if (list.some((p) => p.id === MAIN_PHRASE) || phraseList.getBoolean(MAIN_GONE)) return list;
+  return [{id: MAIN_PHRASE, name: '', first: NO_ADDRESS, added: 0}, ...list];
+}
+const savePhrases = (list: PhraseInfo[]) => phraseList.set(PHRASES, JSON.stringify(list));
+
+/** Record the main phrase in the list, the first time it is seen (an existing wallet, or the first created). */
+export function recordMainPhrase(first: Address): void {
+  const list = savedPhrases();
+  if (phraseList.getBoolean(MAIN_GONE)) return;
+  const main = list.find((p) => p.id === MAIN_PHRASE);
+  if (main && main.first !== NO_ADDRESS) return;
+  // Saved by a rename before its address was known: fill the address in.
+  if (main) return savePhrases(list.map((p) => (p.id === MAIN_PHRASE ? {...p, first} : p)));
+  savePhrases([{id: MAIN_PHRASE, name: '', first, added: 0}, ...list]);
+}
+
+export function renamePhrase(id: string, name: string): void {
+  savePhrases(listPhrases().map((p) => (p.id === id ? {...p, name: name.trim()} : p)));
+}
+
+/** A phrase's label: what the user named it, or "Seed phrase {n}" by its place in the list. */
+export function phraseLabel(p: PhraseInfo, fallback: (n: number) => string): string {
+  return p.name || fallback(listPhrases().findIndex((x) => x.id === p.id) + 1);
+}
+
+/** The phrase whose first account is `first`, if one on this phone is. */
+export const phraseWithFirst = (first: Address): PhraseInfo | undefined =>
+  listPhrases().find((p) => p.first.toLowerCase() === first.toLowerCase());
+
+/**
+ * Keep another phrase on this phone, behind Face ID. Validated like {createWallet}. A phrase already
+ * here is not stored twice: its id comes back with `existing`.
+ */
+export async function addPhrase(mnemonic: string): Promise<{id: string; account: HDAccount; existing: boolean}> {
+  const normalized = normalize(mnemonic);
+  if (!validateMnemonic(normalized, wordlist)) throw new Error('Invalid seed phrase');
+  const account = mnemonicToAccount(normalized);
+  const same = phraseWithFirst(account.address);
+  if (same) return {id: same.id, account, existing: true};
+  const bytes = new Uint8Array(6);
+  globalThis.crypto.getRandomValues(bytes);
+  const id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  await putBio(phraseService(id), 'bitty', normalized);
+  savePhrases([...savedPhrases(), {id, name: '', first: account.address, added: Date.now()}]);
+  return {id, account, existing: false};
+}
+
+/** Remove a phrase from this phone for good: its Keychain item and its entry. Nothing changes on chain. */
+export async function removePhrase(id: string): Promise<void> {
+  await Keychain.resetGenericPassword({service: phraseService(id)}).catch(() => false);
+  if (id === MAIN_PHRASE) {
+    await Keychain.resetGenericPassword({service: legacyOpenService(SERVICE)}).catch(() => false);
+    phraseList.set(MAIN_GONE, true);
+  }
+  savePhrases(savedPhrases().filter((p) => p.id !== id));
+}
+
+/**
  * Options that gate the stored secret behind Face ID / fingerprint ONLY and keep it on this device.
  * Not "or device passcode": the phone's passcode is not the wallet's. Android's prompt is
- * biometric-only whatever this says.
+ * biometric-only whatever this says. The one exception is an iOS device with no biometric enrolled
+ * at all (see {PASSCODE}).
  */
 const SECURE: Keychain.SetOptions = {
   service: SERVICE,
   // iOS: the faces enrolled NOW. Adding or resetting a face (or Alternate Appearance) makes this copy
   // unreadable for good — someone who knows the phone's passcode cannot enrol their own face and get
-  // in; the owner restores from the recovery phrase.
+  // in; the owner restores from the seed phrase.
   // Android already behaves so: its biometric-bound key is invalidated by a new enrolment.
   accessControl: Platform.OS === 'ios' ? Keychain.ACCESS_CONTROL.BIOMETRY_CURRENT_SET : Keychain.ACCESS_CONTROL.BIOMETRY_ANY,
   accessible: Keychain.ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
@@ -62,20 +153,42 @@ export class BiometricsRequiredError extends Error {
  * `service.open`; under a password of the user's own, a sealed copy at `service.pw` (or at `service`
  * itself in the very first). Face ID is always on now and there is no password: a plain copy is moved
  * behind Face ID at launch, and a sealed one cannot be opened any more, so the phone is treated as
- * having no wallet and the user restores from the recovery phrase, which clears it.
+ * having no wallet and the user restores from the seed phrase, which clears it.
  */
 const unlockPrefs = new MMKV({id: 'bitty.unlock'});
 const legacyOpenService = (service: string) => `${service}.open`;
 const legacyPwService = (service: string) => `${service}.pw`;
 /** A secret an earlier build sealed under the user's password (`bitty-pw1:` + its JSON envelope). */
 const isLegacySealed = (stored: string) => stored.startsWith('bitty-pw1:');
-const allServices = () => [SERVICE, ...importedKeys().map(importedService)];
+const allServices = () => [SERVICE, ...savedPhrases().filter((p) => p.id !== MAIN_PHRASE).map((p) => phraseService(p.id)), ...importedKeys().map(importedService)];
 
-/** The biometric copy of `secret`. */
+/**
+ * iOS: the passcode gate, only for a device with no Face ID / Touch ID enrolled — an iPad or a Mac
+ * without one, as App Review uses. Without it such a device could not hold a wallet at all. Once a
+ * face or finger is enrolled, the next read moves the copy behind it ({resaveUnderCurrentSet}).
+ */
+const PASSCODE: Keychain.SetOptions = {...SECURE, accessControl: Keychain.ACCESS_CONTROL.DEVICE_PASSCODE};
+
+/** Whether a face or finger is enrolled now. */
+const biometryEnrolled = async (): Promise<boolean> => !!(await Keychain.getSupportedBiometryType().catch(() => null));
+
+/** iOS: whether the device has a passcode (asked only when no biometric is enrolled). */
+const passcodeSet = (): Promise<boolean> =>
+  Keychain.canImplyAuthentication({authenticationType: Keychain.AUTHENTICATION_TYPE.DEVICE_PASSCODE_OR_BIOMETRICS}).catch(() => false);
+
+/** The gate a new copy goes behind: biometric when one is enrolled; on iOS without one, the passcode. */
+async function gateNow(): Promise<{options: Keychain.SetOptions; bio: boolean}> {
+  if (await biometryEnrolled()) return {options: SECURE, bio: true};
+  if (Platform.OS === 'ios' && (await passcodeSet())) return {options: PASSCODE, bio: false};
+  throw new BiometricsRequiredError();
+}
+
+/** The protected copy of `secret`: behind Face ID / fingerprint, or on iOS without one the passcode. */
 async function putBio(service: string, username: string, secret: string): Promise<void> {
-  await assertCanProtect();
-  await Keychain.setGenericPassword(username, secret, {...SECURE, service});
-  unlockPrefs.set(`currentSet:${service}`, true);
+  const {options, bio} = await gateNow();
+  await Keychain.setGenericPassword(username, secret, {...options, service});
+  if (bio) unlockPrefs.set(`currentSet:${service}`, true);
+  else unlockPrefs.delete(`currentSet:${service}`);
 }
 
 /** Delete what earlier builds sealed under a password, and the old lock's settings. */
@@ -85,32 +198,28 @@ async function dropLegacyPassword(): Promise<void> {
 }
 
 /**
- * Refuse to store a secret behind a biometric when none is enrolled: the gate would be unreachable
- * (iOS) or silently absent (Android). The user sets one up first.
+ * Android: a secret saved before the storage was pinned may sit in the no-auth store, where it reads
+ * with no prompt at all. It is never handed out from there: it is moved behind a biometric first and
+ * read back through the prompt, and only that copy is returned. With no biometric enrolled putBio
+ * throws BiometricsRequiredError; a failed move throws too; a cancelled prompt, or a copy that still
+ * comes back unprotected, is null. Either way the wallet stays locked — fail closed.
  */
-async function assertCanProtect(): Promise<void> {
-  const type = await Keychain.getSupportedBiometryType().catch(() => null);
-  if (!type) throw new BiometricsRequiredError();
+async function protectThenRead(service: string, creds: {username: string; password: string}, prompt: string): Promise<string | null> {
+  await putBio(service, creds.username, creds.password);
+  const moved = await Keychain.getGenericPassword({service, authenticationPrompt: {title: prompt}}).catch(() => false as const);
+  if (!moved || moved.storage === Keychain.STORAGE_TYPE.AES_GCM_NO_AUTH || isLegacySealed(moved.password)) return null;
+  return moved.password;
 }
 
 /**
- * Android: a secret saved before the storage was pinned may sit in the no-auth store. Once a biometric
- * is enrolled, move it behind one. Best effort — the read already succeeded, so a failure here only
- * leaves things as they were.
- */
-async function upgradeIfUnprotected(creds: {storage?: string; username: string; password: string}, options: Keychain.SetOptions): Promise<void> {
-  if (Platform.OS !== 'android' || creds.storage !== Keychain.STORAGE_TYPE.AES_GCM_NO_AUTH) return;
-  if (!(await Keychain.getSupportedBiometryType().catch(() => null))) return;
-  await Keychain.setGenericPassword(creds.username, creds.password, options).catch(() => false);
-}
-
-/**
- * iOS: items saved under an older gate (Face ID or passcode; then any enrolled face) are saved again
- * under the current one — the faces enrolled now — once one is read (Face ID just passed). Writing
- * shows no prompt.
+ * iOS: items saved under an older gate (Face ID or passcode; then any enrolled face; or the passcode
+ * on a device with no biometric) are saved again under the faces enrolled now, once one is read.
+ * With still no biometric enrolled the copy stays behind the passcode — a biometric gate nobody can
+ * pass would lock the wallet for good. Writing shows no prompt.
  */
 async function resaveUnderCurrentSet(service: string, creds: {username: string; password: string}): Promise<void> {
   if (Platform.OS !== 'ios' || unlockPrefs.getBoolean(`currentSet:${service}`)) return;
+  if (!(await biometryEnrolled())) return;
   if (await Keychain.setGenericPassword(creds.username, creds.password, {...SECURE, service}).catch(() => false)) {
     unlockPrefs.set(`currentSet:${service}`, true);
   }
@@ -146,7 +255,9 @@ export async function hasWallet(): Promise<boolean> {
   // The very first password builds sealed it at the biometric name, in the no-auth store: no prompt to look.
   const sealedHere = bio && unlockPrefs.getString('method') === 'password' && (await Keychain.getGenericPassword({service: SERVICE}).then((c) => !!c && isLegacySealed(c.password)).catch(() => false));
   if (sealedHere) return false;
-  return bio || plain;
+  // Or only phrases added later, the main one having been deleted — or no phrase at all, just
+  // private keys imported on their own.
+  return bio || plain || savedPhrases().some((p) => p.id !== MAIN_PHRASE) || importedKeys().length > 0;
 }
 
 /** A fresh 12-word BIP-39 phrase. Show once, then persist after the backup check. Never log/transmit. */
@@ -162,10 +273,13 @@ export function generateNewMnemonic(): string {
  * so the user saw their vault gone instead of being told the phrase was wrong.
  */
 export async function createWallet(mnemonic: string): Promise<HDAccount> {
-  const normalized = mnemonic.trim().toLowerCase().replace(/\s+/g, ' ');
-  if (!validateMnemonic(normalized, wordlist)) throw new Error('Invalid recovery phrase');
+  const normalized = normalize(mnemonic);
+  if (!validateMnemonic(normalized, wordlist)) throw new Error('Invalid seed phrase');
   const account = mnemonicToAccount(normalized);
   await putBio(SERVICE, 'bitty', normalized);
+  phraseList.delete(MAIN_GONE);
+  savePhrases(savedPhrases().filter((p) => p.id !== MAIN_PHRASE));
+  recordMainPhrase(account.address);
   await Keychain.resetGenericPassword({service: legacyOpenService(SERVICE)}).catch(() => false);
   await dropLegacyPassword();
   return account;
@@ -178,7 +292,8 @@ async function readSecret(prompt: string, service = SERVICE): Promise<string | n
     authenticationPrompt: {title: prompt},
   }).catch(() => false as const);
   if (creds && !isLegacySealed(creds.password)) {
-    await upgradeIfUnprotected(creds, {...SECURE, service});
+    // Read from the no-auth store: no biometric was asked for, so this copy is not the answer.
+    if (Platform.OS === 'android' && creds.storage === Keychain.STORAGE_TYPE.AES_GCM_NO_AUTH) return protectThenRead(service, creds, prompt);
     await resaveUnderCurrentSet(service, creds);
     return creds.password;
   }
@@ -193,7 +308,7 @@ async function readSecret(prompt: string, service = SERVICE): Promise<string | n
   await putBio(service, plain.username, plain.password);
   await Keychain.resetGenericPassword({service: legacyOpenService(service)}).catch(() => false);
   const moved = await Keychain.getGenericPassword({service, authenticationPrompt: {title: prompt}}).catch(() => false as const);
-  return moved ? moved.password : null;
+  return moved && moved.storage !== Keychain.STORAGE_TYPE.AES_GCM_NO_AUTH ? moved.password : null;
 }
 
 /**
@@ -204,9 +319,20 @@ async function readSecret(prompt: string, service = SERVICE): Promise<string | n
  * means a second owner. Derived from the same phrase, so the phrase still recovers all of them.
  * Index 0 is the wallet that has always existed and keeps the default path.
  */
-export async function unlock(index = 0): Promise<HDAccount | null> {
-  const root = await unlockRoot();
+export async function unlock(index = 0, phrase: string = MAIN_PHRASE): Promise<HDAccount | null> {
+  const root = await unlockRoot(phrase);
   return root ? accountAt(root, index) : null;
+}
+
+/** Face ID on whatever key this phone keeps, for a page that needs none of them: a watched wallet in front. */
+export async function unlockAny(): Promise<boolean> {
+  for (const p of listPhrases()) {
+    const service = phraseService(p.id);
+    const kept = await Promise.all([service, legacyOpenService(service)].map((s) => Keychain.hasGenericPassword({service: s}).catch(() => false)));
+    if (kept.some(Boolean)) return !!(await unlockRoot(p.id));
+  }
+  const [key] = importedKeys();
+  return !!key && !!(await unlockImported(key));
 }
 
 /**
@@ -214,8 +340,8 @@ export async function unlock(index = 0): Promise<HDAccount | null> {
  * than one key of it at once — the vault's owner key and the fresh key it is handed to next (see
  * ./rotation). Held only for the operation in hand, like the account {unlock} returns.
  */
-export async function unlockRoot(): Promise<HDKey | null> {
-  const m = await readSecret(tr('mobile.app.unlock_prompt'), SERVICE);
+export async function unlockRoot(phrase: string = MAIN_PHRASE): Promise<HDKey | null> {
+  const m = await readSecret(tr('mobile.app.unlock_prompt'), phraseService(phrase));
   return m ? HDKey.fromMasterSeed(mnemonicToSeedSync(m)) : null;
 }
 
@@ -245,15 +371,35 @@ export function oneTimeKeys(root: HDKey, index: number): (k: number) => PrivateK
  * Switching vaults must not ask for Face ID — the addresses are public, so they are read once and
  * cached, and the key stays behind the prompt where it belongs.
  */
-export async function addressesUpTo(count: number): Promise<`0x${string}`[] | null> {
-  const m = await readSecret('Add a vault');
+export async function addressesUpTo(count: number, phrase: string = MAIN_PHRASE): Promise<`0x${string}`[] | null> {
+  const m = await readSecret(tr('mobile.app.prompt_add_wallet'), phraseService(phrase));
   if (!m) return null;
-  return Array.from({length: count}, (_, i) => mnemonicToAccount(m, {accountIndex: i}).address);
+  // The seed is worked out once: it is the slow part (2048 rounds of hashing, in JS), and doing it for
+  // each account made adding a wallet slower with every wallet already there.
+  const root = HDKey.fromMasterSeed(mnemonicToSeedSync(m));
+  return Array.from({length: count}, (_, i) => accountAt(root, i).address);
 }
 
-/** Reveal the raw recovery phrase (Face ID). Null if cancelled. */
-export async function revealMnemonic(): Promise<string | null> {
-  return readSecret('Reveal your recovery phrase');
+/**
+ * The private key of account `index` of `phrase` (m/44'/60'/index'/0/0), or of its one-time key `k`
+ * (m/44'/60'/index'/1/k), behind Face ID, for the owner to take elsewhere. Null if cancelled. Never logged or sent anywhere.
+ */
+export async function exportAccountKey(index: number, phrase: string = MAIN_PHRASE, k?: number): Promise<`0x${string}` | null> {
+  const m = await readSecret(tr('mobile.app.prompt_show_key'), phraseService(phrase));
+  if (!m) return null;
+  const key = HDKey.fromMasterSeed(mnemonicToSeedSync(m)).derive(hdPathOf(index, k).path).privateKey;
+  return key ? toHex(key) : null;
+}
+
+/** An imported private key, behind Face ID, for the owner to take elsewhere. Null if cancelled. */
+export async function exportImportedKey(address: Address): Promise<`0x${string}` | null> {
+  const key = await readSecret(tr('mobile.app.prompt_show_key'), importedService(address));
+  return key ? (key as `0x${string}`) : null;
+}
+
+/** Reveal the raw seed phrase (Face ID). Null if cancelled. */
+export async function revealMnemonic(phrase: string = MAIN_PHRASE): Promise<string | null> {
+  return readSecret(tr('mobile.app.prompt_reveal_phrase'), phraseService(phrase));
 }
 
 /**
@@ -299,6 +445,14 @@ export async function importPrivateKey(key: `0x${string}`): Promise<Address> {
   return address;
 }
 
+/** Remove an imported key from this phone for good: its Keychain item and its entry. Nothing changes on chain. */
+export async function removeImportedKey(address: Address): Promise<void> {
+  const service = importedService(address);
+  await Keychain.resetGenericPassword({service}).catch(() => false);
+  await Keychain.resetGenericPassword({service: legacyOpenService(service)}).catch(() => false);
+  imported.set(IMPORTED, JSON.stringify(importedKeys().filter((a) => a.toLowerCase() !== address.toLowerCase())));
+}
+
 /** The imported key at `address`, behind Face ID. Null if cancelled, or if it is not on this phone. */
 export async function unlockImported(address: Address): Promise<PrivateKeyAccount | null> {
   const key = await readSecret(tr('mobile.app.unlock_prompt'), importedService(address));
@@ -312,4 +466,6 @@ export async function wipe(): Promise<void> {
   // The probe a temporary build kept behind Face ID.
   await Keychain.resetGenericPassword({service: 'io.bitty.vault.faceid-probe'}).catch(() => false);
   imported.delete(IMPORTED);
+  phraseList.delete(PHRASES);
+  phraseList.delete(MAIN_GONE);
 }

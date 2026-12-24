@@ -82,27 +82,36 @@ export async function fetchUniversalRoute(o: {
     `${API_BASE}/api/ethereum/trade/route?network=${o.network}` +
     `&tokenIn=${o.tokenIn}&tokenOut=${o.tokenOut}` +
     `&amountIn=${o.amountIn.toString()}&slippageBps=${o.slippageBps}`;
-  try {
-    const res = await apiFetch(url);
-    if (!res.ok) return null;
-    const j = (await res.json()) as {
-      route?: string | null;
-      amountOut?: string;
-      minOut?: string;
-      receive?: string;
-      minReceive?: string;
-      hops?: string[];
-    };
-    if (!j?.route || !j.amountOut || !j.minOut) return null;
-    return {
-      route: j.route as Hex,
-      amountOut: BigInt(j.amountOut),
-      minOut: BigInt(j.minOut),
-      receive: BigInt(j.receive ?? j.amountOut),
-      minReceive: BigInt(j.minReceive ?? j.minOut),
-      hops: j.hops ?? [],
-    };
-  } catch {
-    return null;
+  // The service reads every candidate pool on chain and can take 10–15 s; at its time limit it
+  // answers 504. That is "did not answer", not "no pool": asked again, and if it still does not
+  // answer, said so — a treasury trade of USDT for ETH was refused as "No Uniswap pool" this way.
+  // Null only when the service answered and found no route.
+  for (let attempt = 0; ; attempt++) {
+    let res: Response | null = null;
+    try {
+      res = await apiFetch(url);
+    } catch {}
+    if (res?.ok) {
+      const j = (await res.json().catch(() => null)) as {
+        route?: string | null;
+        amountOut?: string;
+        minOut?: string;
+        receive?: string;
+        minReceive?: string;
+        hops?: string[];
+      } | null;
+      if (!j?.route || !j.amountOut || !j.minOut) return null;
+      return {
+        route: j.route as Hex,
+        amountOut: BigInt(j.amountOut),
+        minOut: BigInt(j.minOut),
+        receive: BigInt(j.receive ?? j.amountOut),
+        minReceive: BigInt(j.minReceive ?? j.minOut),
+        hops: j.hops ?? [],
+      };
+    }
+    // A 4xx is an answer (a pair or amount the service refuses): no route.
+    if (res && res.status >= 400 && res.status < 500) return null;
+    if (attempt >= 2) throw new Error('The trade route service did not answer. Try again in a moment.');
   }
 }

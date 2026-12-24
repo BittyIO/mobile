@@ -1,4 +1,5 @@
 import React, {useMemo} from 'react';
+import {FIT} from '@/core/text-scale';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useRoute, type RouteProp} from '@react-navigation/native';
 import type {RootStackParamList} from '@/App';
@@ -17,6 +18,9 @@ import {useColors, useStyles, type Colors, MONO} from '@/theme';
 import {useT} from '@/i18n';
 import {useAssetCatalog} from '@/core/asset-catalog';
 import {openLink} from '@/core/open-link';
+import {useActiveVaultAddress} from '@/core/active-vault';
+import {useWalletMode} from '@/core/account-mode';
+import {useAllowancesOff} from '@/vault/risk';
 
 /**
  * One asset, in full: what it is, what the vault holds of it, and how it can be traded.
@@ -37,6 +41,10 @@ export function AssetDetailScreen() {
   const {symbol} = useRoute<RouteProp<RootStackParamList, 'AssetDetail'>>().params;
   const network = useNetwork((s) => s.network);
   const catalog = useAssetCatalog(network);
+  // As on the Trade tab: no price feed is needed where market trades are not priced.
+  const walletOn = useWalletMode(network);
+  const marketUnlimited = useAllowancesOff(useActiveVaultAddress(network), network).marketUnlimited;
+  const marketable = (sym: string) => isAmmLiquid(network, sym, {feedless: walletOn || marketUnlimited});
   const asset = useMemo(() => catalog.find((a) => a.symbol === symbol), [catalog, symbol]);
 
   const prices = usePrices(network);
@@ -85,14 +93,14 @@ export function AssetDetailScreen() {
       contentContainerStyle={styles.body}>
       {/* The asset itself: what it is, and what one of it costs. */}
       <View style={styles.hero}>
-        <TokenIcon symbol={asset.symbol} uri={asset.icon} size={56} />
+        <TokenIcon symbol={asset.symbol} uri={asset.icon} size={56} network={network} />
         <Text style={styles.sym}>{sym}</Text>
         {company(asset.symbol, asset.tokenName) ? (
           <Text style={styles.company}>{company(asset.symbol, asset.tokenName)}</Text>
         ) : null}
         {/* A tokenized stock is one issuer's claim on the share: which one, under the company. */}
         {asset.issuer ? <Text style={styles.issuer}>{t('mobile.trade.issued_by', {issuer: asset.issuer})}</Text> : null}
-        <Text style={styles.price}>{price != null ? fmtUsd(price) : '—'}</Text>
+        <Text {...FIT} style={styles.price}>{price != null ? fmtUsd(price) : '—'}</Text>
         {/* The day's move under the figure it moved: a price with nothing beside it says what to
             pay and not whether it is a good moment, which is the question the number invites. */}
         {change(detail?.change.h24) ? <Text style={styles.heroChange}>{change(detail?.change.h24)}</Text> : null}
@@ -186,18 +194,18 @@ export function AssetDetailScreen() {
         {/* Why a pair offers Limit only: the guard registers the Ondo and Robinhood stocks without
             the AMM-liquid bit, because no Uniswap pool prices them. Said here rather than left for
             the order form to refuse. */}
-        {/* And where there are no limit orders either (Robinhood: no CoW, and its UniswapX adapter
-            is retired), an asset the guard cannot price for Market is not tradable at all. */}
+        {/* And where there are no limit orders either (no CoW adapter), an asset the guard cannot
+            price for Market is not tradable at all. */}
         <Row
           label={t('mobile.trade.market_trading')}
           value={
-            isAmmLiquid(network, asset.symbol)
+            marketable(asset.symbol)
               ? t('mobile.trade.market_available')
               : adapterByName(network, 'CoW Swap')
                 ? t('mobile.trade.limit_only')
                 : t('mobile.trade.not_tradable_title')
           }
-          tone={isAmmLiquid(network, asset.symbol) ? c.success : c.subtext}
+          tone={marketable(asset.symbol) ? c.success : c.subtext}
         />
       </View>
     </ScrollView>
@@ -220,7 +228,7 @@ function Row({
     <View style={styles.row}>
       <Text style={styles.label}>{label}</Text>
       {typeof value === 'string' ? (
-        <Text style={[styles.value, strong && styles.valueStrong, tone ? {color: tone} : null]} numberOfLines={1}>
+        <Text style={[styles.value, strong && styles.valueStrong, tone ? {color: tone} : null]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
           {value}
         </Text>
       ) : (

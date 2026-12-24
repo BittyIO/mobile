@@ -5,7 +5,7 @@ import {Sheet} from '@/components/Sheet';
 import {displaySymbol} from '@/core/format';
 import {useNetwork, NETWORKS, NETWORK_LABEL, networkLabel} from '@/core/network-store';
 import {isAssetsList, storedLists, unnamedListLabel, watchListLabel} from '@/core/favorites-store';
-import {useVaults, vaultLabel} from '@/core/vault-store';
+import {eachWallet, useVaults, vaultLabel, walletKeyOf} from '@/core/vault-store';
 import {LANGUAGES} from '@/core/language-store';
 import {translate} from '@/i18n';
 import type {Network} from '@/core/chain';
@@ -103,9 +103,8 @@ export const shareText = (network: Network, symbols: string[]) =>
  * Parse text in that shape back into a chain and a set of tickers.
  *
  * Deliberately forgiving about everything except the chain: any separator run, any case, a
- * missing space. The chain is REQUIRED — `label` is null when the text names none, and the
- * caller refuses it — because importing a Base list onto mainnet would silently star the subset
- * of tickers that happen to exist on both, which is the one result nobody can check.
+ * missing space. The chain is REQUIRED — `label` is null when the text names none, and the caller
+ * refuses it — because text without one is not a list this app shared.
  */
 /**
  * Every name a chain answers to: its canonical label, its own id, and its name in all fifteen
@@ -224,10 +223,10 @@ export function WatchlistMenu({
   const fromVaults = useMemo(() => {
     if (!open) return [];
     const name = (n: number) => t('mobile.app.vault_n', {n});
-    return vaults
-      .filter((v) => v.index !== activeVault)
+    return eachWallet(vaults)
+      .filter((v) => walletKeyOf(v.index, vaults) !== walletKeyOf(activeVault, vaults))
       .flatMap((v) => {
-        const lists = storedLists(network, v.index);
+        const lists = storedLists(v.index);
         return lists
           .filter((l) => l.symbols.length > 0)
           .map((l) => ({
@@ -242,7 +241,7 @@ export function WatchlistMenu({
           }));
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, network, vaults, activeVault]);
+  }, [open, vaults, activeVault]);
 
   /** Move between the sheet's faces, leaving no message from the last one behind. */
   const go = (next: 'source' | 'shared' | 'local') => {
@@ -295,24 +294,17 @@ export function WatchlistMenu({
     Keyboard.dismiss();
     const parsed = parseShared(draft);
     /**
-     * The chain is required, not inferred.
-     *
-     * Bare tickers used to import onto whatever was in front, which is the one outcome nobody
-     * can check: the paste looks like it worked and the list is whatever the two chains happen
-     * to share. A shared list always carries its chain — that is what the share text is for —
+     * The chain is required: a shared list always carries it — that is what the share text is for —
      * so text that does not is not a shared list, and saying so costs one more paste.
      */
     if (!parsed.label) {
       setError(t('mobile.home.import_needs_network', {network: networkLabel(network, t)}));
       return;
     }
-    // A chain was named and it is not one we know, or not this one: say which.
+    // A chain was named and it is not one we know: say which. Any other is fine, since a list is not
+    // one network's: what of it the editor offers is what is added.
     if (!parsed.network) {
       setError(t('mobile.home.import_wrong_network', {network: parsed.label}));
-      return;
-    }
-    if (parsed.network !== network) {
-      setError(t('mobile.home.import_wrong_network', {network: networkLabel(parsed.network, t)}));
       return;
     }
     if (onImport(parsed.symbols) === 0) {
@@ -556,7 +548,7 @@ const makeStyles = (c: Colors) =>
       textAlignVertical: 'top',
     },
     error: {color: c.danger, fontSize: 12, lineHeight: 17, marginTop: 8},
-    use: {height: 52, borderRadius: 26, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center', marginVertical: 16},
+    use: {minHeight: 52, paddingVertical: 8, borderRadius: 26, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center', marginVertical: 16},
     useOff: {backgroundColor: c.neutralSoft},
     useText: {color: '#fff', fontSize: 15, fontWeight: '700'},
     useTextOff: {color: c.subtext},

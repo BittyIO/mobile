@@ -1,10 +1,11 @@
 import React, {useEffect, useRef} from 'react';
+import {softMessage} from '@/core/soft-errors';
 import {ActivityIndicator, Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Path} from 'react-native-svg';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {create} from 'zustand';
-import {EXPLORER_TX, type Network} from '@/core/chain';
+import {EXPLORER_NAME, EXPLORER_TX, type Network} from '@/core/chain';
 import {trackTx, usePending} from '@/vault/pending';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
@@ -110,7 +111,9 @@ export function showTx(
     },
     error: (detail?: string) => {
       stop();
-      useToasts.getState().update(id, {kind: 'error', detail});
+      // Signed and waiting for the multisig's other owners: done for now, not failed.
+      const soft = softMessage(detail);
+      useToasts.getState().update(id, soft ? {kind: 'success', detail: soft} : {kind: 'error', detail});
     },
     /**
      * Nothing was submitted after all — a precondition the handler only discovers once it is under
@@ -175,7 +178,7 @@ function Row({item, index}: {item: Toast; index: number}) {
   const detail = item.detail ?? t(stage);
   const tint = item.kind === 'success' ? c.success : item.kind === 'error' ? c.danger : c.subtext;
   // Tronscan names a transaction by its id without the 0x the app carries it with.
-  const tronTx = item.network === 'tron-nile' || explorer?.includes('tronscan');
+  const tronTx = item.network === 'tron' || item.network === 'tron-nile' || explorer?.includes('tronscan');
   const link = item.hash && explorer ? explorer + (tronTx ? item.hash.replace(/^0x/, '') : item.hash) : null;
 
   /**
@@ -237,7 +240,7 @@ function Row({item, index}: {item: Toast; index: number}) {
         style={styles.body}
         // The transaction, which is what a reader wants from a toast that names one. Nothing to
         // open while it is still being signed, so the card is inert until the hash arrives.
-        onPress={link ? () => openLink(link, item.explorer?.name ?? (tronTx ? 'Tronscan' : 'Etherscan')) : undefined}
+        onPress={link ? () => openLink(link, item.explorer?.name ?? (item.network && EXPLORER_NAME[item.network])) : undefined}
         onLongPress={() => item.hash && Clipboard.setString(item.hash)}
         accessibilityRole={link ? 'link' : 'text'}
         accessibilityLabel={[item.title, detail, short].filter(Boolean).join(' · ')}>
@@ -255,7 +258,7 @@ function Row({item, index}: {item: Toast; index: number}) {
           )}
         </View>
         <View style={styles.text}>
-          <Text style={styles.title} numberOfLines={1}>
+          <Text style={styles.title} numberOfLines={2}>
             {item.title}
           </Text>
           <Text style={[styles.detail, {color: tint}]} numberOfLines={2}>

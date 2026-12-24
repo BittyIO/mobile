@@ -1,3 +1,4 @@
+import {isTestnet, type Network} from '@/core/chain';
 import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
@@ -8,7 +9,13 @@ import type {RootStackParamList} from '@/App';
 import {TokenIcon} from '@/components/TokenIcon';
 import {Amount} from '@/components/Amount';
 import {ProtocolChip} from '@/components/ProtocolIcon';
-import {useNetwork} from '@/core/network-store';
+import {networkLabel, useNetwork} from '@/core/network-store';
+import {NetworkIcon} from '@/components/NetworkSwitcher';
+import {actOn, useMainNetworks, useShowsAll} from '@/core/network-view';
+import {earnAllRows, earnAssets, type EarnAllRow, type EarnAsset} from '@/core/earn-all';
+import {assetId} from '@/core/favorites-store';
+import {routeApy, useAllApy} from '@/vault/all-apy';
+import {useAllHoldings} from '@/vault/all-holdings';
 import {formatUnits} from 'viem';
 import {useVaultPositions} from '@/vault/useVaultPositions';
 import {useFlows} from '@/vault/useFlows';
@@ -16,9 +23,10 @@ import {useVaultBalances} from '@/vault/useVaultBalances';
 import {earnedRaw} from '@/vault/flows';
 import {usePrices} from '@/vault/usePrices';
 import {usdValue} from '@/core/prices';
-import {balanceOfSymbol} from '@/vault/read';
-import {adapterByName} from '@/core/protocols';
-import {getLidoUnstake, NO_UNSTAKE, type LidoUnstake} from '@/vault/lido';
+import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
+import {getLidoUnstake, NO_UNSTAKE, queuedStakeAdapter, queueUnits, type LidoUnstake} from '@/vault/lido';
+import {TRON_STAKE} from '@/vault/tron-stake';
+import {useOwnerEnergy} from '@/vault/useOwnerEnergy';
 import type {Address} from 'viem';
 import {fetchProtocolApy, EMPTY_APY, type ProtocolApy} from '@/vault/apy';
 import {stakeRoutes as buildStakeRoutes, lendRoutes as buildLendRoutes, type EarnRoute} from '@/vault/earn-routes';
@@ -26,16 +34,27 @@ import {fmtNum, displaySymbol} from '@/core/format';
 import type {Position} from '@/vault/positions';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
-import {useAssetCatalog} from '@/core/asset-catalog';
+import {currentCatalog, useAssetCatalog, useCatalogVersion} from '@/core/asset-catalog';
 
 const fmt = (v: number | string): string => fmtNum(Number(v));
+/**
+ * What a position has earned, at most three decimals: +0.235, not +0.23557. The digits past the
+ * third change every block and say nothing a glance needs. Cut, not rounded, so it never shows more
+ * than was earned; a figure that three decimals would show as 0 keeps its own digits.
+ */
+const fmtEarned = (v: number | string): string => {
+  const n = Number(v);
+  if (!(Math.abs(n) < 1)) return fmtNum(n);
+  const cut = Math.trunc(n * 1000) / 1000;
+  return cut === 0 ? fmtNum(n) : fmtNum(cut);
+};
 
 // A deposit/withdraw route — see {EarnRoute}, which this page and the deposit form share.
 type Route = EarnRoute;
 type Row = {route: Route; pos: Position | null};
 
 /** A catalog row: asset + protocol, its position amount, and inline Deposit/Withdraw. */
-function EarnRow({
+export function EarnRow({
   row,
   free,
   amountKnown,
@@ -43,6 +62,7 @@ function EarnRow({
   dust,
   queue,
   apy,
+  energyRate,
   protocolName,
   first,
   last,
@@ -65,6 +85,8 @@ function EarnRow({
    */
   queue: {unstaking: string; claimable: string} | null;
   apy: number | null;
+  /** TRON Stake pays energy, not yield: today's energy a day per staked TRX, shown where the APY is. */
+  energyRate?: number | null;
   /** Shown as a small logo after the APY when the section mixes protocols (Sky / Lido). */
   protocolName?: string;
   /** Opens this position's own page, where the actions and the explanations live. */
@@ -91,14 +113,24 @@ function EarnRow({
                   <Text style={styles.apyText}>{t('mobile.earn.apy_rate', {rate: apy.toFixed(2)})}</Text>
                 </View>
               ) : null}
+              {energyRate != null && energyRate > 0 ? (
+                <View style={styles.apyPill}>
+                  <Text style={styles.apyText}>{t('mobile.earn.energy_rate', {rate: energyRate.toFixed(1)})}</Text>
+                </View>
+              ) : null}
               {protocolName ? <ProtocolChip name={protocolName} size={14} /> : null}
             </View>
             <Text style={styles.rowSub}>{free != null ? <Amount v={fmt(free)} size={13} color={c.subtext} /> : '—'}</Text>
           </View>
         </View>
+        {/* What it has earned on top, the line that changes; under it the amount in the position. */}
         <View style={styles.amtCol}>
-          <Text style={styles.amt}>{!amountKnown ? '—' : dust ? '< 0.01' : <Amount v={fmt(amount)} size={15} />}</Text>
-          {earned && Number(earned) > 0 ? <Text style={styles.earned}>+ <Amount v={fmt(earned)} size={12} color={c.success} /></Text> : null}
+          {earned && Number(earned) > 0 ? (
+            <Text style={styles.earnedTop}>
+              +<Amount v={fmtEarned(earned)} size={15} color={c.success} />
+            </Text>
+          ) : null}
+          <Text style={styles.held}>{!amountKnown ? '—' : dust ? '< 0.01' : <Amount v={fmt(amount)} size={13} color={c.subtext} />}</Text>
           {queue && Number(queue.unstaking) > 0 ? (
             <Text style={styles.queued}>
               {t('vault.unstaking')} <Amount v={fmt(queue.unstaking)} size={12} color={c.subtext} />
@@ -118,7 +150,7 @@ function EarnRow({
 /** The card the rows sit in, the same one as the Overview asset list. No column header: the section
  *  title already says what the amount is, and the first row draws no line above itself. */
 /** A section card with its title inside as the header row (the Overview's Assets card pattern). */
-function EarnTable({
+export function EarnTable({
   title,
   afterTitle,
   right,
@@ -147,40 +179,317 @@ function EarnTable({
   );
 }
 
+/** Every network's positions and markets while the Overview is of all of them; else the chosen one's. */
 export function EarnScreen() {
+  return useShowsAll() ? <AllNetworksEarn /> : <OneNetworkEarn />;
+}
+
+/** The page both share: two sections, pulled to refresh. */
+function EarnPage({refreshing, onRefresh, yields, lends, lendName}: {
+  refreshing: boolean;
+  onRefresh: () => void;
+  yields: React.ReactNode;
+  lends: React.ReactNode;
+  lendName: string | undefined;
+}) {
   const tabBarHeight = useBottomTabBarHeight();
-  // Off, the rows say what the money is doing — yielding, lending — and not who with.
   const headerHeight = useTransparentHeaderInset();
   const {t} = useT();
   const c = useColors();
+  const styles = useStyles(makeStyles);
+  return (
+    <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical
+      style={styles.container}
+      // The bar is translucent and the list runs under it, so the bottom padding has to be the
+      // bar's real height or the last row can never be scrolled clear of it.
+      contentContainerStyle={[styles.content, {paddingTop: 8, paddingBottom: tabBarHeight + 16}]}
+      contentInset={{top: headerHeight}}
+      contentOffset={{x: 0, y: -headerHeight}}
+      scrollIndicatorInsets={{top: headerHeight}}
+      automaticallyAdjustContentInsets={false}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.text} colors={[c.accent]} />}>
+      {/* Flexible Yield: Sky and Lido share it, so each row carries its protocol after the APY. */}
+      <View style={styles.section}>
+        <EarnTable title={t('vault.flexible_yield')}>
+          {yields}
+        </EarnTable>
+      </View>
+
+      {/* Flexible Lend: one protocol, named in the header. */}
+      <View style={styles.section}>
+        <EarnTable title={t('vault.flexible_lend')} right={lendName ? <ProtocolChip name={lendName} size={16} /> : undefined}>
+          {lends}
+        </EarnTable>
+      </View>
+
+    </ScrollView>
+  );
+}
+
+type AllRow = EarnAllRow<Network, Route>;
+
+/**
+ * One asset over every network: what is in it altogether and the rates it is paid. Tapped, it opens a
+ * line for each network under it, with that network's rate and part of the total; a line opens its
+ * page. An asset on one network alone has no lines, and opens its page itself.
+ */
+function EarnAssetRow({asset, first, last, protocolName, queueOf, onOpen}: {
+  asset: EarnAsset<Network, Route>;
+  first: boolean;
+  last: boolean;
+  /** Shown as a small logo after the name when the section mixes protocols (Sky / Lido). */
+  protocolName?: string;
+  queueOf: (row: AllRow) => {unstaking: string; claimable: string} | null;
+  onOpen: (row: AllRow) => void;
+}) {
+  const {t} = useT();
+  const c = useColors();
+  const styles = useStyles(makeStyles);
+  const symbol = asset.rows[0].route.asset.symbol;
+  const several = asset.rows.length > 1;
+  const [opened, setOpened] = useState(false);
+  const open = several && opened;
+  const apys = asset.rows.flatMap((row) => (row.apy != null ? [row.apy] : []));
+  const [low, high] = [Math.min(...apys), Math.max(...apys)];
+  const rate = !apys.length ? null : !several ? high.toFixed(2) : low.toFixed(1) === high.toFixed(1) ? high.toFixed(1) : `${low.toFixed(1)}–${high.toFixed(1)}`;
+  // Open, each line says its own.
+  const queues = open ? [] : asset.rows.flatMap((row) => queueOf(row) ?? []);
+  const unstaking = queues.reduce((n, q) => n + Number(q.unstaking), 0);
+  const claimable = queues.reduce((n, q) => n + Number(q.claimable), 0);
+  const said = (amount: number, usd: number | null, size: number) =>
+    amount > 0 && amount < 0.01 && usd != null && usd < 0.01 ? '< 0.01' : <Amount v={fmt(amount)} size={size} color={c.subtext} />;
+  return (
+    <View style={[styles.trWrap, styles.assetWrap, first && styles.trFirst, last && styles.trLast]}>
+      <Pressable
+        style={styles.trTop}
+        accessibilityRole="button"
+        accessibilityState={several ? {expanded: open} : undefined}
+        onPress={() => (several ? setOpened((v) => !v) : onOpen(asset.rows[0]))}>
+        <View style={styles.assetCell}>
+          <TokenIcon symbol={symbol} size={34} network={several ? undefined : asset.rows[0].network} />
+          <View style={styles.assetText}>
+            <View style={styles.symLine}>
+              <Text style={styles.sym}>{displaySymbol(symbol)}</Text>
+              {rate != null ? (
+                <View style={styles.apyPill}>
+                  <Text style={styles.apyText}>{t('mobile.earn.apy_rate', {rate})}</Text>
+                </View>
+              ) : null}
+              {protocolName ? <ProtocolChip name={protocolName} size={14} /> : null}
+            </View>
+            <Text style={styles.rowSub}>{asset.free != null ? <Amount v={fmt(asset.free)} size={13} color={c.subtext} /> : '—'}</Text>
+          </View>
+        </View>
+        <View style={styles.amtCol}>
+          {asset.earned > 0 ? (
+            <Text style={styles.earnedTop}>
+              +<Amount v={fmtEarned(asset.earned)} size={15} color={c.success} />
+            </Text>
+          ) : null}
+          <Text style={styles.held}>{asset.amount == null ? '—' : said(asset.amount, asset.queued > 0 ? null : asset.usd, 13)}</Text>
+          {unstaking > 0 ? (
+            <Text style={styles.queued}>
+              {t('vault.unstaking')} <Amount v={fmt(unstaking)} size={12} color={c.subtext} />
+            </Text>
+          ) : null}
+          {claimable > 0 ? (
+            <Text style={[styles.queued, {color: c.success}]}>
+              {t('vault.claimable')} <Amount v={fmt(claimable)} size={12} color={c.success} />
+            </Text>
+          ) : null}
+        </View>
+      </Pressable>
+      {open ? (
+        <View style={styles.nets}>
+          {asset.rows.map((row) => {
+            const queue = queueOf(row);
+            return (
+              <Pressable key={row.network} accessibilityRole="button" style={({pressed}) => [styles.net, pressed && styles.netPressed]} onPress={() => onOpen(row)}>
+                <NetworkIcon network={row.network} size={16} />
+                <Text style={styles.netName} numberOfLines={1}>
+                  {networkLabel(row.network, t)}
+                </Text>
+                {row.apy != null ? <Text style={styles.netApy}>{t('mobile.earn.apy_rate', {rate: row.apy.toFixed(2)})}</Text> : null}
+                <View style={styles.netAmt}>
+                  {row.amount == null || row.amount > 0 ? (
+                    <Text style={styles.netHeld} numberOfLines={1}>
+                      {row.amount == null ? '—' : said(row.amount, row.usd, 12)}
+                      {row.earned > 0 ? (
+                        <Text style={styles.netEarned}>
+                          {' '}+<Amount v={fmtEarned(row.earned)} size={12} color={c.success} />
+                        </Text>
+                      ) : null}
+                    </Text>
+                  ) : null}
+                  {queue && Number(queue.unstaking) > 0 ? (
+                    <Text style={styles.netHeld}>
+                      {t('vault.unstaking')} <Amount v={fmt(queue.unstaking)} size={12} color={c.subtext} />
+                    </Text>
+                  ) : null}
+                  {queue && Number(queue.claimable) > 0 ? (
+                    <Text style={styles.netEarned}>
+                      {t('vault.claimable')} <Amount v={fmt(queue.claimable)} size={12} color={c.success} />
+                    </Text>
+                  ) : null}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const MIN_APY_ALL = 0.05;
+
+/**
+ * Earn over every network. A deposit on Arbitrum is at the top of the page whichever network is in
+ * front; opening a row puts its network there. The amounts are the Overview's ({useAllHoldings}), so
+ * the two pages agree.
+ */
+function AllNetworksEarn() {
+  const {t} = useT();
+  const styles = useStyles(makeStyles);
+  const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const networks = useMainNetworks();
+  const all = useAllHoldings(true);
+  const catalogs = useCatalogVersion();
+  const list = networks.join(',');
+  const menus = useMemo(
+    () =>
+      (list ? (list.split(',') as Network[]) : []).map((network) => {
+        const assets = currentCatalog(network);
+        return {network, stake: buildStakeRoutes(network, assets), lend: buildLendRoutes(network, assets)};
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the version stands for the catalogs
+    [list, catalogs],
+  );
+  const [tick, setTick] = useState(0);
+  const rates = useAllApy(useMemo(() => menus.map((m) => ({network: m.network, routes: [...m.stake, ...m.lend]})), [menus]), tick);
+
+  // How much of what is leaving a stake can be claimed already, asked only where something is.
+  const leaving = all.accounts
+    .flatMap(({network, address}) => {
+      const amount = (all.slotOf(network) ?? []).flatMap((r) => r.legs).reduce((s, l) => s + (l.kind === 'unstaking' ? l.amount : 0), 0);
+      return amount > 0 ? [`${network}:${address}:${amount}`] : [];
+    })
+    .join(',');
+  const [queues, setQueues] = useState<Record<string, LidoUnstake>>({});
+  useEffect(() => {
+    let live = true;
+    for (const id of leaving ? leaving.split(',') : []) {
+      const [network, address] = id.split(':') as [Network, Address];
+      const adapter = queuedStakeAdapter(network)?.protocol;
+      if (!adapter) continue;
+      getLidoUnstake(address, adapter, network)
+        .then((v) => live && setQueues((q) => ({...q, [`${network}:${address}`]: v})))
+        .catch(() => {});
+    }
+    return () => {
+      live = false;
+    };
+  }, [leaving, tick]);
+  const queueOf = (row: AllRow) => {
+    if (row.queued <= 0) return null;
+    const at = all.accounts.find((a) => a.network === row.network);
+    const q = at && queues[`${at.network}:${at.address}`];
+    if (!q) return {unstaking: String(row.queued), claimable: '0'};
+    const units = queueUnits(row.network);
+    return {unstaking: formatUnits(q.unstaking, units), claimable: formatUnits(q.claimable, units)};
+  };
+
+  const loading = all.loading || rates.loading;
+  const [pulled, setPulled] = useState(false);
+  useEffect(() => {
+    if (!loading) setPulled(false);
+  }, [loading]);
+  const {refresh} = all;
+  const onRefresh = () => {
+    setPulled(true);
+    setTick((n) => n + 1);
+    refresh();
+  };
+
+  const render = (kind: 'stake' | 'lend', empty: string) => {
+    const rows = earnAllRows(
+      menus.map((m) => ({
+        network: m.network,
+        routes: m[kind],
+        held: all.slotOf(m.network),
+        has: all.accounts.some((a) => a.network === m.network),
+        apy: (r: Route) => routeApy(rates.apyOn(m.network), r),
+      })),
+      MIN_APY_ALL,
+    );
+    if (rows.length === 0) return <Text style={styles.empty}>{empty}</Text>;
+    return earnAssets(rows, assetId).map((asset, i, assets) => (
+      <EarnAssetRow
+        key={asset.id}
+        asset={asset}
+        first={i === 0}
+        last={i === assets.length - 1}
+        protocolName={kind === 'stake' ? asset.rows[0].route.name : undefined}
+        queueOf={queueOf}
+        onOpen={(row) => {
+          actOn(row.network);
+          nav.navigate('EarnDetail', {
+            protocol: row.route.protocol,
+            asset: row.route.asset.address,
+            symbol: row.route.asset.symbol,
+            name: row.route.name,
+            lend: kind === 'lend',
+          });
+        }}
+      />
+    ));
+  };
+
+  return (
+    <EarnPage
+      refreshing={pulled && loading}
+      onRefresh={onRefresh}
+      yields={render('stake', t('mobile.earn.no_yield_markets'))}
+      lends={render('lend', t('mobile.earn.no_lend_markets'))}
+      lendName={menus.flatMap((m) => m.lend)[0]?.name}
+    />
+  );
+}
+
+function OneNetworkEarn() {
+  const {t} = useT();
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const network = useNetwork((s) => s.network);
   const assets = useAssetCatalog(network);
   const bal = useVaultBalances(network);
-  const pos = useVaultPositions(bal.vault, network);
-  // Lido's withdrawal queue, read from the chain as the Overview and the detail page do. Re-read
-  // whenever the positions do, so an unstake or a claim shows here without a second pull.
-  const lidoAdapter = adapterByName(network, 'Lido');
+  const pos = useVaultPositions(bal.readAt, network);
+  // The staking queue (Lido's, or TRON Stake's unstake), read from the chain as the Overview and the
+  // detail page do. Re-read whenever the positions do, so an unstake or a claim shows here without a
+  // second pull.
+  const lidoAdapter = queuedStakeAdapter(network)?.protocol ?? null;
   const [lidoQueue, setLidoQueue] = useState<{key: string; v: LidoUnstake} | null>(null);
-  const queueKey = bal.vault && lidoAdapter ? `${network}:${bal.vault.toLowerCase()}` : '';
+  const queueKey = bal.readAt && lidoAdapter ? `${network}:${bal.readAt.toLowerCase()}` : '';
   useEffect(() => {
-    if (!bal.vault || !lidoAdapter) return;
+    if (!bal.readAt || !lidoAdapter) return;
     let live = true;
-    const key = `${network}:${bal.vault.toLowerCase()}`;
-    getLidoUnstake(bal.vault as Address, lidoAdapter, network)
+    const key = `${network}:${bal.readAt.toLowerCase()}`;
+    getLidoUnstake(bal.readAt as Address, lidoAdapter, network)
       .then((v) => live && setLidoQueue({key, v}))
       .catch(() => live && setLidoQueue((q) => (q?.key === key ? q : {key, v: NO_UNSTAKE})));
     return () => {
       live = false;
     };
-  }, [bal.vault, network, lidoAdapter, pos.positions]);
+  }, [bal.readAt, network, lidoAdapter, pos.positions]);
   const queueFor = (route: Route): {unstaking: string; claimable: string} | null => {
     if (!lidoAdapter || route.protocol.toLowerCase() !== lidoAdapter.toLowerCase()) return null;
     if (!lidoQueue || lidoQueue.key !== queueKey) return null;
-    return {unstaking: formatUnits(lidoQueue.v.unstaking, 18), claimable: formatUnits(lidoQueue.v.claimable, 18)};
+    const units = queueUnits(network);
+    return {unstaking: formatUnits(lidoQueue.v.unstaking, units), claimable: formatUnits(lidoQueue.v.claimable, units)};
   };
-  const flows = useFlows(bal.vault, network);
+  // TRON Stake's rate: energy, read with the positions so a pull refreshes it too.
+  const energy = useOwnerEnergy(network, pos.positions);
+  const flows = useFlows(bal.readAt, network);
   const prices = usePrices(network, 0, useMemo(() => assets.map((a) => a.symbol), [assets]));
   // Auto-Yield routes: lowercased asset address → configured protocol (zero = off).
   const [apy, setApy] = useState<ProtocolApy>(EMPTY_APY);
@@ -199,7 +508,8 @@ export function EarnScreen() {
   // A market paying nothing is not worth a row, unless the vault already holds a position there (it
   // still needs the Withdraw button). An APY that has not loaded yet is unknown, not zero, so it stays.
   // "Nothing" includes dust: Aave's cbBTC on Base pays under 0.01%, which is 0 to a depositor.
-  const MIN_APY = 0.05;
+  // Not on a testnet: its markets often pay nothing for want of borrowers, and are there to be tried.
+  const MIN_APY = isTestnet(network) ? 0 : 0.05;
   const rowsFor = (routes: Route[]): Row[] =>
     routes
       .map((route) => ({
@@ -250,11 +560,12 @@ export function EarnScreen() {
     if (!p || !flows.flows) return null;
     const value = valueOf(row);
     if (value == null || value <= MIN_EARNED_ROW_USD) return null;
-    const raw = earnedRaw(p, flows.flows);
+    const raw = earnedRaw(p, flows.flows, network);
     return raw != null ? formatUnits(raw, p.decimals) : null;
   };
   // Null while the balances are still loading — the row shows a dash rather than 0.
-  const freeFor = (symbol: string): string | null => (bal.balances ? balanceOfSymbol(bal.balances, symbol) : null);
+  const freeFor = (symbol: string): string | null =>
+    bal.balances && !balanceReadFailed(bal.balances, symbol) ? balanceOfSymbol(bal.balances, symbol) : null;
 
 
 
@@ -306,10 +617,10 @@ export function EarnScreen() {
      */
     setApyTick((n) => n + 1);
     setPulled(true);
-    if (!bal.vault) return;
+    if (!bal.readAt) return;
     pos.refresh();
     flows.refresh();
-  }, [pos, flows, bal.vault]);
+  }, [pos, flows, bal.readAt]);
   useEffect(() => {
     if (!anyLoading) setPulled(false);
   }, [anyLoading]);
@@ -326,11 +637,13 @@ export function EarnScreen() {
         last={i === rows.length - 1}
         row={row}
         free={freeFor(row.route.asset.symbol)}
-        amountKnown={!pos.loading || pos.positions.length > 0}
+        // A read that failed left no positions: unknown, a dash, never a 0 that says nothing is there.
+        amountKnown={(!pos.loading && !pos.error) || pos.positions.length > 0}
         earned={earnedFor(row)}
         dust={isDust(row)}
         queue={queueFor(row.route)}
         apy={apyFor(row.route)}
+        energyRate={row.route.name === TRON_STAKE ? energy?.perTrxPerDay ?? null : undefined}
         protocolName={showProtocol ? row.route.name : undefined}
         onOpen={() =>
           nav.navigate('EarnDetail', {
@@ -347,35 +660,13 @@ export function EarnScreen() {
   };
 
   return (
-    <>
-    <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical
-      style={styles.container}
-      // The bar is translucent and the list runs under it, so the bottom padding has to be the
-      // bar's real height or the last row can never be scrolled clear of it.
-      contentContainerStyle={[styles.content, {paddingTop: 8, paddingBottom: tabBarHeight + 16}]}
-      contentInset={{top: headerHeight}}
-      contentOffset={{x: 0, y: -headerHeight}}
-      scrollIndicatorInsets={{top: headerHeight}}
-      automaticallyAdjustContentInsets={false}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.text} colors={[c.accent]} />}>
-      {/* Flexible Yield: Sky and Lido share it, so each row carries its protocol after the APY. */}
-      <View style={styles.section}>
-        <EarnTable title={t('vault.flexible_yield')}>
-          {renderRows(stakeRoutes, t('mobile.earn.no_yield_markets'), true)}
-        </EarnTable>
-      </View>
-
-      {/* Flexible Lend: one protocol, named in the header. */}
-      <View style={styles.section}>
-        <EarnTable title={t('vault.flexible_lend')} right={lendNames[0] ? <ProtocolChip name={lendNames[0]} size={16} /> : undefined}>
-          {renderRows(lendRoutes, t('mobile.earn.no_lend_markets'), false, true)}
-        </EarnTable>
-      </View>
-
-    </ScrollView>
-
-
-    </>
+    <EarnPage
+      refreshing={refreshing}
+      onRefresh={onRefresh}
+      yields={renderRows(stakeRoutes, t('mobile.earn.no_yield_markets'), true)}
+      lends={renderRows(lendRoutes, t('mobile.earn.no_lend_markets'), false, true)}
+      lendName={lendNames[0]}
+    />
   );
 }
 
@@ -417,7 +708,17 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   rowSub: {color: c.subtext, fontSize: 13, marginTop: 2},
   amtCol: {alignItems: 'flex-end', minWidth: 64},
   queued: {color: c.subtext, fontSize: 12, fontVariant: ['tabular-nums'], marginTop: 1},
-  amt: {color: c.text, fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums']},
-  earned: {color: c.success, fontSize: 12, fontVariant: ['tabular-nums'], marginTop: 1},
+  earnedTop: {color: c.success, fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums']},
+  held: {color: c.subtext, fontSize: 13, fontVariant: ['tabular-nums'], marginTop: 1, textAlign: 'right'},
   secSpacer: {flex: 1},
+  assetWrap: {gap: 4},
+  // A panel of its own colour, as the Overview's sheet opens a row, set in from the card on every side.
+  nets: {marginTop: 8, marginBottom: 4, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, backgroundColor: c.cardAlt},
+  net: {flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, paddingVertical: 6},
+  netPressed: {opacity: 0.6},
+  netName: {color: c.subtext, fontSize: 13, flexShrink: 1},
+  netApy: {color: c.success, fontSize: 12, fontWeight: '600'},
+  netAmt: {flex: 1, alignItems: 'flex-end'},
+  netHeld: {color: c.subtext, fontSize: 12, fontVariant: ['tabular-nums']},
+  netEarned: {color: c.success, fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums']},
 });

@@ -4,7 +4,9 @@
  * already told by the transfer legs, so they yield nothing here; configuration actions, which move
  * nothing but their gas fee, are the point.
  */
-import type {Network} from '@/core/chain';
+import {CHAIN_ID, NATIVE, isTronNetwork, type Network} from '@/core/chain';
+import {evmToTron} from '@/tron/address';
+import {NETWORK_LABEL} from '@/core/network-store';
 import {assetMeta, underlyingOf} from '@/core/assets';
 import {protocolDisplayName, protocolMeta} from '@/core/protocols';
 import {displaySymbol, fmtNum, shortAddress} from '@/core/format';
@@ -173,6 +175,7 @@ const ACTION_CATEGORY: Record<string, ActionCategory> = {
   removeScheduledPayments: 'send',
   payScheduled: 'send',
   addWhitelistedRecipient: 'send',
+  addWhitelistedRecipientOn: 'send',
   removeWhitelistedRecipients: 'send',
   proposeSend: 'send',
   approveSend: 'send',
@@ -192,6 +195,9 @@ const ACTION_CATEGORY: Record<string, ActionCategory> = {
   clearDelegates: 'settings',
   useBittyAllowList: 'settings',
   updatePayoutOperator: 'settings',
+  // Bitty Premium: with the vault's settings, unless it rode in front of a trade, bridge or deposit.
+  buyPremium: 'settings',
+  '0x9b1c338b': 'settings',
   emergencyLock: 'settings',
   foreverLock: 'settings',
   unlock: 'settings',
@@ -368,9 +374,20 @@ export function describeActions(
   const k = (key: string, params?: Record<string, string | number>) => t(`mobile.actions.${key}`, params);
   // An address as the history shows it: the name this device gave it, if any, and its short form.
   const names = useRecipientNames.getState().names;
-  const addr = (a: string) => {
-    const named = recipientName(names, network, a);
-    return named ? `${named} (${shortAddress(a)})` : shortAddress(a);
+  // On Tron in its T… form, as the payee list and Tronscan write it; the contracts hand it over as 0x….
+  // `on`: the network the address belongs to, for a payee added for another chain.
+  // Shortened here rather than by shortAddress, which writes every 0x… as the network in front does:
+  // an Ethereum payee added from Tron stays 0x….
+  const addr = (a: string, on: Network = network) => {
+    let shown = a;
+    if (isTronNetwork(on) && /^0x[0-9a-fA-F]{40}$/.test(a)) {
+      try {
+        shown = evmToTron(a);
+      } catch {}
+    }
+    const short = shown.length > 16 ? `${shown.slice(0, 8)}…${shown.slice(-6)}` : shown;
+    const named = recipientName(names, on, a) ?? recipientName(names, on, shown);
+    return named ? `${named} (${short})` : short;
   };
   const versions = () =>
     details?.versionTo
@@ -542,7 +559,25 @@ export function describeActions(
         out.push(k('trade_paused'));
         break;
       case 'wrapNative':
-        out.push(k('wrap'));
+        out.push(k('wrap', {coin: NATIVE[network].symbol}));
+        break;
+      case 'bridge': {
+        const to = bridgeDestination(g);
+        out.push(k('bridge', {network: to ? NETWORK_LABEL[to] : '?'}));
+        break;
+      }
+      // Vault 1.2.1: to someone else's address, or to a payee, on another network.
+      case 'bridgeTo':
+      case 'bridgeToWhitelistedRecipient': {
+        const chainId = Number(g.destinationChainId);
+        const to = (Object.keys(CHAIN_ID) as Network[]).find((n) => CHAIN_ID[n] === chainId) ?? bridgeDestination(g);
+        out.push(k('bridge', {network: to ? NETWORK_LABEL[to] : '?'}));
+        if (a.name === 'bridgeTo') out.push(addr(`0x${String(g.recipient ?? '').slice(-40)}`));
+        else out.push(k('recipient_id', {id: String(g.id)}));
+        break;
+      }
+      case 'setBridgeEnabled':
+        out.push(k(String(g.enabled) === 'true' ? 'bridge_on' : 'bridge_off'));
         break;
       case 'addScheduledPayment':
         out.push(k('scheduled_added'));
@@ -560,6 +595,13 @@ export function describeActions(
       case 'sendAndAddWhitelistedRecipient':
       case 'batchSendAndAddWhitelistedRecipient':
         out.push(k('recipient_added'), addr(String(g.recipient)));
+        break;
+      case 'addWhitelistedRecipientOn':
+        {
+          // The payee's own chain decides how its address is written: a Tron payee as T….
+          const on = (Object.keys(CHAIN_ID) as Network[]).find((n) => String(CHAIN_ID[n]) === String(g.chainId));
+          out.push(k('recipient_added'), addr(`0x${String(g.recipient ?? '').slice(-40)}`, on ?? network));
+        }
         break;
       case 'removeWhitelistedRecipients':
         out.push(k('recipient_removed'), ...list(g.ids).map((id) => k('recipient_id', {id})));
@@ -579,4 +621,14 @@ export function describeActions(
     }
   }
   return [...new Set(out)];
+}
+
+/**
+ * Where a `bridge` call sent the money: the first word of its Across request
+ * (`AcrossQuote.destinationChainId`). Null when it is not one this app knows.
+ */
+export function bridgeDestination(args: Record<string, string | string[]>): Network | null {
+  const word = String(args.data ?? '').slice(2, 66);
+  const chainId = word ? parseInt(word, 16) : NaN;
+  return (Object.keys(CHAIN_ID) as Network[]).find((n) => CHAIN_ID[n] === chainId) ?? null;
 }

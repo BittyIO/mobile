@@ -9,11 +9,19 @@ import {
   Text,
   View,
 } from 'react-native';
-import {useWallet} from '@/wallet/store';
-import {useNetwork} from '@/core/network-store';
-import {useActiveVaultAddress} from '@/core/active-vault';
+import {NETWORK_LABEL, networkLabel, useNetwork} from '@/core/network-store';
+import {readAddressOn, useActiveAccount, type AccountKind} from '@/core/account-mode';
+import {newestFirst, timesOf} from '@/core/activity-feed';
+import {useMainNetworks, useNamesNetwork, useShowsAll} from '@/core/network-view';
+import {NetworkIcon} from '@/components/NetworkSwitcher';
+import type {Address} from 'viem';
+import {useVaults} from '@/core/vault-store';
+import {useRoute, type RouteProp} from '@react-navigation/native';
+import type {RootStackParamList} from '@/App';
+import {MultisigWaiting} from '@/components/MultisigWaiting';
 import {useVaultTransactions} from '@/vault/useVaultTransactions';
-import type {Operation, TransferRow} from '@/vault/transactions';
+import {servedOperations, type Operation, type TransferRow} from '@/vault/transactions';
+import {useServedActivity, type ServedActivity} from '@/vault/served-activity';
 import {TokenIcon} from '@/components/TokenIcon';
 import {SettingsIcon} from '@/components/SettingsIcon';
 import {Sheet} from '@/components/Sheet';
@@ -22,14 +30,16 @@ import {Amount} from '@/components/Amount';
 import {GasIcon} from '@/components/GasIcon';
 import {splitMarketSwap, netTrade, isReceiptToken, STAKE_TOKENS, SUPPLY_TOKENS, STAKE_COUNTERPARTY, SUPPLY_COUNTERPARTY, isRelayFeeCollector} from '@/vault/market-trades';
 import {fmtNum, fmtShort, displaySymbol, shortAddress} from '@/core/format';
-import {EXPLORER_TX, NATIVE, type Network} from '@/core/chain';
+import {EXPLORER_NAME, explorerTxUrl, isTronNetwork, NATIVE, type Network} from '@/core/chain';
+import {evmToTron} from '@/tron/address';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
-import {asUnderlying, categoryForActions, defiMoveFromActions, defiMovesFromActions, describeActions, earnProtocolName, ordersBySetup, stakeClaimFromActions, orderTrade, swapFromActions} from '@/vault/tx-actions';
+import {asUnderlying, bridgeDestination, categoryForActions, defiMoveFromActions, defiMovesFromActions, describeActions, earnProtocolName, ordersBySetup, stakeClaimFromActions, orderTrade, swapFromActions} from '@/vault/tx-actions';
 import {GPV2_SETTLEMENT, fetchRecentOrders, type CowOrder} from '@/vault/limit';
 
 import {currentCatalog} from '@/core/asset-catalog';
 import {openLink} from '@/core/open-link';
+import {CopyButton} from '@/components/CopyButton';
 import {attemptTrade, isFailure, useVaultAttempts, wasSent, type Attempt} from '@/vault/attempts';
 import {formatNative} from '@/vault/direct';
 import {formatUnits} from 'viem';
@@ -57,6 +67,15 @@ function fmtDate(ts: string | null, locale: string): string {
 }
 
 const lc = (s?: string | null) => (s ?? '').toLowerCase();
+/** An address on Tron in its T… form, as Tronscan writes it; anywhere else, as it is. */
+const tronForm = (network: Network, a: string) => {
+  if (!isTronNetwork(network) || !/^0x[0-9a-fA-F]{40}$/.test(a)) return a;
+  try {
+    return evmToTron(a);
+  } catch {
+    return a;
+  }
+};
 
 // One transaction can be a multicall of several vault functions (withdraw from Sky, then market-sell
 // the proceeds). Each shows in full, as its own titled part, rather than one title with stray legs.
@@ -70,8 +89,8 @@ type Part = {
   via?: string;
 };
 /** The web's own grouping of an operation, in its order. */
-type Category = 'trade' | 'stake' | 'send' | 'receive' | 'settings' | 'gas';
-const CATEGORY_ORDER: Category[] = ['trade', 'stake', 'send', 'receive', 'settings', 'gas'];
+type Category = 'trade' | 'stake' | 'bridge' | 'send' | 'receive' | 'settings' | 'gas';
+const CATEGORY_ORDER: Category[] = ['trade', 'stake', 'bridge', 'send', 'receive', 'settings', 'gas'];
 
 type OpView = {
   parts: Part[];
@@ -101,18 +120,52 @@ export function classify(
 ): OpView {
   // A position's receipt token is never shown as itself: an aWETH or sUSDS leg is told as the WETH
   // or USDC it stands for, at its rate. The address stays, so it is still recognised below.
-  const legs = op.legs.map((l) => asUnderlying(l, network, rates));
+  // A payment (the vault's send calls) moves tokens to someone, never into or out of Earn: a receipt
+  // token in it (stETH sent to a payee) is told as itself, and is not read as a stake below.
+  const paid = (op.actions ?? []).some((a) => a.name === 'send' || a.name === 'sendToWhitelistedRecipient' || a.name === 'sendAndAddWhitelistedRecipient');
+  const legs = paid ? op.legs : op.legs.map((l) => asUnderlying(l, network, rates));
   // The gasless relay fee leg (paid to Bitty's fee collector) — shown on its own line, not as a transfer.
   // A market trade pays the same Safe twice: the adapter's 0.2% during the swap, then the relay fee
   // after it. The feed lists a transaction's legs newest log first, so the first match is the relay
   // fee — ponytail: relies on that order (the feed carries no logIndex); match by amount if it changes.
   const fee = legs.find((l) => l.direction === 'out' && isRelayFeeCollector(network, l.counterparty)) ?? null;
-  const core = legs.filter((l) => l !== fee);
+  /**
+   * Bitty Premium, bought in this transaction (vault 1.3.0 `buyPremium`, alone or riding in front of
+   * a trade, bridge or deposit): its payment goes to Bitty's fee collector too, so it is taken out
+   * before anything else reads the legs, and told as its own part — a year of premium, and what it
+   * cost — rather than as money sent to a stranger or half of a swap.
+   */
+  // By name, or by selector (0x9b1c338b) where the server has stored it unnamed: its decoder does
+  // not know the 1.3.0 call yet, and keeps an unknown relayed call by its first four bytes.
+  const premiumCall = op.actions?.find((a) => a.name === 'buyPremium' || a.name === '0x9b1c338b');
+  const premiumAsset = premiumCall ? lc(String(premiumCall.args.asset ?? '')) : '';
+  const premiumLeg = premiumCall
+    ? legs.find((l) => l !== fee && l.direction === 'out' && isRelayFeeCollector(network, l.counterparty) && (!premiumAsset || lc(l.assetAddress) === premiumAsset)) ?? null
+    : null;
+  const core = legs.filter((l) => l !== fee && l !== premiumLeg);
 
   const swapLegs = splitMarketSwap(core);
   const swapSet = new Set(swapLegs);
   let swap = swapLegs.length ? netTrade(swapLegs) : null;
   let rest = core.filter((l) => !swapSet.has(l));
+
+  /**
+   * A bridge is neither a payment sent nor one received, on either side. Leaving, the vault's own
+   * `bridge` call names it, toward the network in its Across request. Arriving, the feed sees only
+   * the relayer handing the vault the tokens; Across's record of the vault's deposits (see
+   * vault/bridge) is what says that transaction was the other half of a bridge.
+   */
+  const bridgeCall = op.actions?.find((a) => a.name === 'bridge');
+  if (bridgeCall || op.bridgedTo || op.bridgedFrom) {
+    const leaving = !!bridgeCall || !!op.bridgedTo;
+    const dest = (bridgeCall && bridgeDestination(bridgeCall.args)) || op.bridgedTo || null;
+    const title = leaving
+      ? t('mobile.actions.bridge', {network: dest ? NETWORK_LABEL[dest] : '?'})
+      : t('mobile.actions.bridge_from', {network: NETWORK_LABEL[op.bridgedFrom!]});
+    const shown = core.filter((l) => l.direction === (leaving ? 'out' : 'in'));
+    const all = describeActions(op.actions, network, t, orders, opDetails, true);
+    return {parts: [{title, swap: null, legs: shown}], fee, details: all.filter((d) => d !== title), category: 'bridge'};
+  }
 
   // The feed can miss a market swap's legs — on Sepolia the bought WETH leg is not indexed, leaving
   // only the sold-token out-legs, which the heuristic below would read as a plain send. The decoded
@@ -135,6 +188,7 @@ export function classify(
   };
   // What the parts turned out to be, for the tab this row belongs to.
   const kinds = {stake: false, supply: false, sent: false, received: false};
+  if (premiumCall) parts.push({title: t('mobile.premium.subscribed'), swap: null, legs: premiumLeg ? [premiumLeg] : []});
   if (swap) {
     // A swap against the CoW settlement contract is a limit or TWAP order being filled by a solver —
     // its own transaction, separate from the approval that was relayed earlier. Side is read off the
@@ -219,8 +273,8 @@ export function classify(
     // invisible — the indexer tracks no aTokens, so an Aave supply shows one outgoing leg and
     // nothing coming back, which the transfer rules below read as money sent to a stranger.
     const move = defiMoveFromActions(op.actions, network);
-    const isStake = move ? move.kind === 'stake' : rest.some((l) => STAKE_TOKENS.has(lc(l.assetAddress)) || STAKE_COUNTERPARTY.has(lc(l.counterparty)));
-    const isSupply = move ? move.kind === 'supply' : rest.some((l) => SUPPLY_TOKENS.has(lc(l.assetAddress)) || SUPPLY_COUNTERPARTY.has(lc(l.counterparty)));
+    const isStake = !paid && (move ? move.kind === 'stake' : rest.some((l) => STAKE_TOKENS.has(lc(l.assetAddress)) || STAKE_COUNTERPARTY.has(lc(l.counterparty))));
+    const isSupply = !paid && (move ? move.kind === 'supply' : rest.some((l) => SUPPLY_TOKENS.has(lc(l.assetAddress)) || SUPPLY_COUNTERPARTY.has(lc(l.counterparty))));
     const principal = rest.filter((l) => !isReceiptToken(l.assetAddress));
     const principalOut = move ? move.out : principal.some((l) => l.direction === 'out');
     const hasIn = rest.some((l) => l.direction === 'in');
@@ -300,13 +354,13 @@ export function classify(
   return {parts, fee, details, category};
 }
 
-function Leg({r, counterparty, via}: {r: TransferRow; counterparty?: Part['counterparty']; via?: string}) {
+function Leg({r, network, counterparty, via}: {r: TransferRow; network: Network; counterparty?: Part['counterparty']; via?: string}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const out = r.direction === 'out';
   return (
     <View style={styles.leg}>
-      <TokenIcon symbol={r.assetSymbol ?? '?'} size={20} />
+      <TokenIcon symbol={r.assetSymbol ?? '?'} size={20} network={network} />
       <Text style={[styles.legText, out ? styles.outC : styles.inC]}>
         {out ? '−' : '+'}
         <Amount v={fmtAmt(r.amount)} /> {displaySymbol(r.assetSymbol) || '?'}
@@ -319,7 +373,7 @@ function Leg({r, counterparty, via}: {r: TransferRow; counterparty?: Part['count
       {counterparty ? (
         <View style={styles.counterparty}>
           <Text style={styles.counterpartyText} numberOfLines={1}>
-            {t(counterparty.direction === 'to' ? 'mobile.home.to_address' : 'mobile.home.from_address', {address: shortAddress(counterparty.address)})}
+            {t(counterparty.direction === 'to' ? 'mobile.home.to_address' : 'mobile.home.from_address', {address: shortAddress(tronForm(network, counterparty.address))})}
           </Text>
         </View>
       ) : via ? (
@@ -335,11 +389,15 @@ function Leg({r, counterparty, via}: {r: TransferRow; counterparty?: Part['count
   );
 }
 
+/** The network of a row that moved no asset to carry it. */
+function NetworkMark({network}: {network: Network}) {
+  return useNamesNetwork(network) ? <NetworkIcon network={network} size={14} /> : null;
+}
+
 /** The ETH (TRX on Tron) the owner wallet paid in gas, drawn where a relayed row draws the relay fee. */
-function OwnerFee({fee}: {fee: bigint}) {
+function OwnerFee({fee, network}: {fee: bigint; network: Network}) {
   const styles = useStyles(makeStyles);
   const c = useColors();
-  const network = useNetwork((s) => s.network);
   return (
     <>
       <GasIcon color={c.subtext} size={12} />
@@ -352,7 +410,6 @@ function OwnerFee({fee}: {fee: bigint}) {
 
 function Op({
   op,
-  explorer,
   network,
   orders,
   details,
@@ -361,7 +418,6 @@ function Op({
   onManager,
 }: {
   op: Operation;
-  explorer: string;
   network: Network;
   orders?: Map<string, CowOrder>;
   details?: OpDetails;
@@ -378,15 +434,15 @@ function Op({
   // left every line on screen as it was.
   const v = classify(op, network, t, orders, words, details, rates, placed);
   return (
-    <Pressable style={styles.op} onPress={() => openLink(explorer + (network === 'tron-nile' ? op.txHash.replace(/^0x/, '') : op.txHash), network === 'tron-nile' ? 'Tronscan' : 'Etherscan')}>
+    <Pressable style={styles.op} onPress={() => openLink(explorerTxUrl(network, op.txHash), EXPLORER_NAME[network])}>
       {v.parts.map((part, i) => (
         <View key={`${op.txHash}-${i}`} style={i > 0 ? styles.partGap : undefined}>
-          {/* The title owns the line. It shared it with the timestamp until a Russian
-              "Вывести из Гибкого кредитования" ran into the date and pushed it off the row;
-              the timestamp moved to the footer, where it belongs anyway — it describes the
-              transaction, not this one part of it. */}
-          <View style={[styles.opHeader, i === 0 && onManager ? styles.opHeaderRow : null]}>
+          {/* The date at the top right of the first line: it describes the transaction, not one
+              part of it, so only the first part carries it. The title wraps beside it rather than
+              running into it (a Russian "Вывести из Гибкого кредитования" once pushed it off). */}
+          <View style={[styles.opHeader, i === 0 ? styles.opHeaderRow : null]}>
             <Text style={[styles.title, styles.flex]}>{part.title}</Text>
+            {i === 0 ? <Text style={styles.headDate}>{fmtDate(op.timestamp, language)}</Text> : null}
             {i === 0 && onManager ? (
               <Pressable hitSlop={10} onPress={onManager} accessibilityLabel={t('mobile.actions.by_asset_manager')}>
                 <SettingsIcon name="delegation" size={22} round />
@@ -397,19 +453,19 @@ function Op({
           {part.swap ? (
             <View style={styles.swapRow}>
               <View style={styles.swapSide}>
-                <TokenIcon symbol={part.swap.sold.symbol} size={20} />
+                <TokenIcon symbol={part.swap.sold.symbol} size={20} network={network} />
                 <Text style={styles.swapText}><Amount v={fmtN(part.swap.sold.amount)} size={15} /> {displaySymbol(part.swap.sold.symbol)}</Text>
               </View>
               <Text style={styles.swapArrow}>→</Text>
               <View style={styles.swapSide}>
-                <TokenIcon symbol={part.swap.bought.symbol} size={20} />
+                <TokenIcon symbol={part.swap.bought.symbol} size={20} network={network} />
                 <Text style={[styles.swapText, styles.inC]}><Amount v={fmtN(part.swap.bought.amount)} size={15} color={c.success} /> {displaySymbol(part.swap.bought.symbol)}</Text>
               </View>
             </View>
           ) : null}
 
           {part.legs.map((r, li) => (
-            <Leg key={`${r.txHash}-${r.assetAddress}-${r.direction}-${r.amount}`} r={r} counterparty={li === 0 ? part.counterparty : undefined} via={part.via} />
+            <Leg key={`${r.txHash}-${r.assetAddress}-${r.direction}-${r.amount}`} r={r} network={network} counterparty={li === 0 ? part.counterparty : undefined} via={part.via} />
           ))}
         </View>
       ))}
@@ -424,7 +480,7 @@ function Op({
           {/* The gasless relay fee, split out of the transfer legs so it never inflates a send, is
               shown on every row: it left the vault, whatever the operation was. No minus: beside
               the gas mark a fee is only ever a cost. */}
-          <Text style={styles.date}>{fmtDate(op.timestamp, language)}</Text>
+          {/* An activation's fee is its network fee, shown like any other. */}
           {v.fee ? (
             <>
               <GasIcon color={c.subtext} size={12} />
@@ -435,10 +491,15 @@ function Op({
           ) : op.ownerFee ? (
             // The owner wallet sent it and paid the gas itself: ETH from that wallet, as the
             // server read it off the receipt.
-            <OwnerFee fee={op.ownerFee} />
+            <OwnerFee fee={op.ownerFee} network={network} />
           ) : null}
         </View>
-        <Text style={styles.link}>{t('mobile.home.view')} ↗</Text>
+        <View style={styles.txid}>
+          {/* The assets carry the network's mark; a row that moved none carries it here. */}
+          {v.parts.some((x) => x.swap || x.legs.length) ? null : <NetworkMark network={network} />}
+          <Text style={styles.link}>{shortTxid(op.txHash, network)}</Text>
+          <CopyButton address={fullTxid(op.txHash, network)} size={13} />
+        </View>
       </View>
     </Pressable>
   );
@@ -459,7 +520,7 @@ function Op({
  * happen. A submitted-then-reverted one links to its receipt; a refusal has nothing to link to and
  * keeps the relayer's reason instead, which is then the only place that reason exists.
  */
-function FailedOp({tx, explorer, network}: {tx: Attempt; explorer: string; network: Network}) {
+function FailedOp({tx, network}: {tx: Attempt; network: Network}) {
   const {t, language} = useT();
   const styles = useStyles(makeStyles);
   const onChain = wasSent(tx);
@@ -495,9 +556,10 @@ function FailedOp({tx, explorer, network}: {tx: Attempt; explorer: string; netwo
     <Pressable
       style={styles.op}
       disabled={!onChain}
-      onPress={onChain ? () => openLink(explorer + (network === 'tron-nile' ? tx.txHash!.replace(/^0x/, '') : tx.txHash), network === 'tron-nile' ? 'Tronscan' : 'Etherscan') : undefined}>
-      <View style={styles.opHeader}>
-        <Text style={styles.title}>{title}</Text>
+      onPress={onChain ? () => openLink(explorerTxUrl(network, tx.txHash!), EXPLORER_NAME[network]) : undefined}>
+      <View style={[styles.opHeader, styles.opHeaderRow]}>
+        <Text style={[styles.title, styles.flex]}>{title}</Text>
+        <Text style={styles.headDate}>{fmtDate(new Date(tx.at * 1000).toISOString(), language)}</Text>
       </View>
       {/* The legs, drawn exactly as a completed swap's are — same icons, same arrow, same
           metrics — because it is the same kind of event and the only difference is how it ended.
@@ -506,14 +568,14 @@ function FailedOp({tx, explorer, network}: {tx: Attempt; explorer: string; netwo
       {trade ? (
         <View style={styles.swapRow}>
           <View style={styles.swapSide}>
-            <TokenIcon symbol={trade.sold.symbol} size={20} />
+            <TokenIcon symbol={trade.sold.symbol} size={20} network={network} />
             <Text style={styles.swapText}>
               <Amount v={fmtN(trade.sold.amount)} size={15} /> {displaySymbol(trade.sold.symbol)}
             </Text>
           </View>
           <Text style={styles.swapArrow}>→</Text>
           <View style={styles.swapSide}>
-            <TokenIcon symbol={trade.bought.symbol} size={20} />
+            <TokenIcon symbol={trade.bought.symbol} size={20} network={network} />
             <Text style={styles.swapText}>
               <Amount v={fmtN(trade.bought.amount)} size={15} /> {displaySymbol(trade.bought.symbol)}
             </Text>
@@ -532,65 +594,96 @@ function FailedOp({tx, explorer, network}: {tx: Attempt; explorer: string; netwo
         </Text>
       ) : null}
       <View style={styles.footer}>
-        <View style={styles.meta}>
-          {/* Through {fmtDate}, like every other row: a bare toLocaleString prints
-              "10/8/2026, 10:25:35 PM" against the "8 Oct, 22:25" above it, which reads as a
-              different kind of row rather than the same row with a worse outcome. */}
-          <Text style={styles.date}>{fmtDate(new Date(tx.at * 1000).toISOString(), language)}</Text>
-        </View>
-        {onChain ? <Text style={styles.link}>{t('mobile.home.view')} ↗</Text> : null}
+        <View style={styles.meta}>{trade ? null : <NetworkMark network={network} />}</View>
+        {onChain ? (
+          <View style={styles.txid}>
+            <Text style={styles.link}>{shortTxid(tx.txHash!, network)}</Text>
+            <CopyButton address={fullTxid(tx.txHash!, network)} size={13} />
+          </View>
+        ) : null}
       </View>
     </Pressable>
   );
 }
 
-export function TransactionsScreen() {
+/**
+ * The transaction's id, shortened to its ends ("0x5bc8fd5056…f856858b"): the link to the explorer, in blue.
+ * Tron's is written without the 0x, as Tronscan writes it.
+ */
+const fullTxid = (hash: string, network: Network): string => (isTronNetwork(network) ? hash.replace(/^0x/, '') : hash);
+
+function shortTxid(hash: string, network: Network): string {
+  const h = fullTxid(hash, network);
+  return h.length > 22 ? `${h.slice(0, 12)}…${h.slice(-8)}` : h;
+}
+
+/** One network's history, with all a row of it needs to be told. */
+type History = {
+  ops: Operation[];
+  loading: boolean;
+  error: string | null;
+  orders: Map<string, CowOrder>;
+  /** What a settings row changed beyond its own call, by lowercase hash. */
+  details: Map<string, OpDetails>;
+  /** USDC per receipt token, where it is not one to one. */
+  rates: Map<string, number>;
+  placedBy: Map<string, CowOrder>;
+  managers: Set<string>;
+  categories: Map<string, Category>;
+  failures: Attempt[];
+};
+
+/**
+ * Works out one network's history and hands it up; draws nothing. One of these is mounted per network
+ * on show, so the page is of one network or of several by the same reads.
+ */
+const NetworkHistory = React.memo(function NetworkHistory({
+  network,
+  address,
+  kind,
+  served,
+  reload,
+  onHistory,
+}: {
+  network: Network;
+  address: Address;
+  kind: AccountKind;
+  /** From the server's all-networks answer; undefined while awaited, null for the phone to read itself. */
+  served: ServedActivity | null | undefined;
+  /** Read again when this changes: a pull. */
+  reload: number;
+  onHistory: (network: Network, h: History) => void;
+}) {
   const {t, words} = useT();
-  const c = useColors();
-  const styles = useStyles(makeStyles);
-  const owner = useWallet((s) => s.address);
-  const network = useNetwork((s) => s.network);
-  const vault = useActiveVaultAddress(network);
-  const {ops, loading, error, refresh} = useVaultTransactions(vault, network);
+  const own = served === null ? address : null;
+  const read = useVaultTransactions(own, network, kind);
+  const {refresh, error} = read;
+  const ops = React.useMemo(() => (served ? servedOperations(served, address, network) : read.ops), [served, address, network, read.ops]);
+  const loading = served === undefined || read.loading;
+  const first = React.useRef(reload);
+  React.useEffect(() => {
+    if (first.current === reload) return;
+    first.current = reload;
+    refresh();
+  }, [reload, refresh]);
+
   // The vault's CoW orders by uid, so a cancellation can say which order it cancelled.
   const [orders, setOrders] = React.useState<Map<string, CowOrder>>(() => new Map());
+  const cow = served?.cow;
   React.useEffect(() => {
+    if (served === undefined) return;
+    if (cow) return setOrders(new Map(cow.orders.map((o) => [o.uid.toLowerCase(), o])));
     let live = true;
-    if (!vault) return;
-    fetchRecentOrders(vault, network)
+    fetchRecentOrders(address, network)
       .then((list) => live && setOrders(new Map(list.map((o) => [o.uid.toLowerCase(), o]))))
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [vault, network, ops]);
-  // The pull spinner belongs to a pull only. The first load shows the inline spinner below; tying
-  // the pull control to `loading` made both appear at once on entry.
-  const [pulled, setPulled] = React.useState(false);
-  const onPull = React.useCallback(() => {
-    setPulled(true);
-    refresh();
-  }, [refresh]);
-  React.useEffect(() => {
-    if (!loading) setPulled(false);
-  }, [loading]);
-  const explorer = EXPLORER_TX[network];
+    // Read again with the history.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address, network, ops, cow]);
 
-  /**
-   * Operations that did not succeed — from the relayer's own record, not this device's.
-   *
-   * The transfer feed cannot carry them: a reverted transaction emits no logs and a refused one has
-   * no transaction. They used to be kept locally, which meant an attempt made on the web never
-   * appeared here. Now the server writes every attempt down and both clients read it.
-   *
-   * Not filtered by the tabs: a failure moved nothing, so {classify} has no category to put it in,
-   * and a row that answers no question must not be hidden by one.
-   */
-  /**
-   * What a settings row changed beyond its own call: the fee-coin setting before it, from the next
-   * older one in this history, and an upgrade's versions either side, from the chain.
-   */
-  const feePrev = React.useMemo(() => feeHistory(ops), [ops]);
   /**
    * What one sUSDS is worth in USDC on this chain, so a row that moved it can say so in USDC. Read
    * once per chain; aTokens need no rate (one to one with their underlying).
@@ -605,29 +698,30 @@ export function TransactionsScreen() {
       live = false;
     };
   }, [network]);
-  const upgrades = useUpgradeVersions(network, vault, ops);
-  const detailsOf = (op: Operation): OpDetails | undefined => {
-    const h = op.txHash.toLowerCase();
-    const v = upgrades.get(h);
-    if (!feePrev.has(h) && !v) return undefined;
-    return {feePrev: feePrev.get(h), versionFrom: v?.from, versionTo: v?.to};
-  };
-
-  const {attempts} = useVaultAttempts(vault, network, loading ? 0 : 1);
-  const failures = React.useMemo(() => attempts.filter(isFailure), [attempts]);
 
   /**
-   * No "Confirming" tab.
-   *
-   * It listed the writes this device had sent and was waiting on, which is now the toast's job —
-   * and the toast says it where the user is, with the hash and a link, instead of on a page they
-   * have to go and find. Keeping both meant a transaction announced itself twice and lingered in
-   * the second place long after it had settled. The pending store still exists: it is what the
-   * toast watches for settlement, and what tells the balances to re-read. See {showTx}.
+   * What a settings row changed beyond its own call: the fee-coin setting before it, from the next
+   * older one in this history, and an upgrade's versions either side, from the chain.
    */
-  const [tab, setTab] = React.useState<Category | 'all'>('all');
+  const upgrades = useUpgradeVersions(network, address, ops);
+  const details = React.useMemo(() => {
+    const out = new Map<string, OpDetails>();
+    for (const [h, feePrev] of feeHistory(ops)) out.set(h, {feePrev});
+    for (const [h, v] of upgrades) out.set(h, {...out.get(h), versionFrom: v.from, versionTo: v.to});
+    return out;
+  }, [ops, upgrades]);
 
-  // One tab per category that has entries, as on the web.
+  /**
+   * Operations that did not succeed — from the relayer's own record, not this device's.
+   *
+   * The transfer feed cannot carry them: a reverted transaction emits no logs and a refused one has
+   * no transaction. They used to be kept locally, which meant an attempt made on the web never
+   * appeared here. Now the server writes every attempt down and both clients read it.
+   */
+  const readAttempts = useVaultAttempts(own, network, loading ? 0 : 1).attempts;
+  const attempts = served ? served.attempts : readAttempts;
+  const failures = React.useMemo(() => attempts.filter(isFailure), [attempts]);
+
   const placedBy = React.useMemo(() => ordersBySetup(ops, orders), [ops, orders]);
   /**
    * Every address that has been this vault's asset manager: the one appointed now, and each one a
@@ -637,11 +731,13 @@ export function TransactionsScreen() {
   const [currentManager, setCurrentManager] = React.useState<string | null>(null);
   React.useEffect(() => {
     let live = true;
-    if (vault) getAssetManager(vault, network).then((m) => live && setCurrentManager(m.manager.toLowerCase()));
+    getAssetManager(address, network)
+      .then((m) => live && setCurrentManager(m.manager.toLowerCase()))
+      .catch(() => {});
     return () => {
       live = false;
     };
-  }, [vault, network]);
+  }, [address, network]);
   const managers = React.useMemo(() => {
     const out = new Set<string>();
     if (currentManager && !/^0x0+$/.test(currentManager)) out.add(currentManager);
@@ -653,18 +749,118 @@ export function TransactionsScreen() {
         }
     return out;
   }, [ops, currentManager]);
-  const [managerSheet, setManagerSheet] = React.useState<string | null>(null);
-  const views = React.useMemo(
-    () => new Map(ops.map((op) => [op.txHash, classify(op, network, t, orders, words, undefined, rates, placedBy.get(op.txHash))])),
+  const categories = React.useMemo(
+    () => new Map(ops.map((op) => [op.txHash, classify(op, network, t, orders, words, undefined, rates, placedBy.get(op.txHash)).category])),
     [ops, network, t, orders, words, rates, placedBy],
   );
-  const tabs: {key: Category | 'all'; label: string}[] = [
+
+  React.useEffect(
+    () => onHistory(network, {ops, loading, error, orders, details, rates, placedBy, managers, categories, failures}),
+    [onHistory, network, ops, loading, error, orders, details, rates, placedBy, managers, categories, failures],
+  );
+  return null;
+});
+
+type FeedRow = {key: string; at: number; network: Network; op?: Operation; tx?: Attempt};
+
+/** How long the list waits for every network before it shows those that have answered. */
+const GATHER_MS = 3_000;
+
+export function TransactionsScreen() {
+  const {t} = useT();
+  const {params} = useRoute<RouteProp<RootStackParamList, 'Transactions'>>();
+  const c = useColors();
+  const styles = useStyles(makeStyles);
+  const front = useNetwork((s) => s.network);
+  // The account in front: the vault's history, or in wallet mode the wallet's. Of every network when
+  // the Overview is, by the same choice (core/network-view).
+  const account = useActiveAccount(front);
+  const showsAll = useShowsAll();
+  const main = useMainNetworks();
+  const sources = (showsAll ? main : [front]).flatMap((network) => {
+    const address = showsAll ? readAddressOn(network) : account.address;
+    return address ? [{network, address}] : [];
+  });
+  const scope = `${account.kind}|${sources.map((x) => `${x.network}:${x.address}`).join(',')}`;
+
+  const [reload, setReload] = React.useState(0);
+  // One request for them all: a smart wallet is one address on every network.
+  const wallet = sources[0]?.address ?? null;
+  const same = (address: Address) => address.toLowerCase() === wallet?.toLowerCase();
+  const {served, loading: asking} = useServedActivity(
+    wallet,
+    sources.filter((x) => same(x.address)).map((x) => x.network),
+    account.kind === 'vault',
+    reload,
+  );
+
+  const [byNetwork, setByNetwork] = React.useState<{scope: string; of: Partial<Record<Network, History>>}>({scope, of: {}});
+  const onHistory = React.useCallback(
+    (network: Network, h: History) => setByNetwork((s) => ({scope, of: {...(s.scope === scope ? s.of : {}), [network]: h}})),
+    [scope],
+  );
+  // Another account or network's answers are never shown as this one's.
+  const of = byNetwork.scope === scope ? byNetwork.of : NONE;
+  const histories = React.useMemo(
+    () => (Object.entries(of) as [Network, History][]).map(([network, h]) => ({network, ...h})),
+    [of],
+  );
+  const loading = asking || sources.some((x) => of[x.network]?.loading ?? true);
+  const failed = histories.filter((h) => h.error && !h.loading && h.ops.length === 0);
+  // Nothing to show at all: the error itself. Some of the networks: which, over the rest.
+  const error = sources.length > 0 && failed.length === sources.length ? failed[0].error : null;
+
+  // The list appears whole rather than one network at a time, with rows landing above those being
+  // read; a slow network joins it when it answers.
+  const [gathered, setGathered] = React.useState(false);
+  React.useEffect(() => {
+    setGathered(false);
+    const timer = setTimeout(() => setGathered(true), GATHER_MS);
+    return () => clearTimeout(timer);
+  }, [scope]);
+  const answered = histories.some((h) => !h.loading || h.ops.length > 0);
+  const waitingFirst = sources.some((x) => !of[x.network] || (of[x.network]!.loading && of[x.network]!.ops.length === 0));
+  const ready = !waitingFirst || (gathered && answered);
+
+  // A multisig vault: what its owners still have to sign is its own category, and the one it opens on
+  // when something is waiting there (the red dot on the Overview's button); otherwise All.
+  const active = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex));
+  const multisig = active?.safe ? active : null;
+  // The pull spinner belongs to a pull only. The first load shows the inline spinner below; tying
+  // the pull control to `loading` made both appear at once on entry.
+  const [pulled, setPulled] = React.useState(false);
+  const onPull = React.useCallback(() => {
+    setPulled(true);
+    setReload((n) => n + 1);
+  }, []);
+  React.useEffect(() => {
+    if (!loading) setPulled(false);
+  }, [loading]);
+
+  /**
+   * No "Confirming" tab.
+   *
+   * It listed the writes this device had sent and was waiting on, which is now the toast's job —
+   * and the toast says it where the user is, with the hash and a link, instead of on a page they
+   * have to go and find. Keeping both meant a transaction announced itself twice and lingered in
+   * the second place long after it had settled. The pending store still exists: it is what the
+   * toast watches for settlement, and what tells the balances to re-read. See {showTx}.
+   */
+  const [tab, setTab] = React.useState<Category | 'all' | 'waiting'>(multisig && params?.tab === 'waiting' ? 'waiting' : 'all');
+  const [managerSheet, setManagerSheet] = React.useState<string | null>(null);
+
+  // One tab per category that has entries, as on the web.
+  const present = React.useMemo(() => new Set(histories.flatMap((h) => [...h.categories.values()])), [histories]);
+  const tabs: {key: Category | 'all' | 'waiting'; label: string}[] = [
+    ...(multisig ? [{key: 'waiting' as const, label: t('mobile.safe.waiting_tab')}] : []),
     {key: 'all', label: t('vault.all')},
-    ...CATEGORY_ORDER.filter((cat) => ops.some((op) => views.get(op.txHash)?.category === cat)).map((cat) => ({
+    ...CATEGORY_ORDER.filter((cat) => present.has(cat)).map((cat) => ({
       key: cat,
       label: t(
         cat === 'trade'
           ? 'vault.trade'
+          : cat === 'bridge'
+            ? 'mobile.bridge.tab'
           : cat === 'stake'
             ? 'vault.earn'
             : cat === 'send'
@@ -682,27 +878,34 @@ export function TransactionsScreen() {
     if (!tabs.some((x) => x.key === tab)) setTab('all');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabs.length]);
-  const shown = tab === 'all' ? ops : ops.filter((op) => views.get(op.txHash)?.category === tab);
+  const waiting = tab === 'waiting' && !!multisig;
 
   /**
-   * The feed and the failures, as ONE list in time order.
+   * The feeds and the failures, as ONE list in time order.
    *
    * The failures were a block above everything, which put a refusal from last week over a deposit
    * from a minute ago. They are not a separate kind of news — they are things that happened to this
    * vault, in the same sequence as everything else — so they sort in with the rest and the newest is
    * at the top wherever it came from.
    *
-   * Still unfiltered by the tabs: a failure moved nothing, so {classify} cannot put it in a
-   * category, and a row that answers no question must not be hidden by one.
+   * Unfiltered by the tabs: a failure moved nothing, so {classify} cannot put it in a category, and a
+   * row that answers no question must not be hidden by one.
    */
   const feed = React.useMemo(() => {
-    const at = (op: Operation) => (op.timestamp ? Date.parse(op.timestamp) : op.blockNum);
-    const rows: {key: string; at: number; op?: Operation; tx?: Attempt}[] = [
-      ...shown.map((op) => ({key: op.txHash, at: at(op), op})),
-      ...failures.map((tx) => ({key: `relay-${tx.id}`, at: tx.at * 1000, tx})),
-    ];
-    return rows.sort((a, b) => b.at - a.at);
-  }, [shown, failures]);
+    // Nothing until the server's history has answered once: this phone's failed attempts are on
+    // hand at once, and shown alone first they read as the whole history, then jumped down the list.
+    if (waiting || !ready) return [];
+    return newestFirst<FeedRow>(
+      histories.flatMap((h) => {
+        const at = timesOf(h.ops);
+        const rows = h.ops.map((op, i): FeedRow => ({key: `${h.network}:${op.txHash}`, at: at[i], network: h.network, op}));
+        return [
+          tab === 'all' || tab === 'waiting' ? rows : rows.filter((x) => h.categories.get(x.op!.txHash) === tab),
+          h.failures.map((tx): FeedRow => ({key: `${h.network}:relay-${tx.id}`, at: tx.at * 1000, network: h.network, tx})),
+        ];
+      }),
+    );
+  }, [histories, tab, waiting, ready]);
 
   /**
    * Ten rows at a time.
@@ -714,7 +917,7 @@ export function TransactionsScreen() {
    * A new tab, vault or chain starts again from the first page.
    */
   const [pages, setPages] = React.useState(1);
-  React.useEffect(() => setPages(1), [tab, vault, network]);
+  React.useEffect(() => setPages(1), [tab, scope]);
   const visible = React.useMemo(() => feed.slice(0, pages * PAGE_SIZE), [feed, pages]);
   const more = visible.length < feed.length;
   const loadMore = React.useCallback(() => {
@@ -723,7 +926,10 @@ export function TransactionsScreen() {
 
   const header = (
     <>
-      {tabs.length > 2 ? (
+      {sources.map((x) => (
+        <NetworkHistory key={`${x.network}:${x.address}:${account.kind}`} network={x.network} address={x.address} kind={account.kind} served={same(x.address) ? served[x.network] : null} reload={reload} onHistory={onHistory} />
+      ))}
+      {tabs.length > 2 || multisig ? (
         <View style={styles.tabStrip}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabRow}>
             {tabs.map((x) => (
@@ -738,7 +944,10 @@ export function TransactionsScreen() {
         </View>
       ) : null}
 
-      {error ? <Text style={styles.err}>{error}</Text> : null}
+      {error && !waiting ? <Text style={styles.err}>{error}</Text> : null}
+      {!error && failed.length > 0 && !waiting ? (
+        <Text style={styles.err}>{t('mobile.home.activity_incomplete', {networks: failed.map((h) => networkLabel(h.network, t)).join(', ')})}</Text>
+      ) : null}
     </>
   );
 
@@ -747,21 +956,32 @@ export function TransactionsScreen() {
       <FlatList
         data={error ? [] : visible}
         keyExtractor={(row) => row.key}
-        renderItem={({item: row}) =>
-          row.op ? (
-            <Op op={row.op} explorer={explorer} network={network} orders={orders} details={detailsOf(row.op)} rates={rates} placed={placedBy.get(row.op.txHash)} onManager={row.op.signer && managers.has(row.op.signer) ? () => setManagerSheet(row.op!.signer!) : undefined} />
-          ) : (
-            <FailedOp tx={row.tx!} explorer={explorer} network={network} />
-          )
-        }
+        renderItem={({item: row}) => {
+          const h = of[row.network];
+          if (!row.op || !h) return row.tx ? <FailedOp tx={row.tx} network={row.network} /> : null;
+          const {op} = row;
+          return (
+            <Op
+              op={op}
+              network={row.network}
+              orders={h.orders}
+              details={h.details.get(op.txHash.toLowerCase())}
+              rates={h.rates}
+              placed={h.placedBy.get(op.txHash)}
+              onManager={op.signer && h.managers.has(op.signer) ? () => setManagerSheet(op.signer!) : undefined}
+            />
+          );
+        }}
         ListHeaderComponent={header}
         ListEmptyComponent={
-          error ? null : loading && ops.length === 0 ? <ActivityIndicator color={c.accent} /> : <Text style={styles.note}>{loading ? '' : t('vault.no_operations')}</Text>
+          waiting && multisig ? (
+            <MultisigWaiting vault={multisig} network={front} reload={reload} />
+          ) : error ? null : loading ? <ActivityIndicator color={c.accent} /> : <Text style={styles.note}>{t('vault.no_operations')}</Text>
         }
         // The next page while the last screenful is still in view, so it is there before the end is.
         onEndReached={loadMore}
         onEndReachedThreshold={0.6}
-        ListFooterComponent={more ? <ActivityIndicator color={c.subtext} style={styles.more} /> : null}
+        ListFooterComponent={more || (waitingFirst && feed.length > 0) ? <ActivityIndicator color={c.subtext} style={styles.more} /> : null}
         initialNumToRender={PAGE_SIZE}
         windowSize={7}
         showsVerticalScrollIndicator={false}
@@ -769,7 +989,7 @@ export function TransactionsScreen() {
         contentInsetAdjustmentBehavior="automatic"
         style={styles.container}
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={pulled && loading} onRefresh={onPull} tintColor={c.text} colors={[c.accent]} />}
+        refreshControl={<RefreshControl refreshing={pulled && (loading || waiting)} onRefresh={onPull} tintColor={c.text} colors={[c.accent]} />}
       />
       <Sheet visible={managerSheet != null} title={t('vault.asset_manager')} onClose={() => setManagerSheet(null)}>
         <View style={styles.managerSheet}>
@@ -782,6 +1002,8 @@ export function TransactionsScreen() {
     </>
   );
 }
+
+const NONE: Partial<Record<Network, History>> = {};
 
 /** Rows drawn per page of the history. */
 const PAGE_SIZE = 10;
@@ -796,7 +1018,8 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   content: {flexGrow: 1, padding: 16, gap: 16, paddingBottom: 32},
   op: {backgroundColor: c.card, borderRadius: 20, padding: 18, gap: 12},
   opHeader: {marginBottom: 10},
-  opHeaderRow: {flexDirection: 'row', alignItems: 'center', gap: 10},
+  opHeaderRow: {flexDirection: 'row', alignItems: 'flex-start', gap: 10},
+  headDate: {color: c.subtext, fontSize: 12, lineHeight: 20, flexShrink: 0},
   flex: {flex: 1},
   managerSheet: {paddingHorizontal: 16, paddingVertical: 8, gap: 12},
   managerText: {color: c.text, fontSize: 15, lineHeight: 21},
@@ -808,7 +1031,6 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   partGap: {marginTop: 14, gap: 8},
   titleRow: {flexDirection: 'row', alignItems: 'center', gap: 8},
   title: {color: c.text, fontSize: 15, fontWeight: '400'},
-  date: {color: c.subtext, fontSize: 12},
   swapRow: {flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap'},
   swapSide: {flexDirection: 'row', alignItems: 'center', gap: 6},
   swapText: {color: c.text, fontSize: 15, fontVariant: ['tabular-nums']},
@@ -825,7 +1047,8 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   // Timestamp and fee together on the left; the fee is a pump and a number, no label.
   meta: {flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1},
   fee: {color: c.subtext, fontSize: 12, fontVariant: ['tabular-nums']},
-  link: {color: c.accent, fontSize: 12, fontWeight: '600'},
+  link: {color: c.accent, fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums']},
+  txid: {flexDirection: 'row', alignItems: 'center', gap: 6},
   note: {color: c.subtext, fontSize: 14},
   more: {paddingVertical: 8},
   err: {color: c.danger, fontSize: 13},

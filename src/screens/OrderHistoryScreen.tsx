@@ -1,16 +1,19 @@
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useState} from 'react';
 import {ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {formatUnits, type Address} from 'viem';
 import Svg, {Path} from 'react-native-svg';
 import {TokenIcon} from '@/components/TokenIcon';
 import {PickerList} from '@/components/AssetPicker';
 import {Sheet} from '@/components/Sheet';
+import {PositionPanel} from '@/components/PositionPanel';
+import {fetchPosition, type Position} from '@/vault/position';
+import {fmtValue} from '@/core/prices';
 import {OrderRow, OrderDetailLines, fmtPrice, type OrderValue} from '@/components/OrderRow';
 import {assetMeta, isKnownAsset, RECEIPT_TOKENS, underlyingOf} from '@/core/assets';
 import {susdsRate} from '@/vault/yielding';
-import {displaySymbol, fmtShort} from '@/core/format';
+import {displaySymbol, fmtNum} from '@/core/format';
 import {useNetwork} from '@/core/network-store';
-import {useRoute, type RouteProp} from '@react-navigation/native';
+import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {RootStackParamList} from '@/App';
 import {fetchTrades, type MarketTrade} from '@/vault/market-trades';
 import {fetchRecentOrders, type CowOrder} from '@/vault/limit';
@@ -208,6 +211,51 @@ export function OrderHistoryScreen() {
     setAsset(draftAsset);
     setFilterOpen(false);
   };
+  /**
+   * The position in the asset the list is about, from the top right: what these orders came to. Not
+   * offered over every asset at once, nor for a stablecoin, which has no cost or P&L.
+   */
+  const nav = useNavigation();
+  const held = asset === 'all' ? undefined : catalog.find((a) => displaySymbol(a.symbol) === displaySymbol(asset));
+  const positionOf = vault && held && held.kind !== 'stable' ? held.symbol : null;
+  const [positionOpen, setPositionOpen] = useState(false);
+  /** `undefined` while it is read, null when it could not be. */
+  const [position, setPosition] = useState<Position | null | undefined>(undefined);
+  useEffect(() => {
+    if (!positionOpen || !vault || !positionOf) return;
+    let live = true;
+    setPosition(undefined);
+    fetchPosition(vault, network, positionOf).then((p) => live && setPosition(p));
+    return () => {
+      live = false;
+    };
+  }, [positionOpen, vault, network, positionOf]);
+  useLayoutEffect(() => {
+    nav.setOptions({
+      headerRight: positionOf
+        ? () => (
+            <Pressable
+              onPress={() => setPositionOpen(true)}
+              hitSlop={10}
+              style={styles.headerBtn}
+              accessibilityRole="button"
+              accessibilityLabel={`${displaySymbol(positionOf)} ${t('vault.positions')}`}>
+              {/* lucide ChartPie */}
+              <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+                <Path
+                  d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1zM21.21 15.89A10 10 0 1 1 8 2.83"
+                  stroke={c.accent}
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </Svg>
+            </Pressable>
+          )
+        : undefined,
+    });
+  }, [nav, positionOf, t, c, styles]);
+
   /** The TWAP whose terms are open, as the lines to draw — see {HistoryRow}'s `onDetails`. */
   const [details, setDetails] = useState<[string, OrderValue][] | null>(null);
 
@@ -432,8 +480,8 @@ export function OrderHistoryScreen() {
           badge={words(t('vault.market'), sideWord(buy))}
           leg={
             buy
-              ? {amount: fmtShort(e.trade.bought.amount), symbol: e.trade.bought.symbol}
-              : {amount: fmtShort(e.trade.sold.amount), symbol: e.trade.sold.symbol}
+              ? {amount: fmtNum(e.trade.bought.amount), symbol: e.trade.bought.symbol}
+              : {amount: fmtNum(e.trade.sold.amount), symbol: e.trade.sold.symbol}
           }
           price={fmtPrice(buy ? e.trade.sold.amount / e.trade.bought.amount : e.trade.bought.amount / e.trade.sold.amount)}
           // Nothing on the right: a completed swap has no state worth a pill of its own, and the
@@ -448,8 +496,8 @@ export function OrderHistoryScreen() {
            */
           lines={[
             buy
-              ? [t('mobile.trade.paid'), {amount: fmtShort(e.trade.sold.amount), symbol: e.trade.sold.symbol}]
-              : [t('vault.received'), {amount: fmtShort(e.trade.bought.amount), symbol: e.trade.bought.symbol}],
+              ? [t('mobile.trade.paid'), {amount: fmtNum(e.trade.sold.amount), symbol: e.trade.sold.symbol}]
+              : [t('vault.received'), {amount: fmtNum(e.trade.bought.amount), symbol: e.trade.bought.symbol}],
           ]}
           /* A swap has one ending and it already happened. */
           outcome={{label: t('vault.fulfilled'), tone: 'green'}}
@@ -469,7 +517,7 @@ export function OrderHistoryScreen() {
           // because of how it ended, and the ending has its own line at the foot. With no legs
           // the side is unknown too, so the badge drops it rather than guessing.
           badge={words(t('vault.market'), sideWord(buy))}
-          leg={{amount: fmtShort(leg.amount), symbol: leg.symbol}}
+          leg={{amount: fmtNum(leg.amount), symbol: leg.symbol}}
           /**
            * The price it was ASKED at, and marked as such by the row around it.
            *
@@ -492,8 +540,8 @@ export function OrderHistoryScreen() {
            */
           lines={[
             tr.buy
-              ? [t('vault.pay'), {amount: fmtShort(tr.sold.amount), symbol: tr.sold.symbol}]
-              : [t('vault.receive'), {amount: fmtShort(tr.bought.amount), symbol: tr.bought.symbol}],
+              ? [t('vault.pay'), {amount: fmtNum(tr.sold.amount), symbol: tr.sold.symbol}]
+              : [t('vault.receive'), {amount: fmtNum(tr.bought.amount), symbol: tr.bought.symbol}],
             // Why, where the relayer said why. For a refusal this is the only account of it: there
             // is no receipt to go and read, because nothing was ever sent.
             ...(e.tx.reason ? [[t('vault.status'), e.tx.reason] as [string, string]] : []),
@@ -594,10 +642,10 @@ export function OrderHistoryScreen() {
     const detailLines: [string, OrderValue][] =
       e.kind === 'twap'
         ? [
-            [t('vault.pay'), {amount: fmtShort(sell), symbol: sellM.symbol}],
-            [t('vault.receive'), {amount: fmtShort(recv), symbol: buyM.symbol}],
+            [t('vault.pay'), {amount: fmtNum(sell), symbol: sellM.symbol}],
+            [t('vault.receive'), {amount: fmtNum(recv), symbol: buyM.symbol}],
             // What one slot buys, so the fraction on the row has a size attached to it.
-            [t('mobile.trade.per_part'), {amount: fmtShort(sell / e.group.total), symbol: sellM.symbol}],
+            [t('mobile.trade.per_part'), {amount: fmtNum(sell / e.group.total), symbol: sellM.symbol}],
             [
               t('mobile.trade.parts_history'),
               t('mobile.trade.parts_posted', {posted: e.group.parts.length, total: e.group.total}),
@@ -607,8 +655,8 @@ export function OrderHistoryScreen() {
         : [
             // Past tense once it happened — see the Trade tab's rows.
             buy
-              ? [t(done ? 'mobile.trade.paid' : 'vault.pay'), {amount: fmtShort(sell), symbol: sellM.symbol}]
-              : [t(done ? 'vault.received' : 'vault.receive'), {amount: fmtShort(recv), symbol: buyM.symbol}],
+              ? [t(done ? 'mobile.trade.paid' : 'vault.pay'), {amount: fmtNum(sell), symbol: sellM.symbol}]
+              : [t(done ? 'vault.received' : 'vault.receive'), {amount: fmtNum(recv), symbol: buyM.symbol}],
           ];
     return (
       <OrderRow
@@ -616,7 +664,7 @@ export function OrderHistoryScreen() {
         key={e.key}
         badge={words(t(e.kind === 'twap' ? 'vault.twap' : 'vault.limit'), sideWord(buy))}
 
-        leg={{amount: fmtShort(shown), symbol: buy ? buyM.symbol : sellM.symbol}}
+        leg={{amount: fmtNum(shown), symbol: buy ? buyM.symbol : sellM.symbol}}
         price={avg}
         /** As above: the leg the row does not name, the price it was placed at, and the window. */
         // One line per posted slot: what it got, and what it went at. The Trade panel leads with
@@ -627,7 +675,7 @@ export function OrderHistoryScreen() {
           const at = got > 0 ? fmtPrice(paid / got) : null;
           const size = got > 0 ? got : Number(formatUnits(BigInt(buy ? pt.buyAmount : pt.sellAmount), (buy ? buyM : sellM).decimals));
           return {
-            label: `${fmtShort(size)} ${displaySymbol(buy ? buyM.symbol : sellM.symbol)}${at ? ` @${at}` : ''}`,
+            label: `${fmtNum(size)} ${displaySymbol(buy ? buyM.symbol : sellM.symbol)}${at ? ` @${at}` : ''}`,
             state: t(statusPill(effectiveStatus(pt)).key),
           };
         })}
@@ -746,6 +794,22 @@ export function OrderHistoryScreen() {
         ))
       )}
 
+      {/* The same card as Distribution › Positions, its market value at the top right. */}
+      <Sheet
+        visible={positionOpen}
+        title={`${displaySymbol(positionOf ?? '')} · ${t('vault.positions')}`}
+        onClose={() => setPositionOpen(false)}
+        height={260}
+        right={<Text style={styles.positionValue}>{position?.marketValue != null ? fmtValue(position.marketValue) : ''}</Text>}>
+        {position ? (
+          <PositionPanel position={position} bare noPercent />
+        ) : position === undefined ? (
+          <ActivityIndicator color={c.accent} style={styles.spinner} />
+        ) : (
+          <Text style={styles.empty}>{t('mobile.trade.position_failed')}</Text>
+        )}
+      </Sheet>
+
       {/* A schedule's terms, the way the Trade tab shows them: a tap away, not under every row. */}
       <Sheet visible={details != null} title={t('mobile.trade.details')} onClose={() => setDetails(null)} height={420}>
         <OrderDetailLines lines={details ?? []} />
@@ -802,6 +866,8 @@ const makeStyles = (c: Colors) =>
   StyleSheet.create({
     container: {flex: 1, backgroundColor: c.bg},
     body: {padding: 16, gap: 12, paddingBottom: 32},
+    headerBtn: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
+    positionValue: {color: c.text, fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums']},
     // The Market directory's own category metrics, so the two rows read as the same control.
     tabs: {flexDirection: 'row', alignItems: 'center', gap: 20, paddingHorizontal: 4, flexGrow: 1},
     catTab: {paddingVertical: 6},

@@ -1,15 +1,15 @@
 import Foundation
-import MachO
 import React
 import UIKit
 
 /**
- * Native device-integrity + screen-capture checks for the key screens (see src/core/device-security.ts).
+ * Native screen-capture checks for the key screens (see src/core/device-security.ts):
+ * isScreenCaptured + the two events, so the recovery-phrase screen can hide the phrase while the
+ * screen is being recorded/mirrored, and warn after a screenshot.
  *
- * - isCompromised: jailbreak indicators + a debugger/trace check. Either means the OS can no longer
- *   keep the in-memory key from a local attacker, so the JS layer refuses to unlock.
- * - isScreenCaptured + the two events: so the recovery-phrase screen can hide the phrase while the
- *   screen is being recorded/mirrored, and warn after a screenshot.
+ * No jailbreak or debugger detection on iOS: App Review reads code that looks at the environment it
+ * runs in (debugger flags, paths outside the sandbox, loaded libraries) as an app that behaves
+ * differently while reviewed (guideline 5.6). The key stays in the Keychain behind Face ID.
  *
  * Add this file AND DeviceSecurity.m to the Bitty target in Xcode, then rebuild. No bridging header
  * is required (the .m registers this class with React via RCT_EXTERN_MODULE).
@@ -53,55 +53,5 @@ class DeviceSecurity: RCTEventEmitter {
   func isScreenCaptured(_ resolve: @escaping RCTPromiseResolveBlock,
                         rejecter _: @escaping RCTPromiseRejectBlock) {
     resolve(UIScreen.main.isCaptured)
-  }
-
-  @objc(isCompromised:rejecter:)
-  func isCompromised(_ resolve: @escaping RCTPromiseResolveBlock,
-                     rejecter _: @escaping RCTPromiseRejectBlock) {
-    resolve(DeviceSecurity.jailbroken() || DeviceSecurity.debugged())
-  }
-
-  // MARK: - detection
-
-  private static func jailbroken() -> Bool {
-    #if targetEnvironment(simulator)
-    return false
-    #else
-    // 1. Tell-tale files a jailbreak drops outside the sandbox.
-    let paths = [
-      "/Applications/Cydia.app", "/Applications/Sileo.app",
-      "/Library/MobileSubstrate/MobileSubstrate.dylib",
-      "/bin/bash", "/bin/sh", "/usr/sbin/sshd", "/usr/bin/ssh",
-      "/etc/apt", "/private/var/lib/apt/", "/var/jb",
-    ]
-    for p in paths where FileManager.default.fileExists(atPath: p) { return true }
-
-    // 2. A sandboxed app cannot write outside its container; a jailbreak lifts that.
-    let probe = "/private/.bitty_jb_probe_\(UUID().uuidString)"
-    if (try? "x".write(toFile: probe, atomically: true, encoding: .utf8)) != nil {
-      try? FileManager.default.removeItem(atPath: probe)
-      return true
-    }
-
-    // 3. Tweak injectors loaded into the process image list.
-    for i in 0..<_dyld_image_count() {
-      guard let raw = _dyld_get_image_name(i) else { continue }
-      let name = String(cString: raw)
-      if name.contains("MobileSubstrate") || name.contains("Substitute")
-        || name.contains("libhooker") || name.contains("TweakInject") {
-        return true
-      }
-    }
-    return false
-    #endif
-  }
-
-  /** True if a debugger/tracer is attached (P_TRACED) — instrumentation that can read process memory. */
-  private static func debugged() -> Bool {
-    var info = kinfo_proc()
-    var size = MemoryLayout<kinfo_proc>.stride
-    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
-    if sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) != 0 { return false }
-    return (info.kp_proc.p_flag & P_TRACED) != 0
   }
 }

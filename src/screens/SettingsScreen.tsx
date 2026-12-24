@@ -1,20 +1,20 @@
 import {useTransparentHeaderInset} from '@/components/header-inset';
+import {useWalletMode} from '@/core/account-mode';
+import {useNetwork} from '@/core/network-store';
 import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
 import React, {useState} from 'react';
-import {Alert, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Alert, Platform, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
 
-import {SAFE_ENABLED} from '@/core/features';
-import {useNetwork} from '@/core/network-store';
 
 import {useLanguage, LANGUAGES, languageLabel} from '@/core/language-store';
 import {useCurrency, useDisplayCurrency, CURRENCIES, currencyLabel, type Currency} from '@/core/currency-store';
 import Svg, {Circle, Path, Rect} from 'react-native-svg';
 import {useAppearance, APPEARANCES, useColors, useStyles, type Colors} from '@/theme';
 import {SettingsRow as Row, makeSettingsStyles} from '@/components/SettingsRow';
-import {useVaults} from '@/core/vault-store';
+import {useActiveVaultAddress} from '@/core/active-vault';
 import {APP_VERSION} from '@/core/app-version';
 import {fetchUpdateInfo, isNewer, promptUpdate} from '@/core/app-update';
 import {LegalSheet} from '@/components/LegalSheet';
@@ -63,12 +63,12 @@ export function SettingsScreen() {
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const {t} = useT();
   const {language, setLanguage} = useLanguage();
-  const isSafeVault = useVaults((st) => !!st.vaults.find((v) => v.index === st.activeIndex)?.safe);
-  const tron = useNetwork((s) => s.tron);
-  const network = useNetwork((s) => s.network);
   const headerHeight = useTransparentHeaderInset();
   const tabBarHeight = useBottomTabBarHeight();
   const styles = useStyles(makeStyles);
+  const network = useNetwork((s) => s.network);
+  const walletOn = useWalletMode(network);
+  const vault = useActiveVaultAddress(network);
   const {appearance, setAppearance} = useAppearance();
   const c = useColors();
 
@@ -117,13 +117,10 @@ export function SettingsScreen() {
       contentOffset={{x: 0, y: -headerHeight}}
       scrollIndicatorInsets={{top: headerHeight}}
       automaticallyAdjustContentInsets={false}>
-      {/* The vault's own settings. Tron has no vault — only the phrase's wallet — so nothing here applies. */}
-      {tron ? null : (
+      {/* The vault's own settings. None in wallet mode: a wallet pays its own fee in the chain's coin
+          and has no guard, so neither page has anything to say about it. */}
+      {walletOn ? null : (
       <View style={styles.group}>
-        {/* Only for a vault owned by a Safe: where its owners co-sign what one of them started. */}
-        {SAFE_ENABLED && isSafeVault ? (
-          <Row icon="security" title={t('mobile.safe.approvals')} sub={t('mobile.safe.approvals_sub')} onPress={() => nav.navigate('SafeApprovals')} />
-        ) : null}
         {/* One row for the whole subject: which coins a fee may be billed to, and the float
             that is never spent. They were two rows opening two sheets, and each left the
             other's question hanging. */}
@@ -133,9 +130,10 @@ export function SettingsScreen() {
             both already pushed the same screen, and splitting it only asked the user to decide
             which half they wanted before they could see either. The row now carries the page's
             own title, so the label they tap is the heading they land on. */}
-        {/* The vault's version lives under Security › Upgrade now, beside the switches that keep it
-            current. */}
-        <Row icon="security" title={t('mobile.app.security')} onPress={() => nav.navigate('VaultSecurity')} last />
+        <Row icon="security" title={t('mobile.app.security')} onPress={() => nav.navigate('VaultSecurity')} />
+        {/* The smart contracts' versions — the vault's and each protocol adapter's — and their
+            auto-upgrade switches, after Security. No number on the row: there is more than one. */}
+        <Row icon="upgrade" title={t('mobile.settings.contract_upgrade')} onPress={() => nav.navigate('VaultUpgrade')} last />
       </View>
       )}
 
@@ -143,9 +141,15 @@ export function SettingsScreen() {
         <Row icon="language" title={t('mobile.settings.language')} value={languageLabel(language)} onPress={pickLanguage} />
         <Row icon="currency" title={t('mobile.settings.currency')} value={currency} onPress={() => setPicker('currency')} />
         <Row icon="appearance" title={t('mobile.settings.appearance')} value={t(`mobile.settings.appearance_${appearance}`)} onPress={pickAppearance} />
-        {/* Which nodes this phone reads the chain from. With the app's settings, not the vault's:
-            it is this phone's, the same for every vault, and needs no signature. */}
-        <Row icon="network" title={t('mobile.rpc.title')} onPress={() => nav.navigate('RpcNetwork', {network: tron ?? network})} />
+        {/* Which nodes this phone reads the chain from, and which networks the picker lists. With the
+            app's settings, not the vault's: it is this phone's, the same for every vault, and needs
+            no signature. */}
+        <Row icon="network" title={t('mobile.settings.network')} onPress={() => nav.navigate('NetworkSettings')} />
+        {/* Which parts of the app show at all — the general wallet, Bridge, Earn, Trade, and crypto
+            and stock assets. All on by default; see {ServicesScreen}. */}
+        <Row icon="services" title={t('mobile.services.title')} onPress={() => nav.navigate('Services')} />
+        {/* Not finished: in a debug build on Android only, where it is tried over the USB cable. */}
+        {__DEV__ && Platform.OS === 'android' ? <Row icon="wallet" title={t('mobile.hardware.title')} onPress={() => nav.navigate('HardwareWallets')} /> : null}
         {/* Which build this is — the first thing asked when something looks wrong — and a tap to ask
             whether a newer one is out (see {fetchUpdateInfo}). */}
         <Row icon="settings" title={t('mobile.settings.app_version')} value={APP_VERSION} onPress={checkForUpdate} last />

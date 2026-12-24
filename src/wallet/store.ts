@@ -12,17 +12,19 @@ import type {LocalAccount} from 'viem';
 import type {HDAccount} from 'viem/accounts';
 import type {Signer} from './signer';
 import * as keyring from './keyring';
-import {learnKeys, vaultSigner} from './rotation';
-import {keyIndexOf, useVaults, type VaultRef} from '@/core/vault-store';
+import {learnKeys, unlockOwnKey, vaultSigner} from './rotation';
+import {keyIndexOf, phraseOf, useVaults, type VaultRef} from '@/core/vault-store';
 import {activeVaultAddress} from '@/core/active-vault';
-import {useNetwork} from '@/core/network-store';
+import {walletAddressOf} from '@/core/account-mode';
+import {networkLabel, useNetwork} from '@/core/network-store';
 import {fetchSafe, safeSigner} from '@/vault/safe';
 import {translate} from '@/i18n';
 import {useLanguage} from '@/core/language-store';
-import {forgetPhraseVerified} from './phrase-backup';
-import {forgetTronAddress, rememberTronAddress} from '@/tron/store';
+import {forgetPhraseVerified, markPhraseVerified} from './phrase-backup';
 
 const cache = new MMKV();
+// The Tron wallet's cached addresses, from builds that had one: public, but nothing reads them now.
+new MMKV({id: 'bitty.tron'}).clearAll();
 const ADDRESS_KEY = 'address';
 
 export type WalletStatus = 'unknown' | 'no-wallet' | 'locked' | 'unlocked';
@@ -61,8 +63,28 @@ interface WalletState {
   wipe: () => Promise<void>;
   /** A fresh signer for a WRITE — re-read from the Keychain so every action is biometric-gated. */
   signer: () => Promise<Signer>;
+  /**
+   * The key itself, for a WRITE in wallet mode (see core/account-mode): the entry's own account
+   * key, or its imported key — never a one-time key the vault was handed to, and never a Safe.
+   * Biometric-gated like {signer}.
+   */
+  walletSigner: () => Promise<LocalAccount>;
   /** Put another vault in front. Free: its owner address was cached when it was added. */
   selectVault: (index: number) => void;
+  /**
+   * Keep another recovery phrase on this phone and put its first vault in front. A phrase already
+   * here is not added again: its first vault is chosen instead, and `existing` says so.
+   */
+  addPhrase: (mnemonic: string) => Promise<{id: string; existing: boolean}>;
+  /** Keep a private key on this phone behind Face ID and put the vault it owns in front. */
+  importKey: (key: `0x${string}`) => Promise<void>;
+  /** Delete an imported private key from this phone, with every vault it signs for on the list. */
+  removeKey: (address: `0x${string}`) => Promise<void>;
+  /**
+   * Delete a recovery phrase from this phone, with every vault of it on the list. The last phrase
+   * takes the wallet with it (back to onboarding). Nothing changes on chain.
+   */
+  removePhrase: (id: string) => Promise<void>;
 }
 
 /** The vault in front, if the list has it. */
@@ -87,7 +109,7 @@ const ownerFor = (account: HDAccount): `0x${string}` => activeVault()?.safe ?? a
  */
 function remember(account: HDAccount) {
   cache.set(ADDRESS_KEY, ownerFor(account));
-  if (activeVault()?.safe) return;
+  if (activeVault()?.safe || activeVault()?.watch) return;
   const {activeIndex, setOwner} = useVaults.getState();
   setOwner(activeIndex, account.address);
 }
@@ -101,13 +123,33 @@ const active = () => {
   return v ? keyIndexOf(v) : useVaults.getState().activeIndex;
 };
 
+/** The recovery phrase whose key signs for the vault in front. */
+const activePhrase = () => {
+  const v = activeVault();
+  return v ? phraseOf(v) : keyring.MAIN_PHRASE;
+};
+
+/** The phrase as rotation-store keys it: unset for the main one. */
+const rotationPhrase = (id: string) => (id === keyring.MAIN_PHRASE ? undefined : id);
+
+/**
+ * The later keys of a phrase just typed in, so a wallet one of them owns reads as this phone's own at
+ * once, not from the next unlock that happens to open this phrase. After the page has moved on.
+ */
+function learnPhrase(mnemonic: string, id: string) {
+  setTimeout(() => {
+    const mine = useVaults.getState().vaults.filter((v) => !v.safe && !v.imported && phraseOf(v) === id);
+    learnKeys(keyring.rootFromPhrase(mnemonic), [0, ...mine.map(keyIndexOf)], rotationPhrase(id));
+  }, 600);
+}
+
 /**
  * This phone's key among a Safe vault's owners, behind Face ID: the key imported for it, or the
  * phrase's account at its `signerIndex`. Null if cancelled.
  */
 export async function safeDeviceKey(v: VaultRef): Promise<LocalAccount | null> {
   if (v.imported && v.signer) return keyring.unlockImported(v.signer);
-  return keyring.unlock(v.signerIndex ?? 0);
+  return v.signer ? unlockOwnKey(v.signerIndex ?? 0, phraseOf(v), v.signer) : keyring.unlock(v.signerIndex ?? 0, phraseOf(v));
 }
 
 export const useWallet = create<WalletState>((set) => ({
@@ -125,43 +167,98 @@ export const useWallet = create<WalletState>((set) => ({
   createWallet: async (mnemonic: string) => {
     const account = await keyring.createWallet(mnemonic);
     remember(account);
-    rememberTronAddress(keyring.rootFromPhrase(mnemonic));
     set({account, address: account.address, status: 'unlocked', unlocked: true});
+    learnPhrase(mnemonic, keyring.MAIN_PHRASE);
   },
 
   unlock: async () => {
-    const root = await keyring.unlockRoot();
+    // A vault an imported private key owns: Face ID opens that key, there is no phrase to read.
+    const front = activeVault();
+    // A watched wallet has no key: Face ID opens the app all the same.
+    if (front?.watch) {
+      if (!(await keyring.unlockAny())) return;
+      set({account: null, address: front.owner, status: 'unlocked', unlocked: true});
+      return;
+    }
+    if (front?.imported && !front.safe) {
+      const key = front.signer ?? front.owner;
+      const account = key ? await keyring.unlockImported(key) : null;
+      if (!account) return;
+      set({account: null, address: front.owner, status: 'unlocked', unlocked: true});
+      return;
+    }
+    const phrase = activePhrase();
+    const root = await keyring.unlockRoot(phrase);
     if (!root) return;
     const account = keyring.accountAt(root, active());
     remember(account);
-    rememberTronAddress(root);
+    if (phrase === keyring.MAIN_PHRASE) keyring.recordMainPhrase(keyring.accountAt(root, 0).address);
     set({account, address: ownerFor(account), status: 'unlocked', unlocked: true});
     // So a vault already handed to one of this phrase's one-time keys reads as this phone's own.
-    learnKeys(root, useVaults.getState().vaults.filter((v) => !v.safe).map(keyIndexOf));
+    // Only this phrase's: another phrase's keys would need its own Face ID prompt.
+    const mine = useVaults.getState().vaults.filter((v) => !v.safe && !v.imported && phraseOf(v) === phrase);
+    learnKeys(root, mine.map(keyIndexOf), rotationPhrase(phrase));
   },
 
   lock: () => set({account: null, unlocked: false, status: 'locked', lockedBy: 'user'}),
 
   wipe: async () => {
+    const phrases = keyring.listPhrases();
     await keyring.wipe();
     cache.delete(ADDRESS_KEY);
-    forgetTronAddress();
     forgetPhraseVerified();
+    for (const p of phrases) forgetPhraseVerified(p.id);
+    // Every vault on the list was one of the phrases' or keys' just deleted.
+    useVaults.getState().reset();
     set({account: null, unlocked: false, address: null, status: 'no-wallet'});
+  },
+
+  walletSigner: async () => {
+    const ref = activeVault();
+    const wallet = walletAddressOf(ref);
+    if (!ref || !wallet) throw new Error('No key for this smart wallet');
+    if (ref.imported) {
+      const account = await keyring.unlockImported(wallet);
+      if (!account) throw new Error('Unlock cancelled');
+      return account;
+    }
+    const root = await keyring.unlockRoot(activePhrase());
+    if (!root) throw new Error('Unlock cancelled');
+    // The account key at this entry's index (signerIndex for a received vault): never a one-time key.
+    const account = keyring.accountAt(root, active());
+    // What the page showed is what signs, or nothing does.
+    if (account.address.toLowerCase() !== wallet.toLowerCase()) throw new Error('This phone’s key does not match the wallet on screen');
+    return account;
   },
 
   signer: async () => {
     const ref = activeVault();
     const safe = ref?.safe;
     const network = useNetwork.getState().network;
+    // Watched, or this phone's on another network only: nothing here signs for it.
+    if (ref?.watch || (ref?.vault && !activeVaultAddress(network))) {
+      const say = (k: string, p?: Record<string, string | number>) => translate(useLanguage.getState().language, k, p);
+      throw new Error(say('mobile.watch.cannot', {network: networkLabel(network, say)}));
+    }
+    if (!safe && ref?.imported) {
+      // Owned by an imported private key: that key signs. It has no one-time keys to hand the
+      // vault on to, so quantum-safe keys do not apply (Security hides them for it).
+      const key = ref.signer ?? ref.owner;
+      const account = key ? await keyring.unlockImported(key) : null;
+      if (!account) throw new Error('Unlock cancelled');
+      return account;
+    }
     if (!safe) {
       // The ACTIVE index, not index 0: a write must be signed by the owner of the vault on screen.
-      const root = await keyring.unlockRoot();
+      const phrase = activePhrase();
+      const root = await keyring.unlockRoot(phrase);
       if (!root) throw new Error('Unlock cancelled');
       // Whichever of this account's keys owns the vault now: on quantum-safe keys, that is the
       // one-time key it was last handed, not the account's own (see ./rotation).
       const vault = activeVaultAddress(network);
-      return vault ? vaultSigner({root, index: active(), network, vault}) : keyring.accountAt(root, active());
+      return vault
+        ? vaultSigner({root, index: active(), network, vault, phrase: rotationPhrase(phrase)})
+        : keyring.accountAt(root, active());
     }
     const account = await safeDeviceKey(ref);
     if (!account) throw new Error('Unlock cancelled');
@@ -191,6 +288,52 @@ export const useWallet = create<WalletState>((set) => ({
     // The account goes, the session does not: the next write re-derives at the new index.
     set({account: null, address: v.owner});
   },
+
+  addPhrase: async (mnemonic) => {
+    const {id, account, existing} = await keyring.addPhrase(mnemonic);
+    const vaults = useVaults.getState().vaults;
+    const first = vaults.find((v) => !v.safe && !v.vault && phraseOf(v) === id && keyIndexOf(v) === 0);
+    const index = first
+      ? first.index
+      : useVaults.getState().add(account.address, {phrase: id, account: 0});
+    // Typed in from its backup, or generated and checked word by word: either way, proven.
+    markPhraseVerified(id);
+    useWallet.getState().selectVault(index);
+    learnPhrase(mnemonic, id);
+    return {id, existing};
+  },
+
+  importKey: async (key) => {
+    const address = await keyring.importPrivateKey(key);
+    useWallet.getState().selectVault(useVaults.getState().addImported(address));
+  },
+
+  removeKey: async (address) => {
+    const signs = (v: VaultRef) => !!v.imported && (v.signer ?? v.owner)?.toLowerCase() === address.toLowerCase();
+    // Nothing else left on the phone: the wallet goes with it, as deleting the last phrase does.
+    if (!useVaults.getState().vaults.some((v) => !v.watch && !signs(v))) {
+      await useWallet.getState().wipe();
+      return;
+    }
+    useVaults.getState().removeKey(address);
+    await keyring.removeImportedKey(address);
+    useWallet.getState().selectVault(useVaults.getState().activeIndex);
+  },
+
+  removePhrase: async (id) => {
+    // Whatever else still holds a vault — another phrase, an imported key — stays; with nothing
+    // left, the wallet goes.
+    const keeps = useVaults.getState().vaults.some((v) => !v.watch && (v.imported || phraseOf(v) !== id));
+    if (!keeps) {
+      await useWallet.getState().wipe();
+      return;
+    }
+    useVaults.getState().removePhrase(id);
+    await keyring.removePhrase(id);
+    forgetPhraseVerified(id);
+    // The vault in front may have been one of them: put the one now in front up, owner and all.
+    useWallet.getState().selectVault(useVaults.getState().activeIndex);
+  },
 }));
 
 /**
@@ -205,4 +348,8 @@ export const useWallet = create<WalletState>((set) => ({
   const cached = cache.getString(ADDRESS_KEY) as `0x${string}` | undefined;
   const {vaults, activeIndex, setOwner} = useVaults.getState();
   if (cached && !vaults.find((v) => v.index === activeIndex)?.owner) setOwner(activeIndex, cached);
+  // The main phrase's first account, for recognising it if it is imported again: the owner of its
+  // first vault, already on disk, so no prompt is needed to know it.
+  const first = useVaults.getState().vaults.find((v) => v.index === 0 && !v.phrase && !v.safe && !v.vault)?.owner;
+  if (first) keyring.recordMainPhrase(first);
 }

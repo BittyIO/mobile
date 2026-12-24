@@ -1,15 +1,19 @@
 import React, {useState} from 'react';
-import {Image, Pressable, StyleSheet} from 'react-native';
-import {PickerSheet} from '@/components/AssetPicker';
+import {Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Sheet} from '@/components/Sheet';
+import {SwipeRow} from '@/components/SwipeRow';
 import {useT} from '@/i18n';
-import {useNetwork, useNetworks, networkLabel, TRON_ENABLED, type ChainChoice} from '@/core/network-store';
-import {isTronNet} from '@/tron/config';
+import {useNetwork, useNetworks, networkLabel} from '@/core/network-store';
+import {useNetworkView, useShowsAll} from '@/core/network-view';
 import Svg, {Circle, G, Path, Rect} from 'react-native-svg';
-import {useIsDark} from '@/theme';
+import {useColors, useIsDark} from '@/theme';
 import type {Network} from '@/core/chain';
+import {useNavigation} from '@react-navigation/native';
+import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import type {RootStackParamList} from '@/App';
 
 // Static requires (Metro can't resolve dynamic paths). Icons vendored from the web repo (public/icons).
-const ICONS: Record<Exclude<Network, 'base' | 'robinhood' | 'tron-nile'>, number> = {
+const ICONS: Record<Exclude<Network, 'base' | 'base-sepolia' | 'robinhood' | 'tron' | 'tron-nile'>, number> = {
   mainnet: require('@/assets/networks/ethereum.png'),
   sepolia: require('@/assets/networks/sepolia.png'),
   arbitrum: require('@/assets/networks/arbitrum.png'),
@@ -21,10 +25,12 @@ const BASE_BLUE = '#0052FF';
 // Base's mark is a blue square on a white disc. On the light theme the white disc vanishes into the
 // header and the square floats alone, so there the disc goes Base blue and the square white: the same
 // shape, inverted, and it reads in both themes.
-function BaseIcon({size}: {size: number}) {
+// Base Sepolia has no mark of its own: Base's square on grey, as Nile is Tron's on grey, so it reads
+// as Base and plainly not the one with real money on it.
+function BaseIcon({size, testnet}: {size: number; testnet?: boolean}) {
   const dark = useIsDark();
-  const disc = dark ? '#FFFFFF' : BASE_BLUE;
-  const square = dark ? BASE_BLUE : '#FFFFFF';
+  const disc = testnet ? '#8E8E93' : dark ? '#FFFFFF' : BASE_BLUE;
+  const square = testnet ? '#FFFFFF' : dark ? BASE_BLUE : '#FFFFFF';
   return (
     <Svg width={size} height={size} viewBox="0 0 256 256">
       <Circle cx={128} cy={128} r={128} fill={disc} />
@@ -71,28 +77,64 @@ export function TronIcon({size, testnet}: {size: number; testnet?: boolean}) {
   );
 }
 
-export function NetworkIcon({network, size}: {network: ChainChoice; size: number}) {
+/**
+ * Sepolia: Ethereum's diamond in white on the testnet grey, as Nile is Tron's mark and Base Sepolia
+ * Base's square, so the three testnets read alike and plainly not as the networks with real money.
+ * The diamond is ethereum.org's (256 x 417), its facets told apart by opacity as in the brand mark.
+ */
+function SepoliaIcon({size}: {size: number}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 32 32">
+      <Circle cx={16} cy={16} r={16} fill="#8E8E93" />
+      <G transform="translate(10 6.25) scale(0.0468)" fill="#FFFFFF">
+        <Path fillOpacity={0.6} d="M127.96 0 125.17 9.5V285.17L127.96 287.96 255.92 212.32Z" />
+        <Path d="M127.96 0 0 212.32 127.96 287.96V154.16Z" />
+        <Path fillOpacity={0.6} d="M127.96 312.19 126.39 314.11V412.31L127.96 416.91 256 236.59Z" />
+        <Path d="M127.96 416.91V312.19L0 236.59Z" />
+        <Path fillOpacity={0.2} d="M127.96 287.96 255.92 212.32 127.96 154.16Z" />
+        <Path fillOpacity={0.6} d="M0 212.32 127.96 287.96V154.16Z" />
+      </G>
+    </Svg>
+  );
+}
+
+export function NetworkIcon({network, size}: {network: Network; size: number}) {
+  if (network === 'sepolia') return <SepoliaIcon size={size} />;
+  if (network === 'tron') return <TronIcon size={size} />;
   if (network === 'tron-nile') return <TronIcon size={size} testnet />;
-  if (isTronNet(network)) return <TronIcon size={size} />;
   if (network === 'base') return <BaseIcon size={size} />;
+  if (network === 'base-sepolia') return <BaseIcon size={size} testnet />;
   if (network === 'robinhood') return <RobinhoodIcon size={size} />;
   return <Image source={ICONS[network]} style={{width: size, height: size}} resizeMode="contain" />;
 }
 
-/** Network selector for the nav header — the current chain's icon, opening the same picker sheet as the asset selectors. */
-export function NetworkSwitcher({stack = false}: {stack?: boolean} = {}) {
+/** All networks' mark: one globe, drawn on the same 24x24 grid as the other line icons. */
+export function AllNetworksIcon({size}: {size: number}) {
+  const c = useColors();
+  const line = {stroke: c.text, strokeWidth: 1.8, fill: 'none', strokeLinecap: 'round' as const};
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Circle cx={12} cy={12} r={10} {...line} />
+      <Path d="M2 12h20" {...line} />
+      <Path d="M12 2c2.7 2.8 4 6.2 4 10s-1.3 7.2-4 10c-2.7-2.8-4-6.2-4-10s1.3-7.2 4-10z" {...line} />
+    </Svg>
+  );
+}
+
+/**
+ * Network selector for the nav header — the current chain's icon, opening the same picker sheet as the asset selectors.
+ * `home`: the Overview's and Earn's, which offer every network at once too (core/network-view).
+ */
+export function NetworkSwitcher({stack = false, home = false}: {stack?: boolean; home?: boolean} = {}) {
   const {t} = useT();
-  const evm = useNetwork((s) => s.network);
-  const tron = useNetwork((s) => s.tron);
+  const network = useNetwork((s) => s.network);
   const setNetwork = useNetwork((s) => s.setNetwork);
-  const setTron = useNetwork((s) => s.setTron);
   const [open, setOpen] = useState(false);
-  // Tron second, straight after Ethereum, as the other chain people most often hold dollars on;
-  // its testnet, Nile — a vault network, unlike Tron mainnet's wallet — is the last of the vault
-  // networks, beside Sepolia, so the two testnets sit together.
-  const vaultNets = useNetworks();
-  const networks: ChainChoice[] = TRON_ENABLED ? [...vaultNets.slice(0, 1), 'tron', ...vaultNets.slice(1)] : vaultNets;
-  const network: ChainChoice = tron ?? evm;
+  // Nile last, beside the other testnets (see {NETWORKS}).
+  const networks = useNetworks();
+  const showsAll = useShowsAll();
+  const setAll = useNetworkView((s) => s.setAll);
+  const all = home && showsAll;
 
   return (
     <>
@@ -100,17 +142,130 @@ export function NetworkSwitcher({stack = false}: {stack?: boolean} = {}) {
           than the text's cap height — the loudest thing in a bar whose job is to be quiet. The
           hit area is unchanged: hitSlop carries it past 44. */}
       <Pressable onPress={() => setOpen(true)} style={stack ? styles.stack : styles.pill} hitSlop={12}>
-        <NetworkIcon network={network} size={22} />
+        {all ? <AllNetworksIcon size={22} /> : <NetworkIcon network={network} size={22} />}
       </Pressable>
-      <PickerSheet
+      <NetworkSheet
         visible={open}
-        title={t('mobile.settings.choose_network')}
-        items={networks.map((n) => ({key: n, label: networkLabel(n, t), icon: <NetworkIcon network={n} size={30} />}))}
-        selected={network}
-        onSelect={(n) => (isTronNet(n) ? setTron(n) : setNetwork(n as Network))}
+        networks={networks}
+        front={network}
+        all={home ? {on: all, onSelect: () => setAll(true)} : undefined}
+        onSelect={(n) => {
+          if (home) setAll(false);
+          setNetwork(n);
+        }}
         onClose={() => setOpen(false)}
       />
     </>
+  );
+}
+
+function Tick({color}: {color: string}) {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Path d="M20 6 9 17l-5-5" stroke={color} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+    </Svg>
+  );
+}
+
+/**
+ * The network picker. A row swiped left offers Hide, which takes the network off the picker — the
+ * same switch as Settings › Network, where it can be turned back on. The network in front cannot
+ * be hidden (the picker always lists where you are), so its row does not slide.
+ */
+function NetworkSheet({
+  visible,
+  networks,
+  front,
+  all,
+  onSelect,
+  onClose,
+}: {
+  visible: boolean;
+  networks: Network[];
+  front: Network;
+  /** The first row on the Overview and Earn: every network at once. */
+  all?: {on: boolean; onSelect: () => void};
+  onSelect: (n: Network) => void;
+  onClose: () => void;
+}) {
+  const {t} = useT();
+  const c = useColors();
+  const setShown = useNetwork((s) => s.setShown);
+  const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const [swipeOpen, setSwipeOpen] = useState<Network | null>(null);
+  const close = () => {
+    setSwipeOpen(null);
+    onClose();
+  };
+
+  return (
+    <Sheet visible={visible} title={t('mobile.settings.choose_network')} onClose={close}>
+      <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={styles.sheetBody}>
+        <View style={[styles.list, {backgroundColor: c.card}]}>
+          {all ? (
+            <Pressable
+              onPress={() => {
+                all.onSelect();
+                close();
+              }}
+              style={({pressed}) => [styles.row, pressed && styles.pressed]}>
+              <AllNetworksIcon size={30} />
+              <Text style={[styles.label, {color: c.text}]} numberOfLines={1}>
+                {t('mobile.trade.all_networks')}
+              </Text>
+              {all.on ? <Tick color={c.accent} /> : null}
+            </Pressable>
+          ) : null}
+          {networks.map((n, i) => (
+            <SwipeRow
+              key={n}
+              open={swipeOpen === n}
+              onOpen={() => setSwipeOpen(n)}
+              onClose={() => setSwipeOpen((o) => (o === n ? null : o))}
+              actionLabel={t('mobile.settings.hide')}
+              onAction={() => setShown(n, false)}
+              disabled={n === front}>
+              <Pressable
+                // A row slid open closes on a tap, rather than switching to the network under it.
+                onPress={() => {
+                  if (swipeOpen != null) return setSwipeOpen(null);
+                  onSelect(n);
+                  close();
+                }}
+                style={({pressed}) => [styles.row, (i > 0 || !!all) && {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border}, pressed && styles.pressed]}>
+                <NetworkIcon network={n} size={30} />
+                <Text style={[styles.label, {color: c.text}]} numberOfLines={1}>
+                  {networkLabel(n, t)}
+                </Text>
+                {n === front && !all?.on ? <Tick color={c.accent} /> : null}
+              </Pressable>
+            </SwipeRow>
+          ))}
+        </View>
+        {/* The hint's own "Settings › Network" is the link to that page — where hidden networks come
+            back and the RPC nodes live — in blue, not a row of its own. */}
+        {(() => {
+          const hint = t('mobile.settings.network_swipe_hint');
+          const link = `${t('vault.settings')} › ${t('mobile.settings.network')}`;
+          const at = hint.indexOf(link);
+          const before = at < 0 ? `${hint} ` : hint.slice(0, at);
+          const after = at < 0 ? '' : hint.slice(at + link.length);
+          const open = () => {
+            close();
+            nav.navigate('NetworkSettings');
+          };
+          return (
+            <Text style={[styles.hint, {color: c.subtext}]}>
+              {before}
+              <Text accessibilityRole="link" onPress={open} style={{color: c.accent}}>
+                {link}
+              </Text>
+              {after}
+            </Text>
+          );
+        })()}
+      </ScrollView>
+    </Sheet>
   );
 }
 
@@ -123,4 +278,11 @@ const styles = StyleSheet.create({
    * auto layout, so the 6pt that once lifted it off the bottom edge now pushed it above the middle.
    */
   stack: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
+  sheetBody: {gap: 8, paddingBottom: 8},
+  // The picker's card and 56pt rows (see {PickerList}), one SwipeRow per row.
+  list: {borderRadius: 20, overflow: 'hidden'},
+  row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 12, paddingHorizontal: 16},
+  pressed: {opacity: 0.6},
+  label: {flex: 1, fontSize: 16, fontWeight: '600'},
+  hint: {fontSize: 12, lineHeight: 17, paddingHorizontal: 16},
 });

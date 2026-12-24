@@ -9,27 +9,34 @@
  * Failure surfaces as a thrown error the UI shows — a declined signature or relay means the op can't
  * proceed and the user is told why.
  */
+import {claimPendingReferral} from '@/vault/referral';
+import {takePremiumRider} from './premium-rider';
+import {announcePremiumPurchase, buysPremium} from './premium-announce';
 import {Alert} from 'react-native';
 import {decodeFunctionData, encodeFunctionData, type Abi, type Address, type Hex, type PublicClient} from 'viem';
 import type {Signer} from '@/wallet/signer';
 import {apiUrl, CHAIN_ID, isTronNetwork, publicClientFor, type Network} from '@/core/chain';
 import {FORWARDER_ABI, FORWARD_REQUEST_TYPES, VAULT_FWD_ABI, VAULT_MULTICALL_ABI, VAULT_OWNERSHIP_ABI, VAULT_RISK_ABI} from '@/core/abi';
 import {rotationOn} from '@/wallet/rotation-store';
-import {ActivationCallReverted, ActivationFeeTooHigh, ConnectionLost, RelayerUnfunded, isActivated, activateVault, activateVaultDirect, revertData} from './activate';
+import {ACTIVATION_FEE_CAP_USD, ActivationCallReverted, ActivationFeeTooHigh, ConnectionLost, RelayerUnfunded, isActivated, activateVault, activateVaultDirect, activateWithKeyRental, keyCanActivate, planKeyActivation, priceActivation, revertData} from './activate';
 import {displayAddress} from '@/core/address';
 import {formatNative, OwnerGasShort, ownerEthBalance, sendFromOwner} from './direct';
 import {feePayerFor, type FeePayer} from '@/core/fee-payer-store';
 import {feeCoinOrder} from '@/core/prefs';
+import {withFeeFromPosition} from './fee-from-position';
 import {knownAssets} from '@/core/assets';
 import {translate} from '@/i18n';
 import {useLanguage} from '@/core/language-store';
 import {SafeSignaturePending} from './safe';
 import {assertCanWrite, nameRevert} from './vault-abi';
+import {readPendingChanges} from './pending-changes';
 import {lendingPoolRevert} from './lending-reserve';
 import {assertVaultAccepts} from './presend';
 import {upgradeSent, withAutoUpgrades} from './auto-upgrade';
 import {REVERT_REASON} from './capabilities';
 import {fetchAttempts} from './attempts';
+
+const tr = (key: string) => translate(useLanguage.getState().language, key);
 
 /** One vault call, unencoded — used to compose a multicall. */
 export type VaultCall = {abi: Abi; functionName: string; args?: readonly unknown[]};
@@ -118,7 +125,7 @@ async function readForwarder(
     }
     await new Promise((r) => setTimeout(r, 1500));
   }
-  throw new Error('Vault not ready yet — it may still be deploying. Try again in a moment.');
+  throw new Error('Smart wallet not ready yet — it may still be deploying. Try again in a moment.');
 }
 
 /**
@@ -152,13 +159,20 @@ type EncodedWrite = {
   noRotate?: boolean;
   /** Adapters this write serves without naming them: see {relayVaultWrite}'s `uses`. */
   uses?: readonly Address[];
+  /** See {relayVaultWrite}'s `upgradeVault`. */
+  upgradeVault?: boolean;
 };
 
 /**
  * The vault refused to pay the relayer — no fee coin it can charge, its budget spent, relaying off.
  * Nothing was sent. The one class of relay failure the owner's own ETH can get past.
  */
-export class VaultFeeRefused extends Error {}
+export class VaultFeeRefused extends Error {
+  /** The relayer's reason, when it was the relayer that refused. */
+  constructor(message: string, readonly reason?: string) {
+    super(message);
+  }
+}
 
 /** The vault cannot pay because gas is over its per-operation cap (see activate's {ActivationFeeTooHigh}). */
 class GasTooHigh extends VaultFeeRefused {}
@@ -230,16 +244,11 @@ async function relayEncodedNow(given: EncodedWrite): Promise<RelayResult> {
   // Every vault write passes here, so this is where a vault on a release newer than this build is
   // stopped — before a signature is asked for.
   await assertCanWrite(vault, network);
-  // On Tron activation is its own step, from the Overview's banner (components/ActivateBanner):
-  // nothing else rides on it, so its fee is the deployment's alone. Refused before anything is signed.
-  if (isTronNetwork(network) && given.activationCalls.length > 0 && !(await isActivated(vault, network))) {
-    throw new Error(t('mobile.home.activate_first'));
-  }
   // A lock made since the screen last looked: say so before anything is signed or paid for.
   const lockLevel = await assertVaultAccepts(vault, network, given.activationCalls);
   // The vault's and its protocols' upgrades ride in front, when Auto upgrade is on. Once: a retry
   // with the other payer passes here again with them already in, and finds the batch an upgrade.
-  const auto = await withAutoUpgrades({vault, network, from: account.address, data: given.data, lockLevel, uses: given.uses});
+  const auto = await withAutoUpgrades({vault, network, from: account.address, data: given.data, lockLevel, uses: given.uses, upgradeVault: given.upgradeVault});
   if (auto.upgraded) {
     given = {...given, data: auto.data};
     upgradeSent(vault, network);
@@ -266,7 +275,20 @@ async function relayEncodedNow(given: EncodedWrite): Promise<RelayResult> {
   }
   try {
     return await viaRelayer(opts);
-  } catch (e) {
+  } catch (first) {
+    let e = first;
+    // No fee coin free, but one in a yield route or lent out: a little of it comes out in front of
+    // the operation, in the same transaction, and pays the fee. See vault/fee-from-position.
+    if (e instanceof VaultFeeRefused && e.reason === 'insufficient-liquid-balance') {
+      const funded = await withFeeFromPosition({vault, network, from: account.address, data: opts.data}).catch(() => null);
+      if (funded) {
+        try {
+          return await viaRelayer({...opts, data: funded.data, stableCoin: funded.feeCoin, pinFee: true});
+        } catch (again) {
+          e = again;
+        }
+      }
+    }
     if (
       !asked &&
       !rotating &&
@@ -323,8 +345,7 @@ async function withHandover(opts: EncodedWrite): Promise<EncodedWrite> {
   const client = publicClientFor(opts.network);
   // Asked again here, after the write queue: a write started alongside this one may have queued a
   // handover since the signer looked, and queueing a second would start the wait over.
-  const waiting = await client
-    .readContract({address: opts.vault, abi: VAULT_RISK_ABI, functionName: 'pendingChanges'})
+  const waiting = await readPendingChanges(opts.vault, opts.network)
     .then((p) => p.newOwnerReadyAt > 0n)
     .catch(() => false);
   if (waiting) return {...opts, noRotate: true};
@@ -351,6 +372,8 @@ async function withHandover(opts: EncodedWrite): Promise<EncodedWrite> {
 async function viaOwner(opts: EncodedWrite): Promise<RelayResult> {
   const {account, vault, network} = opts;
   if (!(await isActivated(vault, network))) {
+    // A friend's referral code rides on the activation (vault/referral).
+    await claimPendingReferral({account, vault, network});
     const {hash} = await activateVaultDirect({account, network, allowlistEnabled: false, calls: opts.activationCalls});
     await publicClientFor(network).waitForTransactionReceipt({hash});
     return {hash};
@@ -367,6 +390,30 @@ async function viaRelayer(opts: EncodedWrite): Promise<RelayResult> {
   // `calls` batch, so deploy + init + the op all happen in one signed, gasless call. The relayer takes
   // the activation fee FROM the vault — its stable coin, or its ETH from v1.0.3 — so it must hold some.
   if (!(await isActivated(vault, network))) {
+    // A friend's referral code rides on the activation (vault/referral).
+    await claimPendingReferral({account, vault, network});
+    // On Tron, where the key holds the TRX for it: the key activates the vault itself on rented energy,
+    // the operation riding on it — the cheapest way (vault/activate planKeyActivation). Paid in TRX
+    // from the key, so the per-operation cap does not apply.
+    if (isTronNetwork(network) && account.signTransaction && !account.isContract) {
+      const plan = await planKeyActivation({owner: account.address, network, calls: opts.activationCalls}).catch(() => null);
+      if (plan && (await keyCanActivate(account.address, network, plan))) {
+        const {hash} = await activateWithKeyRental({account, network, plan});
+        await client.waitForTransactionReceipt({hash});
+        return {hash};
+      }
+    }
+    // On Tron, an activation with this operation riding on it that comes to more than a vault may pay
+    // at once is split in two: the activation alone first, then the operation as an ordinary relay —
+    // asked for, since it is two signatures.
+    if (isTronNetwork(network) && opts.activationCalls.length > 0 && (await activationTooHighTogether(opts))) {
+      const t = (key: string, p?: Record<string, string>) => translate(useLanguage.getState().language, key, p);
+      const go = await offerOtherPayer(t('mobile.fees.two_step_title'), t('mobile.fees.two_step_body', {cap: `$${ACTIVATION_FEE_CAP_USD}`}), t('mobile.fees.two_step_button'));
+      if (!go) throw new Error(t('mobile.fees.two_step_cancelled'));
+      const {hash} = await activateVault({account, network, stableCoin: opts.stableCoin, allowlistEnabled: false, calls: []});
+      await client.waitForTransactionReceipt({hash});
+      return viaRelayerActivated(opts);
+    }
     let activationHash: Hex;
     try {
       ({hash: activationHash} = await activateVault({
@@ -389,8 +436,7 @@ async function viaRelayer(opts: EncodedWrite): Promise<RelayResult> {
       if (e instanceof RelayerUnfunded) throw new VaultFeeRefused(e.message);
       const detail = (e as Error)?.message ?? String(e);
       throw new VaultFeeRefused(
-        'Your vault needs to be activated first; the network fee is paid from a stablecoin (USDT, USDC…) or ETH in the vault. ' +
-          'Send some to your vault address (Overview → Receive), then try again.\n\n(' +
+        tr('mobile.app.activate_first') + '\n\n(' +
           detail +
           ')',
       );
@@ -398,7 +444,26 @@ async function viaRelayer(opts: EncodedWrite): Promise<RelayResult> {
     await client.waitForTransactionReceipt({hash: activationHash});
     return {hash: activationHash}; // the operation ran as part of activation — nothing else to relay
   }
+  return viaRelayerActivated(opts);
+}
 
+/**
+ * Whether activating with `opts`'s operation riding on it costs more than a vault may pay for one
+ * operation: priced as the activation would be signed, which throws {ActivationFeeTooHigh} then.
+ */
+async function activationTooHighTogether(opts: EncodedWrite): Promise<boolean> {
+  try {
+    await priceActivation({owner: opts.account.address, network: opts.network, stableCoin: opts.stableCoin, allowlistEnabled: false, calls: opts.activationCalls, safe: !!opts.account.isContract});
+    return false;
+  } catch (e) {
+    return e instanceof ActivationFeeTooHigh;
+  }
+}
+
+/** The relay itself, on a vault already activated. */
+async function viaRelayerActivated(opts: EncodedWrite): Promise<RelayResult> {
+  const {account, vault, network} = opts;
+  const client = publicClientFor(network);
   const forwarder = await readForwarder(client, vault);
 
   const nonce = (await client.readContract({
@@ -475,7 +540,7 @@ export async function submitForwardRequest(o: {
   if (res.ok && !json) return recoverLostRelay(o.network, o.request, sentAt);
   if (json?.reason === 'simulation-failed') json.code = (await innerRevert(o.network, o.request)) ?? json.code;
   const message = relayError(json, res.status);
-  throw FEE_REFUSALS.has(json?.reason ?? '') ? new VaultFeeRefused(message) : new Error(message);
+  throw FEE_REFUSALS.has(json?.reason ?? '') ? new VaultFeeRefused(message, json?.reason) : new Error(message);
 }
 
 /**
@@ -605,15 +670,25 @@ function withCode(message: string, reason?: string, code?: string): string {
 }
 
 /**
- * Activate the vault and do nothing else: an empty `calls` batch, so the fee is the deployment's
- * alone. Goes through the same queue, payer choice and fallbacks as every write — the relayer
- * billing the vault, or the owner key paying with Pay from owner — and never rotates the key.
- * On Tron the Overview offers this on its own (components/ActivateBanner).
+ * On Tron, the vault's plain TRX wrapped first, in the same transaction.
+ *
+ * On an EVM chain the vault wraps ETH the moment it arrives (its receive()), so it never holds any.
+ * A plain TRX transfer on Tron runs no contract code, so TRX sent to the vault stays unwrapped, while
+ * the balance counts it as WTRX (see {readVaultBalances}) and every action spends WTRX: a stake of
+ * more than the WTRX actually held was refused. `wrapNative()` (open to anyone, a no-op at zero)
+ * goes in front whenever there is TRX to wrap, so the TRX is the WTRX the balance already shows.
  */
-export async function activateVaultOnly(opts: {account: Signer; vault: Address; network: Network; stableCoin: Address}): Promise<RelayResult> {
-  if (await isActivated(opts.vault, opts.network)) throw new Error('This vault is already activated.');
-  return relayEncoded({...opts, data: '0x', activationCalls: [], noRotate: true});
+async function wrapNativeFirst(network: Network, vault: Address, datas: Hex[]): Promise<Hex[]> {
+  if (!isTronNetwork(network)) return datas;
+  const native = await publicClientFor(network)
+    .getBalance({address: vault})
+    .catch(() => 0n);
+  return native > 0n ? [encodeCall({abi: VAULT_RISK_ABI, functionName: 'wrapNative'}), ...datas] : datas;
 }
+
+/** One call, or a multicall of several. */
+const asOneCall = (datas: Hex[]): Hex =>
+  datas.length === 1 ? datas[0] : encodeCall({abi: VAULT_MULTICALL_ABI, functionName: 'multicall', args: [datas]});
 
 export async function relayVaultWrite(opts: {
   account: Signer;
@@ -649,19 +724,34 @@ export async function relayVaultWrite(opts: {
    * the order went out on the old build. Named here, the upgrade rides in front (see vault/auto-upgrade).
    */
   uses?: readonly Address[];
+  /**
+   * The vault's own upgrade rides in front even with Auto upgrade off: the user has just said yes
+   * to it for this write (the Bridge screen asks when the running release has no bridge).
+   */
+  upgradeVault?: boolean;
 }): Promise<RelayResult> {
-  const data = encodeCall({abi: opts.abi, functionName: opts.functionName, args: opts.args});
-  return relayEncoded({
+  const rider = takePremiumRider(opts.vault, opts.network);
+  const own = [encodeCall({abi: opts.abi, functionName: opts.functionName, args: opts.args})];
+  const datas = await wrapNativeFirst(opts.network, opts.vault, rider ? [...rider.calls, ...own] : own);
+  return announcingPremium(datas, opts.network, opts.vault, relayEncoded({
     account: opts.account,
     vault: opts.vault,
     network: opts.network,
-    data,
-    activationCalls: [data],
+    data: asOneCall(datas),
+    activationCalls: datas,
     stableCoin: opts.stableCoin,
     pinFee: opts.pinFee,
     noRotate: opts.noRotate,
     uses: opts.uses,
-  });
+    upgradeVault: opts.upgradeVault || !!rider?.upgrade,
+  }));
+}
+
+/** A write that bought premium tells the server, so the owner's other vaults get it at once. */
+async function announcingPremium(datas: readonly Hex[], network: Network, vault: Address, sent: Promise<RelayResult>): Promise<RelayResult> {
+  const r = await sent;
+  if (buysPremium(datas)) announcePremiumPurchase(network, vault, r.hash);
+  return r;
 }
 
 /**
@@ -681,18 +771,22 @@ export async function relayVaultMulticall(opts: {
   noRotate?: boolean;
   /** See {relayVaultWrite}. */
   uses?: readonly Address[];
+  /** See {relayVaultWrite}. */
+  upgradeVault?: boolean;
 }): Promise<RelayResult> {
-  const datas = opts.calls.map(encodeCall);
-  const data = encodeCall({abi: VAULT_MULTICALL_ABI, functionName: 'multicall', args: [datas]});
-  return relayEncoded({
+  const rider = takePremiumRider(opts.vault, opts.network);
+  const own = opts.calls.map(encodeCall);
+  const datas = await wrapNativeFirst(opts.network, opts.vault, rider ? [...rider.calls, ...own] : own);
+  return announcingPremium(datas, opts.network, opts.vault, relayEncoded({
     account: opts.account,
     vault: opts.vault,
     network: opts.network,
-    data,
+    data: asOneCall(datas),
     activationCalls: datas,
     stableCoin: opts.stableCoin,
     pinFee: opts.pinFee,
     noRotate: opts.noRotate,
     uses: opts.uses,
-  });
+    upgradeVault: opts.upgradeVault || !!rider?.upgrade,
+  }));
 }

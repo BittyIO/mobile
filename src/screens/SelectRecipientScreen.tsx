@@ -1,4 +1,8 @@
 import {asShown} from '@/core/format';
+import {Button} from '@/components/Button';
+import {Sheet} from '@/components/Sheet';
+import {InfoIcon} from '@/components/TradeMenu';
+import {NO_LIMIT} from '@/vault/capabilities';
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useTransparentHeaderInset} from '@/components/header-inset';
 import Svg, {Path} from 'react-native-svg';
@@ -7,16 +11,17 @@ import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {Address} from 'viem';
 import type {RootStackParamList} from '@/App';
-import {useVaults} from '@/core/vault-store';
-import {useNetwork} from '@/core/network-store';
+import {useVaults, vaultLabel} from '@/core/vault-store';
+import {networkLabel, useNetwork} from '@/core/network-store';
+import {CHAIN_ID, type Network} from '@/core/chain';
+import {displayAddress} from '@/core/address';
 import {useWallet} from '@/wallet/store';
 import {useActiveVaultAddress} from '@/core/active-vault';
-import {fetchWhitelist, removeWhitelisted, type WhitelistedRecipient} from '@/vault/payments';
+import {fetchWhitelist, paidHere, removeWhitelisted, type WhitelistedRecipient} from '@/vault/payments';
 import {WHITELIST_STATUS} from '@/core/abi';
 import {getRiskConfig, type RiskConfig} from '@/vault/risk';
-import {fmtAllowance} from '@/components/riskFormat';
-import Clipboard from '@react-native-clipboard/clipboard';
-import {showToast} from '@/components/Toast';
+import {fmtAllowance, fmtDuration} from '@/components/riskFormat';
+import {CopyButton} from '@/components/CopyButton';
 import {ProgressRing, leftUnit, waitDone} from '@/components/ProgressRing';
 import {useVaultWrite} from '@/components/useVaultWrite';
 import {usePending} from '@/vault/pending';
@@ -45,7 +50,16 @@ export function WhitelistScreen() {
   return <SelectRecipientScreen manage />;
 }
 
-export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
+/**
+ * Overview › Payees: the same book as a starting point rather than a picker. A tap opens Send with
+ * that payee chosen, + adds a payee to the book, and with send to anyone on, an address can be typed
+ * to pay once (and kept as a payee). With no payee yet, it says to add one first, and how long that takes.
+ */
+export function PayeesScreen() {
+  return <SelectRecipientScreen payees />;
+}
+
+export function SelectRecipientScreen({manage = false, payees = false}: {manage?: boolean; payees?: boolean}) {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
@@ -53,14 +67,16 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
   const network = useNetwork((s) => s.network);
   const owner = useWallet((s) => s.address);
   const vault = useActiveVaultAddress(network);
-  const vaults = useVaults((s) => s.vaults);
+  // A vault removed from the list is not offered to pay to.
+  const allVaults = useVaults((s) => s.vaults);
+  const vaults = useMemo(() => allVaults.filter((v) => !v.hidden && !v.watch), [allVaults]);
   const activeIndex = useVaults((s) => s.activeIndex);
   // A locked vault pays only book entries already payable, and adds or removes none.
   const sendGate = useCapability('send');
   const addGate = useCapability('addWhitelistedRecipient');
   const removeGate = useCapability('removeWhitelistedRecipient');
   const lockLevel = useLockLevel();
-  const lockedSends = !sendGate.allowed && sendGate.reason !== 'send_allowance_off';
+  const lockedSends = !sendGate.allowed && sendGate.reason !== 'send_allowance_off' && sendGate.reason !== 'watch_only';
 
   /**
    * The book as the vault reports it, each entry with its status. An entry whose removal is queued
@@ -68,7 +84,20 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
    * row says when instead of offering the ✕ again, which would only start the wait over. One still
    * waiting out its timelock says when it becomes payable, and one a lock voided says it never will.
    */
-  const [book, setBook] = useState<WhitelistedRecipient[]>([]);
+  const [bookRead, setBook] = useState<WhitelistedRecipient[]>([]);
+  // A clock for the pending rings, ticking while the page is up.
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(id);
+  }, []);
+  // The book as of now: a pending payee whose wait has run out is payable from that second — the
+  // contract counts it so — and moves up to the payees without waiting for the next read. Only the
+  // array of a payee that matured is rebuilt; the rest keep their identity.
+  const book = useMemo(() => {
+    const due = (b: WhitelistedRecipient) => b.status === WHITELIST_STATUS.pending && !!b.effectiveAt && b.effectiveAt <= now;
+    return bookRead.some(due) ? bookRead.map((b) => (due(b) ? {...b, status: WHITELIST_STATUS.payable} : b)) : bookRead;
+  }, [bookRead, now]);
   /**
    * Loading until the chain answers.
    *
@@ -85,6 +114,7 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
     if (settled > 0) setReload((n) => n + 1);
   }, [settled]);
   const [risk, setRisk] = useState<RiskConfig | null>(null);
+  const [whyOpen, setWhyOpen] = useState(false);
   useEffect(() => {
     if (vault) getRiskConfig(vault, network).then(setRisk);
   }, [vault, network]);
@@ -92,7 +122,9 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
     if (!vault) return;
     let live = true;
     setLoading(true);
-    fetchWhitelist(vault, network)
+    // Managing the book, or the Payees list, every network's entries; choosing whom to pay here, only
+    // those a send here may pay.
+    fetchWhitelist(vault, network, {all: manage || payees})
       .then((rows) => {
         if (live) setBook(rows);
       })
@@ -126,7 +158,7 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
         .filter((v) => v.index !== activeIndex)
         .map((v) => ({
           index: v.index,
-          name: v.name || t('mobile.app.vault_n', {n: v.index + 1}),
+          name: vaultLabel(v, (n) => t('mobile.app.vault_n', {n}), vaults),
           // Received vaults exist on one chain only; elsewhere this is null and the row is left out.
           address: vaultAddressOf(v, network),
         }))
@@ -134,6 +166,9 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
     [vaults, activeIndex, network, t],
   );
 
+  // Overview › Payees: rename and remove only in edit mode (Edit at the top right); otherwise each
+  // row is a way to pay, with an arrow saying so.
+  const [editing, setEditing] = useState(false);
   const setPicked = useRecipientPick((st) => st.set);
   const names = useRecipientNames((st) => st.names);
   const setName = useRecipientNames((st) => st.setName);
@@ -144,13 +179,13 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
    * core/recipient-names), a local edit with no signature and no fee; saving it empty falls back to
    * the entry's place in the book.
    */
-  const rename = (address: string, current: string | undefined) =>
+  const rename = (address: string, current: string | undefined, on: Network = network) =>
     Alert.prompt(
       t('mobile.payments.edit_name'),
       address,
       [
         {text: t('common.cancel'), style: 'cancel'},
-        {text: t('vault.save'), onPress: (v?: string) => setName(network, address, v ?? '')},
+        {text: t('vault.save'), onPress: (v?: string) => setName(on, address, v ?? '')},
       ],
       'plain-text',
       current ?? '',
@@ -167,38 +202,46 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
       return;
     }
     setPicked({address: address as Address, label, addToBook: false});
-    nav.goBack();
+    // From the Overview there is no Send page below to return to: open one, with the payee chosen.
+    if (payees) nav.navigate('Payments');
+    else nav.goBack();
   };
 
   /** One book entry: its name, the full address, a status note where it has one, and the ✕. */
-  // Long press any address to copy it.
-  const copy = (a: string) => {
-    Clipboard.setString(asShown(a));
-    showToast('success', t('common.copied'), asShown(a), 1500);
-  };
 
-  // A clock for the pending rings, ticking while the page is up.
-  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
-  useEffect(() => {
-    const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
-    return () => clearInterval(id);
-  }, []);
-
+  /** The network a payee on one other network is on; null for one here or on every EVM network. */
+  const chainNet = (b: WhitelistedRecipient): Network | null =>
+    typeof b.chain === 'number' ? (Object.keys(CHAIN_ID) as Network[]).find((n) => CHAIN_ID[n] === b.chain) ?? null : null;
+  /** Where the payee is paid, after its name: every EVM network, or the one other network. */
+  const chainTag = (b: WhitelistedRecipient): string | null =>
+    b.chain === 'evm'
+      ? t('mobile.payments.chain_all_evm')
+      : typeof b.chain === 'number'
+        ? (() => {
+            const n = chainNet(b);
+            return n ? networkLabel(n, t) : t('mobile.payments.chain_id', {id: b.chain});
+          })()
+        : null;
   const entryRow = (b: WhitelistedRecipient, i: number, list: WhitelistedRecipient[]) => {
-    const named = recipientName(names, network, b.recipientAddress);
+    const onNet = chainNet(b) ?? network;
+    const named = recipientName(names, onNet, b.recipientAddress);
+    const tag = chainTag(b);
+    // On one other network: paid only by a bridge there, so the Payees list opens Bridge for it.
+    const viaBridge = !paidHere(b);
     const removeAt = b.status === WHITELIST_STATUS.removalQueued ? b.removeAt : undefined;
     const waitUntil = removeAt ?? (b.status === WHITELIST_STATUS.pending ? b.effectiveAt : undefined);
     const note = b.status === WHITELIST_STATUS.voided ? t('mobile.payments.voided_by_lock') : null;
     // Locked, an entry that cannot be paid yet cannot be paid at all: offering it only leads to a refusal.
-    const unpayable = lockedSends && (b.status === WHITELIST_STATUS.pending || b.status === WHITELIST_STATUS.voided);
+    const notYet = b.status === WHITELIST_STATUS.pending || b.status === WHITELIST_STATUS.voided;
+    // On the Send page a payee still waiting (or voided) is not one to pay: no arrow, no tap.
+    const unpayable = (lockedSends || payees) && notYet;
     return (
       <Pressable
         key={b.id}
         style={({pressed}) => [styles.row, i === 0 && styles.rowFirst, i === list.length - 1 && styles.rowLast, (pressed || unpayable) && styles.pressed]}
         // Managing the book, a tap chooses nothing.
-        disabled={manage || unpayable}
-        onPress={() => pick(b.recipientAddress, named)}
-        onLongPress={() => copy(b.recipientAddress)}>
+        disabled={manage || unpayable || (payees && editing) || (viaBridge && !payees)}
+        onPress={() => (viaBridge ? nav.navigate('Bridge', {payeeId: b.id}) : pick(b.recipientAddress, named))}>
         {/* Every entry under a name: the one saved on this device, or its place in the
             book where none was given. The full address below, since that is what gets paid. */}
         <View style={styles.entryCol}>
@@ -206,10 +249,14 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
             <Text style={[styles.entryName, !named && styles.entryNameOff]} numberOfLines={1}>
               {named ?? t('mobile.payments.recipient_n', {n: b.id})}
             </Text>
-            {/* Its own target, like the ✕: a tap on the row chooses the recipient. */}
+            {/* Copies the address below; a tap on the row chooses the payee. */}
+            <CopyButton address={displayAddress(onNet, b.recipientAddress)} />
+            {/* Its own target, like the ✕: a tap on the row chooses the recipient. Always offered:
+                the name is this phone's alone (no signature, no fee), so it needs no edit mode. */}
+            {(
             <Pressable
               hitSlop={10}
-              onPress={() => rename(b.recipientAddress, named)}
+              onPress={() => rename(b.recipientAddress, named, onNet)}
               accessibilityRole="button"
               accessibilityLabel={t('vault.edit')}
               style={({pressed}) => pressed && styles.pressed}>
@@ -224,6 +271,7 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
                 />
               </Svg>
             </Pressable>
+            )}
             {/* Still waiting out the timelock, to be added or to be removed: how far it has run,
                 and in one phrase what happens when. */}
             {waitUntil ? (
@@ -235,14 +283,26 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
               </>
             ) : null}
           </View>
-          <Text style={styles.addrMuted}>{asShown(b.recipientAddress)}</Text>
+          <Text style={styles.addrMuted}>{asShown(displayAddress(onNet, b.recipientAddress))}</Text>
+          {tag ? (
+            <Text style={styles.sub} numberOfLines={1}>
+              {viaBridge ? t('mobile.payments.chain_via_bridge', {network: tag}) : tag}
+            </Text>
+          ) : null}
           {note ? (
             <Text style={[styles.sub, b.status === WHITELIST_STATUS.voided && styles.subWarn]} numberOfLines={1}>
               {note}
             </Text>
           ) : null}
         </View>
-        {busy === `rm-${b.id}` ? (
+        {payees && !editing ? (
+          // Not editing: a tap pays this payee, which the arrow says. One a lock voided cannot be paid.
+          unpayable ? null : (
+            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+              <Path d="M9 6l6 6-6 6" stroke={c.subtext} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+            </Svg>
+          )
+        ) : busy === `rm-${b.id}` ? (
           <ActivityIndicator color={c.subtext} />
         ) : removeAt || b.status === WHITELIST_STATUS.voided ? null : lockLevel && !removeGate.allowed ? (
           <LockIcon level={lockLevel} size={18} />
@@ -265,14 +325,22 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
   // voided by a lock. An entry with no status (from the server) is payable.
   const isPending = (b: WhitelistedRecipient) => b.status === WHITELIST_STATUS.pending || b.status === WHITELIST_STATUS.voided;
   const live = book.filter((b) => !isPending(b));
-  const waiting = book.filter(isPending);
+  // Pending is only what is still on its way: a payee a lock cancelled never will be, and is listed
+  // on its own tab of the manage page (Cancelled), not here.
+  const waiting = book.filter((b) => b.status === WHITELIST_STATUS.pending);
   // Off says just that: "Off per 24 hours" would read as a limit.
   const sendsToNewOff = !!risk?.read && risk.sendDailyAllowance === 0n;
-  const allowance = !risk ? null : risk.sendDailyAllowance === 0n ? fmtAllowance(0n, t) : t('mobile.payments.max_send_daily', {value: fmtAllowance(risk.sendDailyAllowance, t)});
-  const whitelisted = (a: string) => live.some((b) => b.recipientAddress.toLowerCase() === a.toLowerCase());
+  const allowance = !risk
+    ? null
+    : risk.sendDailyAllowance === 0n || risk.sendDailyAllowance === NO_LIMIT
+      ? fmtAllowance(risk.sendDailyAllowance, t)
+      : t('mobile.payments.max_send_daily', {value: fmtAllowance(risk.sendDailyAllowance, t)});
+  const whitelisted = (a: string) => live.some((b) => paidHere(b) && b.recipientAddress.toLowerCase() === a.toLowerCase());
 
   /** One card of book entries, or its loading / empty state. */
   const group = (rows: WhitelistedRecipient[], empty: string) => (
+    // Loading is the same card with a spinner in it, on every mode of the page: the Payees list
+    // used to hide the card until it had read, which on a slow read looked like no payees at all.
     <View style={styles.card}>
       {loading ? (
         <View style={[styles.row, styles.rowFirst, styles.rowLast, styles.centered]}>
@@ -294,26 +362,46 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
   const [pageW, setPageW] = useState(0);
   const pagerRef = useRef<ScrollView>(null);
 
-  // New recipient in the header: always in reach, however long the book grows.
-  const newOff = !addGate.allowed && (manage || !sendGate.allowed);
+  // New recipient: the + in the header when managing the book (always in reach, however long it
+  // grows), and after the Payees title when choosing whom to pay — as on web.
+  const newOff = !addGate.allowed && (manage || payees || !sendGate.allowed);
+  const newButton = (style: object) => (
+    <Pressable
+      // From the Overview, + adds a payee to the book; choosing whom to pay, it is a new recipient.
+      onPress={() => nav.navigate(manage || payees ? 'VaultWhitelistAdd' : 'NewRecipient')}
+      // A new address can be paid or saved; locked, the vault does neither.
+      disabled={newOff}
+      hitSlop={10}
+      style={[style, newOff && styles.pressed]}
+      accessibilityRole="button"
+      accessibilityLabel={t('mobile.payments.new_recipient')}>
+      <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+        <Path d="M12 5v14M5 12h14" stroke={c.accent} strokeWidth={2.2} strokeLinecap="round" />
+      </Svg>
+    </Pressable>
+  );
   useLayoutEffect(() => {
     nav.setOptions({
-      headerRight: () => (
-        <Pressable
-          onPress={() => nav.navigate(manage ? 'VaultWhitelistAdd' : 'NewRecipient')}
-          // A new address can be paid or saved; locked, the vault does neither.
-          disabled={newOff}
-          hitSlop={10}
-          style={[styles.headerBtn, newOff && styles.pressed]}
-          accessibilityRole="button"
-          accessibilityLabel={t('mobile.payments.new_recipient')}>
-          <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
-            <Path d="M12 5v14M5 12h14" stroke={c.accent} strokeWidth={2.2} strokeLinecap="round" />
-          </Svg>
-        </Pressable>
-      ),
+      headerRight: manage
+        ? () => newButton(styles.headerBtn)
+        : payees && book.length > 0
+          ? () => (
+              <Pressable
+                onPress={() => setEditing((e) => !e)}
+                hitSlop={10}
+                style={styles.headerText}
+                accessibilityRole="button">
+                <Text style={styles.link}>{editing ? t('vault.done') : t('vault.edit')}</Text>
+              </Pressable>
+            )
+          : undefined,
     });
-  }, [nav, t, c, styles, manage, newOff]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nav, t, c, styles, manage, newOff, payees, editing, book.length]);
+  // The last payee removed: nothing left to edit, so out of edit mode with the button gone.
+  useEffect(() => {
+    if (book.length === 0) setEditing(false);
+  }, [book.length]);
 
   /**
    * Security › Whitelisted addresses: three categories, a page each, swiped between or picked from
@@ -380,10 +468,50 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
           already pays is the common case, and an empty list still says the vault HAS one. */}
       {/* Each group's title on the left and what a payment to it may be on the right. */}
       <View style={styles.sectionRow}>
-        <Text style={styles.sectionTitle}>{t('mobile.payments.whitelisted_book')}</Text>
-        <Text style={styles.sectionLimit}>{t('mobile.payments.max_send_none')}</Text>
+        <Text style={styles.sectionTitle}>{t(payees ? 'mobile.payments.send_to_payee' : 'mobile.payments.whitelisted_book')}</Text>
+        {newButton(styles.sectionAdd)}
+        {/* Why a payee is worth the wait — what keeps a thief from emptying the vault — behind an ⓘ. */}
+        {payees ? (
+          <Pressable
+            onPress={() => setWhyOpen(true)}
+            hitSlop={10}
+            style={styles.sectionAdd}
+            accessibilityRole="button"
+            accessibilityLabel={t('mobile.payments.send_to_payee')}>
+            <InfoIcon color={c.accent} size={20} />
+          </Pressable>
+        ) : null}
+        <Text style={styles.sectionLimit}>{t('mobile.payments.send_no_limit')}</Text>
       </View>
       {group(live, t('mobile.payments.book_empty_title'))}
+      {/* The section's footnote, always on the Send page: how long a new payee waits before it is one,
+          the time in blue to change the timelock. With no payee at all, the red dot the Overview
+          shows and "add your payees first" in front. */}
+      {payees && risk?.read ? (() => {
+        const none = !loading && book.every((b) => b.status === WHITELIST_STATUS.voided);
+        const MARK = '\u0000';
+        // No timelock (where a 1.2.0 vault starts): a new payee is payable at once, and the blue words
+        // say "no timelock" rather than a wait of "None".
+        const instant = risk.timelock === 0n;
+        const key = instant
+          ? none ? 'mobile.payments.payees_first_instant' : 'mobile.payments.payee_instant'
+          : none ? 'mobile.payments.payees_first' : 'mobile.payments.payee_wait';
+        const [before, after = ''] = t(key, {time: MARK}).split(MARK);
+        return (
+          <>
+          <View style={styles.firstNote}>
+            {none ? <View style={styles.firstDot} /> : null}
+            <Text style={styles.firstText}>
+              {before}
+              <Text style={styles.firstLink} onPress={() => nav.navigate('VaultRiskValue', {field: 'timelock'})} suppressHighlighting>
+                {instant ? t('mobile.vault.no_timelock') : fmtDuration(risk.timelock, t)}
+              </Text>
+              {after}
+            </Text>
+          </View>
+          </>
+        );
+      })() : null}
 
       {/* Not payable as whitelisted yet: until then, a send to one of these is held to the daily
           send allowance, which the title says. */}
@@ -391,15 +519,62 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
         <>
           <View style={styles.sectionRow}>
             <Text style={styles.sectionTitle}>{t('mobile.payments.pending_whitelisted')}</Text>
-            {allowance ? <Text style={styles.sectionLimit}>{allowance}</Text> : null}
+            {/* On the Send page, no limit beside them: they are not paid from here until they are payees. */}
+            {allowance && !payees ? <Text style={styles.sectionLimit}>{allowance}</Text> : null}
           </View>
           <View style={styles.card}>{waiting.map((b, i) => entryRow(b, i, waiting))}</View>
         </>
       ) : null}
 
+      {/* Overview › Payees: no address section. With send to anyone on (and the vault not locked),
+          one button to pay an address that is not a payee, held to the daily allowance. */}
+      {payees && risk?.read && !sendsToNewOff && !lockedSends ? (
+        <View style={styles.anyone}>
+          {/* The app's own button, alone: the limit is said on the page it opens (SendScreen). */}
+          <Button locked={false} title={t('mobile.payments.send_anyone')} onPress={() => nav.navigate('Payments', {anyone: true})} />
+        </View>
+      ) : null}
+      {payees ? null : (
+      <>
+      {/* Typing an address: its own category, held to Send to new, which the title says. With it
+          off (or the vault locked) the row says so, greyed, instead of opening a form whose payment
+          would only be refused; Off is a setting, so it links to it. A lock is not. As on web. */}
+      <View style={styles.sectionRow}>
+        <Text style={styles.sectionTitle}>{t('mobile.payments.enter_address')}</Text>
+        {allowance && !lockedSends ? <Text style={styles.sectionLimit}>{allowance}</Text> : null}
+      </View>
+      <View style={styles.card}>
+        {sendsToNewOff || lockedSends ? (
+          <View style={[styles.row, styles.rowFirst, styles.rowLast]}>
+            <View style={styles.entryCol}>
+              <Text style={[styles.entryName, styles.entryNameOff]}>{t('mobile.payments.enter_address')}</Text>
+              {/* Locked, the reason is the lock, which no setting here changes. */}
+              {lockedSends ? <Text style={styles.sub}>{t('mobile.vault.lock_send_book_only')}</Text> : null}
+            </View>
+            {!lockedSends ? (
+              <Pressable hitSlop={10} onPress={() => nav.navigate('VaultRiskValue', {field: 'sendDailyAllowance'})} accessibilityRole="link">
+                <Text style={styles.link}>{t('mobile.payments.cant_pay_settings')}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : (
+          <Pressable
+            style={({pressed}) => [styles.row, styles.rowFirst, styles.rowLast, pressed && styles.pressed]}
+            onPress={() => nav.navigate('NewRecipient')}
+            accessibilityRole="button">
+            <Text style={[styles.entryName, styles.flexText]}>{t('mobile.payments.enter_address')}</Text>
+            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+              <Path d="M9 6l6 6-6 6" stroke={c.subtext} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+            </Svg>
+          </Pressable>
+        )}
+      </View>
+
       {/* Off when send to new is off: a vault of your own that is not whitelisted then cannot be
           paid, and one that is already shows in the whitelist above. */}
-      {!manage && mine.length > 0 && !sendsToNewOff ? (
+      </>
+      )}
+      {!manage && !payees && mine.length > 0 && !sendsToNewOff ? (
         <>
           {/* Your own vaults are paid like anyone else: no limit once whitelisted, else the allowance. */}
           <View style={styles.sectionRow}>
@@ -414,10 +589,12 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
                 key={v.index}
                 style={({pressed}) => [styles.row, i === 0 && styles.rowFirst, i === mine.length - 1 && styles.rowLast, (pressed || unpayable) && styles.pressed]}
                 disabled={unpayable}
-                onPress={() => pick(v.address, v.name)}
-                onLongPress={() => copy(v.address)}>
+                onPress={() => pick(v.address, v.name)}>
                 <View style={styles.entryCol}>
-                  <Text style={styles.entryName} numberOfLines={1}>{v.name}</Text>
+                  <View style={styles.nameLine}>
+                    <Text style={styles.entryName} numberOfLines={1}>{v.name}</Text>
+                    <CopyButton address={v.address} />
+                  </View>
                   <Text style={styles.addrMuted}>{asShown(v.address)}</Text>
                   {whitelisted(v.address) ? (
                     <Text style={styles.sub}>
@@ -434,6 +611,9 @@ export function SelectRecipientScreen({manage = false}: {manage?: boolean}) {
         </>
       ) : null}
       {sheet}
+      <Sheet visible={whyOpen} title={t('mobile.payments.send_to_payee')} onClose={() => setWhyOpen(false)}>
+        <Text style={styles.whyText}>{t('mobile.payments.payees_why')}</Text>
+      </Sheet>
     </ScrollView>
   );
 }
@@ -472,11 +652,23 @@ const makeStyles = (c: Colors) =>
     entryNameOff: {color: c.subtext},
     // Sized to the bar's 44, as the Pending page's lock: the native bar anchors a custom view by its bottom.
     headerBtn: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
+    // Edit / Done: text, sized to the bar's 44 like the + (the native bar anchors a custom view by its bottom).
+    headerText: {minHeight: 44, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center'},
+    // The + after the Payees title: the title's line, not the header's 44.
+    sectionAdd: {alignSelf: 'center', marginVertical: -4},
+    whyText: {color: c.text, fontSize: 15, lineHeight: 22, paddingHorizontal: 4, paddingBottom: 24},
+    flexText: {flex: 1},
+    link: {color: c.accent, fontSize: 15, fontWeight: '600'},
     addrMuted: {color: c.subtext, fontSize: 13, fontVariant: ['tabular-nums']},
     sub: {color: c.subtext, fontSize: 12, fontVariant: ['tabular-nums']},
     subWarn: {color: c.danger},
     emptyText: {color: c.subtext, fontSize: 15},
     centered: {justifyContent: 'center'},
+    anyone: {marginTop: 24, gap: 8},
+    firstNote: {flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 4, paddingTop: 10},
+    firstDot: {width: 8, height: 8, borderRadius: 4, backgroundColor: c.danger, marginTop: 5},
+    firstText: {flex: 1, color: c.subtext, fontSize: 13, lineHeight: 18},
+    firstLink: {color: c.accent, fontWeight: '600'},
     manageNotice: {marginHorizontal: 16, marginBottom: 8},
     remove: {width: 28, height: 28, borderRadius: 14, backgroundColor: c.neutralSoft, alignItems: 'center', justifyContent: 'center'},
     removeText: {color: c.subtext, fontSize: 13, fontWeight: '700'},

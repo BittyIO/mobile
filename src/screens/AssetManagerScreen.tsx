@@ -5,7 +5,7 @@ import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
 import {cancelPendingAssetManager, getAssetManager, revokeAssetManager, type AssetManagerSettings} from '@/vault/delegate';
 import {getRiskConfig} from '@/vault/risk';
-import {shortAddress} from '@/core/format';
+import {asShown, shortAddress} from '@/core/format';
 import {OptionRow, SettingsGroup, SettingsRow} from '@/components/SettingsRow';
 import {Sheet} from '@/components/Sheet';
 import {PendingRow} from '@/components/PendingRow';
@@ -151,7 +151,7 @@ export function AssetManagerScreen() {
       </Sheet>
       <Sheet visible={actionSheet} title={t('vault.asset_manager')} onClose={() => setActionSheet(false)}>
         <View style={styles.sheetBody}>
-          {hasManager ? <Text style={styles.sheetAddr}>{am!.manager}</Text> : null}
+          {hasManager ? <Text style={styles.sheetAddr}>{asShown(am!.manager)}</Text> : null}
           <SettingsGroup>
             <Pressable
               style={({pressed}) => [styles.action, styles.actionDivider, pressed && styles.pressed]}

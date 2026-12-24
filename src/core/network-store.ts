@@ -1,85 +1,131 @@
 import {create} from 'zustand';
 import {MMKV} from 'react-native-mmkv';
 import type {Network} from '@/core/chain';
-import {isTronNet, TRON_LABEL, type TronNet} from '@/tron/config';
 
 // Persist the chosen network so it survives relaunch.
 const store = new MMKV({id: 'bitty.network'});
 const KEY = 'network';
+/** Where the Tron wallet, now removed, kept which Tron chain was in front. Read once, to move off it. */
 const TRON_KEY = 'tron';
 
 type NetworkState = {
-  /** The EVM chain the vault screens talk to. Kept while Tron is in front, so leaving Tron returns to it. */
+  /** The chain every vault screen talks to — Tron Nile among them. */
   network: Network;
-  /**
-   * Tron mainnet, when it is the chain in front: the app shows the Tron wallet instead of the vault
-   * tabs. (Tron Nile is not this: it has the vault, so it is a {network} like any other.)
-   * Separate from {network} on purpose — every vault screen reads that one, and none of them can be
-   * handed a chain with no vault on it.
-   */
-  tron: TronNet | null;
+  /** Settings › Network › Show networks (see {isShown}). */
+  shown: Shown;
   setNetwork: (n: Network) => void;
-  setTron: (n: TronNet) => void;
+  setShown: (n: Network, on: boolean) => void;
 };
 
+/** Testnets: offered, but hidden from the network picker until the user turns them on. */
+export const TESTNETS: ReadonlySet<Network> = new Set<Network>(['sepolia', 'base-sepolia', 'tron-nile']);
+
 /**
- * Tron in this build: both Tron mainnet's wallet and the Tron Nile vault. Off for the store releases,
- * which ship the EVM chains only — the picker does not offer Tron, and a phone left on it opens on
- * Ethereum. The code stays; only the way in is closed.
+ * Settings › Network › Show networks: which networks the picker lists, one stored switch each.
+ * Unset means the default — on, except a testnet.
+ */
+const SHOWN_KEY = 'shown';
+type Shown = Partial<Record<Network, boolean>>;
+const readShown = (): Shown => {
+  try {
+    return JSON.parse(store.getString(SHOWN_KEY) ?? '{}') as Shown;
+  } catch {
+    return {};
+  }
+};
+const isShown = (shown: Shown, n: Network): boolean => shown[n] ?? !TESTNETS.has(n);
+
+/**
+ * Tron (mainnet and Nile) in this build. Off: the app ships the EVM chains only — the picker,
+ * Settings › Network, RPC nodes, bridge and payee destinations never offer Tron (and so neither
+ * SunSwap nor energy rental nor TRX staking), and a phone left on Tron opens on Ethereum. The Tron
+ * code stays in place; only the way in is closed.
  */
 export const TRON_ENABLED = false;
 
-/** Sepolia, the Ethereum testnet: off for the store releases too, the same way. */
-export const SEPOLIA_ENABLED = false;
+/** Every vault network, listed in the picker or not (see {useNetworks}), in the picker's order. */
+export const NETWORKS: Network[] = (
+  ['mainnet', 'tron', 'base', 'arbitrum', 'bsc', 'robinhood', 'sepolia', 'base-sepolia', 'tron-nile'] as Network[]
+).filter((n) => TRON_ENABLED || (n !== 'tron' && n !== 'tron-nile'));
 
-/** Whether this build offers `n` (see {TRON_ENABLED}, {SEPOLIA_ENABLED}). */
-const offered = (n: Network): boolean => (n === 'tron-nile' ? TRON_ENABLED : n === 'sepolia' ? SEPOLIA_ENABLED : true);
+/*
+ * The Tron wallet has left the app. A phone left on Nile's wallet opens on Nile's vault; one left on
+ * Tron mainnet's wallet, on the vault network it had behind it.
+ */
+const storedTron = store.getString(TRON_KEY);
+store.delete(TRON_KEY);
+const storedRaw = storedTron === 'tron-nile' ? 'tron-nile' : (store.getString(KEY) as Network | undefined);
+const storedNetwork = storedRaw && NETWORKS.includes(storedRaw) ? storedRaw : undefined;
+if (storedNetwork) store.set(KEY, storedNetwork);
 
-const storedTron = TRON_ENABLED ? store.getString(TRON_KEY) : undefined;
-const storedNetwork = store.getString(KEY) as Network | undefined;
+/**
+ * Once per phone: every testnet switched off in Settings › Network, whatever was set before — they
+ * are for testing, not the default view. A phone left on a testnet moves to Ethereum, since the
+ * network in front is always listed. Turned on again afterwards, a testnet stays on.
+ */
+const TESTNETS_OFF_KEY = 'testnets_off_v1';
+const testnetsReset = !store.getBoolean(TESTNETS_OFF_KEY);
+if (testnetsReset) {
+  const shown = readShown();
+  for (const n of TESTNETS) shown[n] = false;
+  store.set(SHOWN_KEY, JSON.stringify(shown));
+  if (storedNetwork && TESTNETS.has(storedNetwork)) store.set(KEY, 'mainnet');
+  store.set(TESTNETS_OFF_KEY, true);
+}
 
-/** The active network (mainnet / base / …, or Tron), shared by every screen. */
-export const useNetwork = create<NetworkState>((set) => ({
-  // Nile used to be a Tron wallet chain, stored under TRON_KEY; it is a vault network now, so a phone
-  // left on it opens on Nile's vault rather than falling back to the last EVM chain.
-  network:
-    storedTron === 'tron-nile'
-      ? 'tron-nile'
-      : storedNetwork && offered(storedNetwork)
-        ? storedNetwork
-        : 'mainnet',
-  tron: storedTron && isTronNet(storedTron) ? storedTron : null,
+const initialNetwork: Network = (testnetsReset && storedNetwork && TESTNETS.has(storedNetwork) ? undefined : storedNetwork) ?? 'mainnet';
+
+/** `shown` with `n` on: the network in front is always one the picker lists. */
+const withShown = (shown: Shown, n: Network): Shown => {
+  if (isShown(shown, n)) return shown;
+  const next = {...shown, [n]: true};
+  store.set(SHOWN_KEY, JSON.stringify(next));
+  return next;
+};
+
+/** The active network (mainnet / base / … / Tron Nile), shared by every screen. */
+export const useNetwork = create<NetworkState>((set, get) => ({
+  network: initialNetwork,
+  // A phone already on a testnet keeps it listed, rather than opening on a network it can't pick.
+  shown: withShown(readShown(), initialNetwork),
   setNetwork: (network) => {
+    // Never onto a network this build does not offer (Tron, while TRON_ENABLED is off).
+    if (!NETWORKS.includes(network)) return;
     store.set(KEY, network);
-    store.delete(TRON_KEY);
-    set({network, tron: null});
+    // Reached another way (a vault on a hidden network): listed again, so the picker shows where you are.
+    set({network, shown: withShown(get().shown, network)});
   },
-  setTron: (tron) => {
-    store.set(TRON_KEY, tron);
-    set({tron});
+  setShown: (n, on) => {
+    // The network in front stays listed; the page doesn't offer turning it off.
+    if (!on && n === get().network) return;
+    const shown = {...get().shown, [n]: on};
+    store.set(SHOWN_KEY, JSON.stringify(shown));
+    set({shown});
   },
 }));
 
-/** What the picker offers: the vault chains (Tron Nile among them), and Tron mainnet's wallet. */
-export type ChainChoice = Network | TronNet;
-
-export const NETWORKS: Network[] = (['mainnet', 'base', 'arbitrum', 'bsc', 'robinhood', 'sepolia', 'tron-nile'] as Network[]).filter(offered);
-/** The networks to offer. */
-export const useNetworks = (): Network[] => NETWORKS;
+/** The networks the picker lists: those switched on in Settings › Network. */
+export const useNetworks = (): Network[] => {
+  const shown = useNetwork((s) => s.shown);
+  return NETWORKS.filter((n) => isShown(shown, n));
+};
+/** Whether `n` is listed in the picker. */
+export const useIsShown = (n: Network): boolean => useNetwork((s) => isShown(s.shown, n));
 
 export const NETWORK_LABEL: Record<Network, string> = {
   mainnet: 'Ethereum',
   base: 'Base',
   sepolia: 'Ethereum Sepolia',
+  'base-sepolia': 'Base Sepolia',
   robinhood: 'Robinhood',
   arbitrum: 'Arbitrum',
   bsc: 'BNB Chain',
+  tron: 'Tron',
   'tron-nile': 'Tron Nile',
 };
 
 /** The network's name for display, translated where the language has its own word for it. */
-export function networkLabel(n: ChainChoice, t: (key: string) => string): string {
-  if (isTronNet(n)) return TRON_LABEL[n];
+export function networkLabel(n: Network, t: (key: string) => string): string {
   if (n === 'mainnet') return t('mobile.app.ethereum');
   if (n === 'robinhood') return t('mobile.app.robinhood');
   if (n === 'sepolia') return t('mobile.app.sepolia');

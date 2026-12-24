@@ -1,9 +1,9 @@
 {
   "name": "bitty-mobile",
-  "version": "1.0.7",
+  "version": "1.3.6",
   "private": true,
   "license": "GPL-3.0-only",
-  "description": "Bitty — native iOS + Android app (React Native, embedded keyring). Vault product only.",
+  "description": "Bitty Wallet — iOS and Android app (React Native, on-device keyring).",
   "scripts": {
     "start": "react-native start",
     "ios": "react-native run-ios",
@@ -14,9 +14,14 @@
     "pods": "cd ios && pod install",
     "tsc": "tsc --noEmit",
     "lint": "eslint src",
-    "test": "node --test test/capabilities.test.mjs"
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
+    "@ledgerhq/context-module": "2.12.0",
+    "@ledgerhq/device-management-kit": "1.14.0",
+    "@ledgerhq/device-signer-kit-ethereum": "1.20.1",
+    "@ledgerhq/device-transport-kit-react-native-ble": "1.3.3",
+    "@ledgerhq/device-transport-kit-react-native-hid": "1.1.0",
     "@react-native-clipboard/clipboard": "^1.16.1",
     "@react-native-community/datetimepicker": "^9.2.1",
     "@react-navigation/bottom-tabs": "^7.4.0",
@@ -26,6 +31,7 @@
     "buffer": "^6.0.3",
     "react": "19.1.0",
     "react-native": "0.81.0",
+    "react-native-ble-plx": "3.4.0",
     "react-native-gesture-handler": "^2.30.0",
     "react-native-get-random-values": "^1.11.0",
     "react-native-keychain": "^9.2.0",
@@ -37,6 +43,7 @@
     "react-native-svg": "^15.12.0",
     "react-native-vision-camera": "4.7.3",
     "react-native-webview": "^14.0.1",
+    "rxjs": "7.8.2",
     "viem": "^2.41.2",
     "zustand": "^5.0.0"
   },

@@ -16,6 +16,11 @@
  *  anything outside the bounds.
  *  Each setter writes only its field (the others go in as UNCHANGED = type(uint256).max).
  *
+ *  From vault {OPEN_RISK_SINCE} (deployed as 1.2.0) a vault starts OPEN: a timelock of 0 and no
+ *  limit ({NO_LIMIT}) on either allowance, which the owner tightens by setting numbers. The timelock
+ *  is then 0 or 1 to 30 days, an allowance 0 to {MAX_DAILY_ALLOWANCE} or no limit, and a timelock
+ *  above 0 needs both allowances to be numbers (see {riskBoundsFor}).
+ *
  *  The locks, which the risk numbers exist to serve:
  *   - emergencyLock(): freeze the risk surface where it stands. Instant, reversible. For the moment
  *     the owner believes the key is in someone else's hands: money then reaches only what was
@@ -35,7 +40,9 @@ import {VAULT_RISK_ABI, WHITELIST_STATUS} from '@/core/abi';
 import {runningVaultVersion} from './vault-abi';
 import {bornVault, NEW_VAULT_DEFAULTS_VERSION, NEW_VAULT_LOSS_ALLOWANCE} from './activate';
 import {relayVaultWrite} from './relay';
-import {fetchWhitelist} from './payments';
+import {MAX_DAILY_ALLOWANCE, NO_LIMIT, OPEN_RISK_SINCE, versionAtLeast} from './capabilities';
+import {readPendingChanges, type PendingChangesRead} from './pending-changes';
+import {fetchWhitelist, readWhitelist, type PayeeChain, type WhitelistedRecipient} from './payments';
 
 type Acct = Parameters<typeof relayVaultWrite>[0]['account'];
 
@@ -51,6 +58,41 @@ export const RISK_BOUNDS: Record<'timelock' | 'sendDailyAllowance' | 'marketTrad
   sendDailyAllowance: {min: 1n, max: 10_000n},
   marketTradeDailyLossAllowance: {min: 1n, max: 10_000n},
 };
+
+/** {OPEN_RISK_SINCE} as the vault's own number. */
+const OPEN_RISK_VERSION = BigInt(1_001_001);
+
+/** Whether a vault on `version` starts open and takes a 0 timelock and no-limit allowances. */
+export const isOpenRiskVersion = (version: string | null | undefined): boolean => versionAtLeast(version, OPEN_RISK_SINCE);
+
+/**
+ * What a vault on `version` accepts: {RISK_BOUNDS} before {OPEN_RISK_SINCE}; from it, a timelock
+ * of 0 as well (min 0, though 1 to 23 hours stay refused), and allowances up to
+ * {MAX_DAILY_ALLOWANCE}, with {NO_LIMIT} beside them.
+ */
+export function riskBoundsFor(version: string | null | undefined, field: RiskField): {min: bigint; max: bigint} {
+  if (!isOpenRiskVersion(version)) {
+    // From 1.0.5 a daily limit may be $0 (that one turned off), though not yet no-limit.
+    if (field !== 'timelock' && versionAtLeast(version, ZERO_ALLOWANCE_SINCE)) return {...RISK_BOUNDS[field], min: 0n};
+    return RISK_BOUNDS[field];
+  }
+  return field === 'timelock' ? {min: 0n, max: RISK_BOUNDS.timelock.max} : {min: 0n, max: MAX_DAILY_ALLOWANCE};
+}
+
+/**
+ * The first vault release that takes a security delay shorter than a day: from it, any delay from 0
+ * to 30 days (MIN_RISK_TIMELOCK became LEGACY_RISK_TIMELOCK, no longer a floor). Before it, a delay
+ * is none or 1 to 30 days (RiskTimelockTooShort).
+ */
+export const SHORT_DELAY_SINCE = '1.3.1';
+
+/** Whether a vault on `version` takes a delay under a day (a few minutes, to try the delay out). */
+export const takesShortDelay = (version: string | null | undefined): boolean => versionAtLeast(version, SHORT_DELAY_SINCE);
+
+/** Whether `value` is one the vault refuses for `field`, on an open release, under TimelockNeedsLimits. */
+export function needsLimits(values: Record<RiskField, bigint>): boolean {
+  return values.timelock > 0n && (values.sendDailyAllowance === NO_LIMIT || values.marketTradeDailyLossAllowance === NO_LIMIT);
+}
 
 /** The first vault release that accepts an allowance of 0 (regular sends or market trading off). */
 export const ZERO_ALLOWANCE_SINCE = '1.0.5';
@@ -71,6 +113,11 @@ export type RiskConfig = {
    * born on that release or later reads what it will start with, since nothing else can set it.
    */
   read: boolean;
+  /**
+   * The vault (or, not activated yet, the release it will be born on) is {OPEN_RISK_SINCE} or
+   * later: a timelock of 0 is real rather than unset, and an allowance may read {NO_LIMIT}.
+   */
+  open?: boolean;
   timelock: bigint; // seconds
   /** Whole USD regular sends may move per day; 0 = regular sends are off. */
   sendDailyAllowance: bigint;
@@ -103,6 +150,9 @@ async function bornRisk(vault: Address, network: Network): Promise<RiskConfig | 
     if (code && code !== '0x') return null;
     const born = await bornVault(network);
     if (!born || born.version < NEW_VAULT_DEFAULTS_VERSION) return null;
+    // From 1.1.1 a vault is born open: no timelock and no limit on either allowance.
+    if (born.version >= OPEN_RISK_VERSION)
+      return {read: true, open: true, timelock: 0n, sendDailyAllowance: NO_LIMIT, marketTradeDailyLossAllowance: NO_LIMIT, pending: {}};
     return {
       read: true,
       timelock: RISK_BOUNDS.timelock.min,
@@ -122,17 +172,18 @@ async function bornRisk(vault: Address, network: Network): Promise<RiskConfig | 
 export async function getRiskConfig(vault: Address, network: Network): Promise<RiskConfig> {
   try {
     const client = publicClientFor(network);
-    const [[timelock, sendDailyAllowance, marketTradeDailyLossAllowance], changes] = await Promise.all([
+    const [[timelock, sendDailyAllowance, marketTradeDailyLossAllowance], changes, version] = await Promise.all([
       client.readContract({address: vault, abi: VAULT_RISK_ABI, functionName: 'riskSettings'}),
       // The pending read is extra information, never a reason to show nothing.
-      client.readContract({address: vault, abi: VAULT_RISK_ABI, functionName: 'pendingChanges'}).catch(() => null),
+      readPendingChanges(vault, network).catch(() => null),
+      runningVaultVersion(vault, network).catch(() => null),
     ]);
     const pending: RiskConfig['pending'] = {};
     if (changes?.timelockAt) pending.timelock = {value: changes.timelock, at: changes.timelockAt};
     if (changes?.sendDailyAllowanceAt) pending.sendDailyAllowance = {value: changes.sendDailyAllowance, at: changes.sendDailyAllowanceAt};
     if (changes?.marketTradeDailyLossAllowanceAt)
       pending.marketTradeDailyLossAllowance = {value: changes.marketTradeDailyLossAllowance, at: changes.marketTradeDailyLossAllowanceAt};
-    return {read: true, timelock, sendDailyAllowance, marketTradeDailyLossAllowance, pending};
+    return {read: true, open: isOpenRiskVersion(version), timelock, sendDailyAllowance, marketTradeDailyLossAllowance, pending};
   } catch {
     return (await bornRisk(vault, network)) ?? zeroRisk();
   }
@@ -144,13 +195,20 @@ export async function getRiskConfig(vault: Address, network: Network): Promise<R
  * until the read lands, or when it fails — the vault still refuses what is off.
  */
 export function useAllowancesOff(vault: Address | null | undefined, network: Network) {
-  const [off, setOff] = useState({sends: false, marketTrades: false});
+  // `marketUnlimited`: no market loss limit ({NO_LIMIT}, from 1.1.1), so market trades are not
+  // priced and a token without a price feed can still be swapped. False until read.
+  const [off, setOff] = useState({sends: false, marketTrades: false, marketUnlimited: false});
   useFocusEffect(
     useCallback(() => {
-      if (!vault) return setOff({sends: false, marketTrades: false});
+      if (!vault) return setOff({sends: false, marketTrades: false, marketUnlimited: false});
       let live = true;
       getRiskConfig(vault, network).then((r) => {
-        if (live && r.read) setOff({sends: r.sendDailyAllowance === 0n, marketTrades: r.marketTradeDailyLossAllowance === 0n});
+        if (live && r.read)
+          setOff({
+            sends: r.sendDailyAllowance === 0n,
+            marketTrades: r.marketTradeDailyLossAllowance === 0n,
+            marketUnlimited: r.marketTradeDailyLossAllowance === NO_LIMIT,
+          });
       });
       return () => {
         live = false;
@@ -305,20 +363,36 @@ export type PendingChange =
   | {kind: RiskField | 'gasBudgetDaily' | 'maxFeePerOp'; value: bigint; at: bigint; from?: bigint}
   | {kind: 'newOwner'; address: Address; at: bigint}
   | {kind: 'newAssetManager'; address: Address; perms: number; at: bigint}
-  | {kind: 'whitelistAdd' | 'whitelistRemove'; address: Address; at: bigint; id: string};
+  /** `chain`: where the payee is paid (vault/payments), which decides how its address is written. */
+  | {kind: 'whitelistAdd' | 'whitelistRemove'; address: Address; at: bigint; id: string; chain?: PayeeChain};
 
 /**
  * Everything in flight, soonest first: the vault's own `pendingChanges()` slot read, plus the address
  * book entries still maturing or queued for removal, which the contract leaves out of that read and
- * reports per entry. Empty on any failed read.
+ * reports per entry. What could not be read is left out, so an empty answer may be a failed one:
+ * see {readPendingOrNull} where that matters.
  */
 export async function getPendingChanges(vault: Address, network: Network): Promise<PendingChange[]> {
   const [p, book] = await Promise.all([
-    publicClientFor(network)
-      .readContract({address: vault, abi: VAULT_RISK_ABI, functionName: 'pendingChanges'})
-      .catch(() => null),
-    fetchWhitelist(vault, network),
+    readPendingChanges(vault, network).catch(() => null),
+    // Every entry: a payee added on another network waits out the delay as one here does.
+    fetchWhitelist(vault, network, {all: true}),
   ]);
+  return pendingOf(vault, network, p, book);
+}
+
+/** The same, but null when any of it could not be read. Nothing waits in a vault not activated yet. */
+export async function readPendingOrNull(vault: Address, network: Network): Promise<PendingChange[] | null> {
+  try {
+    const [p, book] = await Promise.all([readPendingChanges(vault, network), readWhitelist(vault, network)]);
+    return await pendingOf(vault, network, p, book.filter((e) => e.status !== WHITELIST_STATUS.removed));
+  } catch {
+    const code = await publicClientFor(network).getBytecode({address: vault}).catch(() => null);
+    return code === undefined || code === '0x' ? [] : null;
+  }
+}
+
+async function pendingOf(vault: Address, network: Network, p: PendingChangesRead | null, book: WhitelistedRecipient[]): Promise<PendingChange[]> {
   const out: PendingChange[] = [];
   if (p) {
     const limits = (['timelock', 'sendDailyAllowance', 'marketTradeDailyLossAllowance', 'gasBudgetDaily', 'maxFeePerOp'] as const).filter(
@@ -335,9 +409,9 @@ export async function getPendingChanges(vault: Address, network: Network): Promi
   }
   for (const e of book) {
     if (e.status === WHITELIST_STATUS.pending && e.effectiveAt)
-      out.push({kind: 'whitelistAdd', address: e.recipientAddress as Address, at: BigInt(e.effectiveAt), id: e.id});
+      out.push({kind: 'whitelistAdd', address: e.recipientAddress as Address, at: BigInt(e.effectiveAt), id: e.id, chain: e.chain});
     if (e.status === WHITELIST_STATUS.removalQueued && e.removeAt)
-      out.push({kind: 'whitelistRemove', address: e.recipientAddress as Address, at: BigInt(e.removeAt), id: e.id});
+      out.push({kind: 'whitelistRemove', address: e.recipientAddress as Address, at: BigInt(e.removeAt), id: e.id, chain: e.chain});
   }
   // A change whose time has come is in force, not pending, whatever the read says: the vault applies
   // it lazily, on its next write, and its delegate slot keeps answering with the old entry until then
@@ -369,10 +443,49 @@ async function currentLimits(
   if (r) [out.timelock, out.sendDailyAllowance, out.marketTradeDailyLossAllowance] = r;
   if (g) {
     out.gasBudgetDaily = g.dailyLimit;
-    out.maxFeePerOp = g.maxFeePerOp;
+    if (g.maxFeePerOp != null) out.maxFeePerOp = g.maxFeePerOp;
   }
   return out;
 }
+
+/** A change as the server writes it: numbers as strings. */
+export type ServedChange = {kind: PendingChange['kind']; value?: string; address?: Address; perms?: number; id?: string};
+export type ServedDelay = ServedChange & {queuedAt: number; effectiveAt: number; txHash: string};
+export type ServedStrengthening = {kind: string; at: number; txHash: string; from?: string; value?: string | number; change?: ServedChange};
+
+/** One served change, taking effect at `at`; null when what its kind needs is not there. */
+export function changeFrom(c: ServedChange, at: bigint): PendingChange | null {
+  switch (c.kind) {
+    case 'newOwner':
+      return c.address ? {kind: c.kind, address: c.address, at} : null;
+    case 'newAssetManager':
+      return c.address ? {kind: c.kind, address: c.address, perms: c.perms ?? 0, at} : null;
+    case 'whitelistAdd':
+    case 'whitelistRemove':
+      return c.address ? {kind: c.kind, address: c.address, id: c.id ?? '', at} : null;
+    default:
+      return c.value != null ? {kind: c.kind, value: BigInt(c.value), at} : null;
+  }
+}
+
+export const delaysFrom = (rows: ServedDelay[]): TimelockHistoryItem[] =>
+  rows.flatMap((r) => {
+    const change = changeFrom(r, BigInt(r.effectiveAt));
+    return change ? [{...change, queuedAt: r.queuedAt, effectiveAt: r.effectiveAt, txHash: r.txHash}] : [];
+  });
+
+export const strengthenedFrom = (rows: ServedStrengthening[]): SecurityHistoryItem[] =>
+  rows.flatMap((r): SecurityHistoryItem[] => {
+    const meta = {at: r.at, txHash: r.txHash};
+    if (r.kind === 'lock') return [{kind: 'lock', level: Number(r.value ?? 0), ...meta}];
+    if (r.kind === 'cancel') {
+      const change = r.change ? changeFrom(r.change, BigInt(r.at)) : null;
+      return change ? [{kind: 'cancel', change, ...meta}] : [];
+    }
+    if ((r.kind === 'timelock' || r.kind === 'sendDailyAllowance' || r.kind === 'marketTradeDailyLossAllowance') && r.from != null && r.value != null)
+      return [{kind: r.kind, from: BigInt(r.from), value: BigInt(r.value), ...meta}];
+    return [];
+  });
 
 /** A queued change that went through: what it was, and when it was queued and took effect. */
 export type TimelockHistoryItem = PendingChange & {queuedAt: number; effectiveAt: number; txHash: string};
@@ -386,33 +499,56 @@ export async function fetchTimelockHistory(vault: Address, network: Network): Pr
   try {
     const res = await fetch(apiUrl(`/api/ethereum/vaults/timelock-history/${vault}`, network));
     if (!res.ok) return null;
-    const json = (await res.json()) as {
-      data?: {
-        kind: PendingChange['kind'];
-        value?: string;
-        address?: Address;
-        perms?: number;
-        id?: string;
-        queuedAt: number;
-        effectiveAt: number;
-        txHash: string;
-      }[];
-    };
-    return (json.data ?? []).flatMap((r): TimelockHistoryItem[] => {
-      const at = BigInt(r.effectiveAt);
-      const meta = {queuedAt: r.queuedAt, effectiveAt: r.effectiveAt, txHash: r.txHash};
-      switch (r.kind) {
-        case 'newOwner':
-          return r.address ? [{kind: r.kind, address: r.address, at, ...meta}] : [];
-        case 'newAssetManager':
-          return r.address ? [{kind: r.kind, address: r.address, perms: r.perms ?? 0, at, ...meta}] : [];
-        case 'whitelistAdd':
-        case 'whitelistRemove':
-          return r.address ? [{kind: r.kind, address: r.address, id: r.id ?? '', at, ...meta}] : [];
-        default:
-          return r.value != null ? [{kind: r.kind, value: BigInt(r.value), at, ...meta}] : [];
-      }
-    });
+    return delaysFrom(((await res.json()) as {data?: ServedDelay[]}).data ?? []);
+  } catch {
+    return null;
+  }
+}
+
+/** One strengthening, taking effect at once: a stricter risk number, a lock, or a waiting change called off. */
+export type SecurityHistoryItem =
+  | {kind: 'timelock' | 'sendDailyAllowance' | 'marketTradeDailyLossAllowance'; from: bigint; value: bigint; at: number; txHash: string}
+  | {kind: 'lock'; level: number; at: number; txHash: string}
+  | {kind: 'cancel'; change: PendingChange; at: number; txHash: string};
+
+/**
+ * What made the vault stricter, newest first (web: /api/vaults/security-history) — the other half of
+ * fetchTimelockHistory, which lists what loosened it after waiting. Null when the server could not say.
+ */
+export async function fetchSecurityHistory(vault: Address, network: Network): Promise<SecurityHistoryItem[] | null> {
+  try {
+    const res = await fetch(apiUrl(`/api/ethereum/vaults/security-history/${vault}`, network));
+    if (!res.ok) return null;
+    return strengthenedFrom(((await res.json()) as {data?: ServedStrengthening[]}).data ?? []);
+  } catch {
+    return null;
+  }
+}
+/**
+ * Where the vault keeps its own count of today's plain sends. No view returns it, so it is read
+ * straight from storage: {VaultStorage} sits at the ERC-7201 root `bitty.storage.vault.main`, and
+ * the pair `ownerSendPeriodStart` (uint64, low 8 bytes) · `ownerSentInPeriod` (uint128, the 16
+ * above) packs into the struct's eighth slot — after the head slot, two mappings, the three
+ * {RiskConfig} slots and `nextWhitelistedRecipientId`. Fields are only ever appended, so the slot
+ * holds on every release; the one after it is the trade-loss pair, which a live vault confirms.
+ */
+const SEND_PERIOD_SLOT = `0x${(0x17e3e73c9899a2a21e7ae5b2fc286a77d4903c0979f27baf0730ce5db138e400n + 7n).toString(16).padStart(64, '0')}` as Hex;
+const DAY = 86_400;
+
+/**
+ * What plain sends have used of the daily allowance: dollars (each stablecoin counted at one, as
+ * the vault meters them) and when that period ends, in unix seconds. The vault's period is 24 hours
+ * from the first send in it, not a calendar day, so once it has run the count reads 0 — as the
+ * vault itself resets it at the next send. Null when the read fails.
+ */
+export async function readSentToday(vault: Address, network: Network): Promise<{usd: number; resetsAt: number | null} | null> {
+  try {
+    const word = await publicClientFor(network).getStorageAt({address: vault, slot: SEND_PERIOD_SLOT});
+    const w = word ? BigInt(word) : 0n;
+    const start = Number(w & 0xffffffffffffffffn);
+    const sent = (w >> 64n) & ((1n << 128n) - 1n);
+    if (start === 0 || Date.now() / 1000 >= start + DAY) return {usd: 0, resetsAt: null};
+    return {usd: Number(sent) / 1e18, resetsAt: start + DAY};
   } catch {
     return null;
   }

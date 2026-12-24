@@ -35,6 +35,42 @@ export const STRICT_GATES_SINCE = '1.0.6';
  */
 export const LOCKED_SALE_SINCE = '1.0.7';
 
+/**
+ * The first vault release without the per-operation fee cap: `setTokenAsGas(assets, dailyLimit)`,
+ * a two-value `tokenAsGasConfig`, and a `pendingChanges` without the cap's pair. 1.1.1 was never
+ * deployed; 1.2.0 is the first release that carries it.
+ */
+export const NO_PER_OP_CAP_SINCE = '1.1.1';
+
+/**
+ * The first vault release that starts OPEN and can be set back to it: an unset timelock reads 0 and
+ * an unset allowance reads no limit ({NO_LIMIT}), a timelock may be 0, and either allowance may be
+ * set to no limit or to anything up to {MAX_DAILY_ALLOWANCE}. With no limit, a regular send takes
+ * any asset and any amount, and trades and bridges are not priced. Above 0, a timelock needs both
+ * allowances to be numbers (TimelockNeedsLimits). Also from it, a daily loss allowance of 0 turns
+ * intent orders off, as it does market trades.
+ */
+export const OPEN_RISK_SINCE = '1.1.1';
+
+/**
+ * The first vault release that bridges to someone else (contracts vault `feat/bridge_better`):
+ *  - `bridgeTo`: a stablecoin to any address on another network, the owner's alone; a send that
+ *    crosses chains, so metered by the daily send allowance (refused at 0) and refused under a lock,
+ *    and not by the loss allowance;
+ *  - `bridgeToWhitelistedRecipient`: any bridgeable ERC-20 to a payee on another network, unmetered
+ *    and open under either lock, as a payout to a payee here;
+ *  - `addWhitelistedRecipientOn`: a payee on another network, or on every EVM network;
+ *  - two more words in every `getWhitelist` entry (its chain and its 32-byte address).
+ * Each still needs the bridge switch on, and an Across adapter from 1.2.1 ({BridgeInfo.toAddress}).
+ */
+export const BRIDGE_TO_SINCE = '1.2.1';
+
+/** An allowance of no limit (the vault's `NO_LIMIT`, type(uint64).max - 1), from {OPEN_RISK_SINCE}. */
+export const NO_LIMIT = (1n << 64n) - 2n;
+
+/** The highest allowance a number may be from {OPEN_RISK_SINCE} (`MAX_DAILY_ALLOWANCE`), whole USD. */
+export const MAX_DAILY_ALLOWANCE = 1_000_000n;
+
 /** Whether `version` ("1.0.6") is `since` or later. Unknown (null) is not. */
 export function versionAtLeast(version: string | null | undefined, since: string): boolean {
   if (!version) return false;
@@ -52,6 +88,15 @@ export type VaultAction =
   | 'autoYield'
   | 'setAutoYielding'
   | 'marketTrade'
+  // Vault 1.1.0: the owner's alone, never an asset manager's, and not under a lock — except that
+  // turning the bridge OFF applies at once, locked or not.
+  | 'bridge'
+  // Vault 1.2.1 ({BRIDGE_TO_SINCE}): the owner's alone. To an address, refused under a lock and with
+  // the send allowance at 0; to a payee, open under either lock.
+  | 'bridgeTo'
+  | 'bridgeToWhitelistedRecipient'
+  | 'enableBridge'
+  | 'disableBridge'
   | 'placeIntentOrder'
   | 'approveIntentSpender'
   | 'cancelIntentOrder'
@@ -169,6 +214,8 @@ const OPEN_WHILE_LOCKED = new Set<VaultAction>([
   'claimWithdrawal',
   'approveIntentSpender',
   'sendToWhitelistedRecipient',
+  'bridgeToWhitelistedRecipient',
+  'disableBridge',
   // Up to 1.0.5 only (back to Bitty's list; leaving it is updateAllowList). From 1.0.6 the switch is
   // frozen under a lock in both directions.
   'useBittyAllowList',
@@ -218,8 +265,10 @@ export function capability(
       return state.marketTradeOff ? refuse('market_trade_off') : ALLOWED;
     case 'placeIntentOrder':
       // Checked when the order FILLS: a locked vault fills only orders that buy a stablecoin.
-      return level !== 0 && opts.buysStablecoin === false
-        ? refuse('stablecoin_buy_only')
+      if (level !== 0 && opts.buysStablecoin === false) return refuse('stablecoin_buy_only');
+      // From 1.1.1 a daily loss allowance of 0 turns intent orders off, as it does market trades.
+      return state.marketTradeOff && versionAtLeast(state.vaultVersion, OPEN_RISK_SINCE)
+        ? refuse('market_trade_off')
         : ALLOWED;
   }
 
@@ -230,9 +279,10 @@ export function capability(
   )
     return refuse(lockReason);
 
-  if (action === 'send' && state.sendAllowanceOff)
+  if ((action === 'send' || action === 'bridgeTo') && state.sendAllowanceOff)
     return refuse('send_allowance_off');
-  if (action === 'marketTrade' && state.marketTradeOff)
+  // The daily loss allowance at 0 turns off what it bounds: market trades and, from 1.1.0, bridges.
+  if ((action === 'marketTrade' || action === 'bridge') && state.marketTradeOff)
     return refuse('market_trade_off');
   return ALLOWED;
 }
@@ -279,6 +329,9 @@ export const ACTION_FOR_FUNCTION: Record<string, VaultAction> = {
   sendAndAddWhitelistedRecipient: 'send',
   batchSendAndAddWhitelistedRecipient: 'send',
   addWhitelistedRecipient: 'addWhitelistedRecipient',
+  addWhitelistedRecipientOn: 'addWhitelistedRecipient',
+  bridgeTo: 'bridgeTo',
+  bridgeToWhitelistedRecipient: 'bridgeToWhitelistedRecipient',
   removeWhitelistedRecipients: 'removeWhitelistedRecipient',
   retrieve721: 'retrieve721',
   updateRisk: 'updateRisk',
@@ -319,10 +372,29 @@ export const REVERT_REASON: Record<string, string> = {
   NotRegistered: 'err_not_registered',
   ProtectionPeriodNotEnded: 'err_recipient_waiting',
   NoEscapeRecipient: 'err_no_escape',
+  // Vault 1.1.1: no payee is an owner, either way round.
+  WhitelistedRecipientIsOwner: 'err_payee_is_owner',
+  NewOwnerIsWhitelisted: 'err_new_owner_is_payee',
+  WhitelistedRecipientExists: 'err_payee_exists',
   GasBudgetExceeded: 'err_gas_budget',
   PriceStale: 'err_price_unavailable',
   PriceFeedMissing: 'err_price_unavailable',
   SequencerDown: 'err_price_unavailable',
+  // Vault 1.1.0, which renamed the market-trade loss error: it now bounds bridges too.
+  DailyLossAllowanceExceeded: 'err_daily_loss',
+  BridgeNotEnabled: 'err_bridge_off',
+  InvalidBridgeProtocol: 'err_bridge_route',
+  AssetNotBridgeable: 'err_bridge_route',
+  BridgeAmountMismatch: 'err_bridge_route',
+  // Raised by the Across adapter, under the vault's call.
+  BridgeRouteUnknown: 'err_bridge_route',
+  BridgeDestinationUnsupported: 'err_bridge_route',
+  BridgeValueMismatch: 'err_bridge_route',
+  BridgeOutputTooLow: 'err_bridge_cost',
+  BridgeFeeTooHigh: 'err_bridge_cost',
+  BridgeAmountZero: 'err_bridge_cost',
+  // Vault 1.1.1 (deployed as 1.2.0): a timelock above 0 with an allowance at no limit.
+  TimelockNeedsLimits: 'err_timelock_needs_limits',
 };
 
 /** The error names in REVERT_REASON with their argument types, for selector matching. */

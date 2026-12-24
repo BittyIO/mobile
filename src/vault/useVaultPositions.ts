@@ -1,8 +1,22 @@
 import {useCallback, useEffect, useState} from 'react';
 import {create} from 'zustand';
 import type {Address} from 'viem';
-import type {Network} from '@/core/chain';
-import {fetchPositions, fetchSkyPosition, type Position} from './positions';
+import {isTronNetwork, type Network} from '@/core/chain';
+import {fetchHeldStethPosition, fetchPositions, fetchSkyPosition, type Position} from './positions';
+import {fetchTronStakePosition} from './tron-stake';
+import {isWalletAddress} from '@/core/account-mode';
+
+/**
+ * The served positions, or on Tron the chain's: the server indexes no Tron vault, so there the one
+ * position there can be (TRON Stake) is read from the vault's clone directly.
+ */
+export const readPositions = (vault: Address, network: Network, fresh: boolean): Promise<Position[]> =>
+  // A wallet's (core/account-mode) are its own, read from the chain: the server indexes vaults only.
+  isWalletAddress(vault)
+    ? (require('@/wallet/earn') as typeof import('@/wallet/earn')).readWalletPositions(vault, network)
+    : isTronNetwork(network)
+    ? fetchTronStakePosition(vault, network).then((p) => (p ? [p] : []))
+    : fetchPositions(vault, network, fresh);
 import {usePending} from './pending';
 
 type State = {
@@ -38,8 +52,18 @@ const bumpEpoch = (key: string) => useEpoch.setState((s) => ({byKey: {...s.byKey
  * longer than the server's own time limit, and making the visible read depend on it turned every
  * post-deposit refresh into an empty list — which is what showed a funded Sky position as 0.
  */
+/** One empty list, so a screen's memo on `positions` does not re-run for a new [] every render. */
+const NONE: Position[] = [];
+
 export function useVaultPositions(vault: Address | null, network: Network): State {
-  const [positions, setPositions] = useState<Position[]>([]);
+  /**
+   * The positions, with the address they were read for. A list belongs to one address: switching
+   * to another (another vault, or the wallet — core/account-mode) must not show the last one's
+   * positions under it while the new read is out, and "keep the last good answer on a failed read"
+   * below only ever means this address's last answer. Without the key the vault's Earn positions
+   * sat under the wallet's total and then dropped out: a figure that showed, then went to 0.
+   */
+  const [held, setHeld] = useState<{key: string | null; list: Position[]}>({key: null, list: []});
   const [loading, setLoading] = useState(false);
   // Which vault the last finished read was for, so a switch counts as not loaded yet.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
@@ -68,7 +92,7 @@ export function useVaultPositions(vault: Address | null, network: Network): Stat
 
   useEffect(() => {
     if (!vault) {
-      setPositions([]);
+      setHeld({key: null, list: []});
       /**
        * The flag too, not just the data.
        *
@@ -85,6 +109,8 @@ export function useVaultPositions(vault: Address | null, network: Network): Stat
     const forKey = `${network}:${vault.toLowerCase()}`;
     // undefined until the live read answers; null when it answered that there is nothing in Sky.
     let sky: Position | null | undefined;
+    // stETH held with no Lido clone (sent to this vault): the server cannot see it. See fetchHeldStethPosition.
+    let heldSteth: Position | null | undefined;
     setLoading(true);
     setError(null);
 
@@ -93,22 +119,25 @@ export function useVaultPositions(vault: Address | null, network: Network): Stat
     // or showing one at all, after an order that sold the whole of it. A read that failed
     // (undefined) leaves the cache's row alone.
     const merge = (served: Position[]) => {
-      if (sky === undefined) return served;
-      const rest = served.filter((p) => !(p.kind === 'staked' && p.protocolName === 'Sky'));
-      return sky ? [...rest, sky] : rest;
+      const withSky = sky === undefined ? served : [...served.filter((p) => !(p.kind === 'staked' && p.protocolName === 'Sky')), ...(sky ? [sky] : [])];
+      // Only where the server has no Lido row: with a clone, the server's row is the position.
+      const hasLido = withSky.some((p) => p.kind === 'staked' && p.protocolName === 'Lido');
+      return heldSteth && !hasLido ? [...withSky, heldSteth] : withSky;
     };
 
     let apiError: string | null = null;
     Promise.all([
-      fetchPositions(vault, network, false).catch((e) => {
+      readPositions(vault, network, false).catch((e) => {
         apiError = String((e as Error)?.message ?? e);
         return [] as Position[];
       }),
-      fetchSkyPosition(vault, network).catch(() => undefined),
+      isTronNetwork(network) ? Promise.resolve(null) : fetchSkyPosition(vault, network).catch(() => undefined),
+      fetchHeldStethPosition(vault, network),
     ])
-      .then(([served, live_sky]) => {
+      .then(([served, live_sky, held_steth]) => {
         if (!live) return;
         sky = live_sky;
+        heldSteth = held_steth;
         const merged = merge(served);
         /**
          * A failed read is not an empty vault.
@@ -121,7 +150,7 @@ export function useVaultPositions(vault: Address | null, network: Network): Stat
           setError(apiError);
           return;
         }
-        setPositions(merged);
+        setHeld({key: forKey, list: merged});
         setError(null);
       })
       .finally(() => {
@@ -132,8 +161,8 @@ export function useVaultPositions(vault: Address | null, network: Network): Stat
 
     // After a write, ask the server for a chain re-read too, and take it if it answers in time.
     if (nonce > 0) {
-      fetchPositions(vault, network, true)
-        .then((fresh) => live && setPositions(merge(fresh)))
+      readPositions(vault, network, true)
+        .then((fresh) => live && setHeld({key: forKey, list: merge(fresh)}))
         .catch(() => {});
     }
 
@@ -142,5 +171,6 @@ export function useVaultPositions(vault: Address | null, network: Network): Stat
     };
   }, [vault, network, nonce]);
 
+  const positions = held.key === loadKey ? held.list : NONE;
   return {positions, loading, loaded: loadKey != null && loadedFor === loadKey, error, refresh};
 }

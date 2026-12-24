@@ -22,8 +22,12 @@ export const useLivePrices = create<State>((set) => ({
     set((s) => ({prices: {...s.prices, [`${network}:${symbol}`]: {usd, at: Date.now()}}})),
 }));
 
-/** The live price for `symbol` on `network`, or null when there is none or it has gone stale. */
-export function livePrice(prices: Record<string, Entry>, network: string, symbol: string): number | null {
+/**
+ * The live price for `symbol` on `network`, or null when there is none or it has gone stale. With
+ * `since`, also null when it was quoted before then: a spot price read after Trade's last quote is
+ * the newer of the two, and an old quote laid over it held the Overview on a price minutes old.
+ */
+export function livePrice(prices: Record<string, Entry>, network: string, symbol: string, since = 0): number | null {
   const e = prices[`${network}:${symbol}`];
-  return e && Date.now() - e.at < FRESH_MS ? e.usd : null;
+  return e && Date.now() - e.at < FRESH_MS && e.at >= since ? e.usd : null;
 }

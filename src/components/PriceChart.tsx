@@ -1,4 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {FIT} from '@/core/text-scale';
 import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
 import Svg, {Defs, LinearGradient, Path, Stop} from 'react-native-svg';
 import {fmtUsd} from '@/core/prices';
@@ -42,8 +43,35 @@ const savedRange = (): number => {
 
 const H = 150;
 
+/** Requests under way: a page opened while its chart is being fetched ahead waits for that one. */
+const loading = new Map<string, Promise<[number, number][] | null>>();
+
 /** One symbol's USD series for a range, through the cache. Null when there is none. */
-async function loadSeries(network: string, symbol: string, days: number, forced: boolean): Promise<[number, number][] | null> {
+function loadSeries(network: string, symbol: string, days: number, forced: boolean): Promise<[number, number][] | null> {
+  const key = `${network}:${symbol}:${days}`;
+  const under = forced ? undefined : loading.get(key);
+  if (under) return under;
+  const run = fetchSeries(network, symbol, days, forced).finally(() => {
+    if (loading.get(key) === run) loading.delete(key);
+  });
+  loading.set(key, run);
+  return run;
+}
+
+/** Fetch an asset's chart before its page is opened, so the page arrives with the line drawn. */
+export function warmChart(network: string, symbol: string): Promise<unknown> {
+  return loadSeries(network, symbol, RANGES[savedRange()].days, false).catch(() => null);
+}
+
+/** What is already here to draw, however old: the read that follows brings it up to date. */
+function drawable(network: string, symbol: string, quote: string | undefined, days: number): [number, number][] | null {
+  const base = cache.get(`${network}:${symbol}:${days}`)?.pts ?? null;
+  if (!base || !quote) return base;
+  const q = cache.get(`${network}:${quote}:${days}`)?.pts;
+  return q ? ratioSeries(base, q) : null;
+}
+
+async function fetchSeries(network: string, symbol: string, days: number, forced: boolean): Promise<[number, number][] | null> {
   const key = `${network}:${symbol}:${days}`;
   const hit = forced ? undefined : cache.get(key);
   if (hit && Date.now() - hit.at < (TTL_MS[days] ?? 60 * 60_000)) return hit.pts;
@@ -119,7 +147,8 @@ export function PriceChart({
     setRangeIdxState(i);
     setPref(RANGE_PREF, String(RANGES[i].days));
   };
-  const [pts, setPts] = useState<[number, number][] | null>(null);
+  // Drawn from the first frame when it can be: an empty card slid in with the page otherwise.
+  const [pts, setPts] = useState(() => drawable(network, symbol, quote, RANGES[rangeIdx].days));
   const [error, setError] = useState(false);
 
   // Drop the previous asset's series the instant the asset changes — DURING render, not in an
@@ -132,7 +161,7 @@ export function PriceChart({
   const [drawnAsset, setDrawnAsset] = useState(assetKey);
   if (drawnAsset !== assetKey) {
     setDrawnAsset(assetKey);
-    setPts(null);
+    setPts(drawable(network, symbol, quote, RANGES[rangeIdx].days));
     setError(false);
   }
 
@@ -207,7 +236,7 @@ export function PriceChart({
       <View style={styles.head}>
         {title}
         <View style={styles.headPrice}>
-          <Text style={styles.price} numberOfLines={1} ellipsizeMode="tail">{g ? fmt(g.last) : '—'}</Text>
+          <Text {...FIT} style={styles.price}>{g ? fmt(g.last) : '—'}</Text>
           {g ? (
             <Text style={[styles.change, {color: g.changePct >= 0 ? c.success : c.danger}]}>
               {g.changePct >= 0 ? '+' : ''}

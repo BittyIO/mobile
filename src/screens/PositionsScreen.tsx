@@ -1,14 +1,13 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {ActivityIndicator, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {useRoute, type RouteProp} from '@react-navigation/native';
-import type {RootStackParamList} from '@/App';
 import {PositionPanel} from '@/components/PositionPanel';
 import {TokenIcon} from '@/components/TokenIcon';
-import {useAssetCatalog} from '@/core/asset-catalog';
+import {currentCatalog, useCatalogVersion} from '@/core/asset-catalog';
 import {displaySymbol} from '@/core/format';
-import {useNetwork} from '@/core/network-store';
+import {DistributionMenu} from '@/components/DistributionMenu';
+import {useDistributionData} from '@/vault/distribution-store';
 import {fmtValue} from '@/core/prices';
-import {fetchPositions, type Position} from '@/vault/position';
+import {fetchPositions, mergePositions, type Position} from '@/vault/position';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
 
@@ -16,37 +15,60 @@ import {useColors, useStyles, type Colors} from '@/theme';
  * Overview › Distribution › Positions — every holding's position, a card each, largest first.
  *
  * Its own page, pushed from the Positions row under the donut: the list runs long, and the
- * distribution reads better as the donut alone. The holdings arrive as the Overview had them (the
- * route's params, passed on by Distribution); the positions are the server's, all in one request
- * (see {fetchPositions}). Stablecoins are left out: a dollar has no cost or P&L worth a card.
+ * distribution reads better as the donut alone. It shows what the top right says — the same choice
+ * as Distribution's, shared with it (see {useDistributionData}): one network, or All networks with
+ * each asset's positions on every chain merged into one card. The positions are the server's, one request per
+ * network (see {fetchPositions}). Stablecoins are left out: a dollar has no cost or P&L worth a card.
  */
 export function PositionsScreen() {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
-  const {vault, held, total} = useRoute<RouteProp<RootStackParamList, 'Positions'>>().params;
-  const network = useNetwork((s) => s.network);
-  const catalog = useAssetCatalog(network);
+  // The choice made at the top right — here or on Distribution — and the holdings read for it.
+  const {parts, holdings, loadingAny} = useDistributionData();
+  const total = holdings?.total ?? 0;
+  // Re-read the catalogs when any of them changes, so a stablecoin is known as one.
+  const catalogVersion = useCatalogVersion();
 
-  // `undefined` while the request is out, `null` when it failed, else the list. Stablecoins are
-  // left out: a dollar has no cost or P&L worth a card.
-  const [positions, setPositions] = useState<Position[] | null | undefined>(undefined);
-  const symbols = useMemo(
-    () => held.map((h) => h.symbol).filter((sym) => catalog.find((a) => a.symbol === sym)?.kind !== 'stable'),
-    [held, catalog],
+  // Per part: `undefined` while its request is out, `null` when it failed, else the list.
+  const [lists, setLists] = useState<(Position[] | null | undefined)[]>([]);
+  const asks = useMemo(
+    () =>
+      parts.map((p) => {
+        const network = p.network;
+        const catalog = currentCatalog(network);
+        const symbols = p.held.map((h) => h.symbol).filter((sym) => catalog.find((a) => a.symbol === sym)?.kind !== 'stable');
+        return {network, vault: p.vault, symbols};
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [parts, catalogVersion],
   );
-  const key = symbols.join(',');
+  const key = asks.map((a) => `${a.network}:${a.vault}:${a.symbols.join(',')}`).join('|');
   useEffect(() => {
-    if (!vault) return;
     let live = true;
-    setPositions(undefined);
-    fetchPositions(vault, network, key ? key.split(',') : [])
-      .then((p) => live && setPositions(p))
-      .catch(() => live && setPositions(null));
+    setLists(asks.map(() => undefined));
+    asks.forEach((a, i) => {
+      const read = a.vault ? fetchPositions(a.vault, a.network, a.symbols) : Promise.resolve([] as Position[]);
+      read
+        .catch(() => null)
+        .then((list) => live && setLists((ls) => ls.map((x, k) => (k === i ? list : x))));
+    });
     return () => {
       live = false;
     };
-  }, [vault, network, key]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  // Still reading the holdings, or the positions for them.
+  const waiting = loadingAny || lists.length !== asks.length || lists.some((l) => l === undefined);
+  // Under All networks the same asset on two chains is one position: its amounts, value, cost and P&L
+  // summed (see {mergePositions}). One network's list passes through as it is.
+  const merged = useMemo(
+    () => mergePositions(lists.filter((l): l is Position[] => !!l)).sort((x, y) => (y.marketValue ?? 0) - (x.marketValue ?? 0)),
+    [lists],
+  );
+  const iconOf = (symbol: string) => parts.map((p) => p.held.find((h) => h.symbol === symbol)?.icon).find((x) => !!x);
+  const anyShown = merged.length > 0;
 
   return (
     <ScrollView
@@ -55,25 +77,23 @@ export function PositionsScreen() {
       showsVerticalScrollIndicator={false}
       alwaysBounceVertical
       contentContainerStyle={styles.body}>
-      {positions === undefined ? (
+      <DistributionMenu title={t('vault.positions')} />
+      {/* One card per asset, every network's position in it added up; largest first. */}
+      {merged.map((p) => (
+        <View key={p.symbol} style={styles.card}>
+          <View style={styles.head}>
+            <TokenIcon symbol={p.symbol} size={24} uri={iconOf(p.symbol)} />
+            <Text style={styles.sym}>{displaySymbol(p.symbol)}</Text>
+            <Text style={styles.val}>{fmtValue(p.marketValue ?? 0)}</Text>
+          </View>
+          <PositionPanel position={p} portfolioValue={total} bare noPercent />
+        </View>
+      ))}
+      {waiting ? (
         <ActivityIndicator color={c.accent} style={styles.spinner} />
-      ) : !positions || positions.length === 0 ? (
+      ) : !anyShown ? (
         <Text style={styles.empty}>{t('vault.none')}</Text>
-      ) : (
-        // Largest holding first, as the distribution lists them.
-        [...positions]
-          .sort((x, y) => (y.marketValue ?? 0) - (x.marketValue ?? 0))
-          .map((p) => (
-            <View key={p.symbol} style={styles.card}>
-              <View style={styles.head}>
-                <TokenIcon symbol={p.symbol} size={24} uri={held.find((h) => h.symbol === p.symbol)?.icon} />
-                <Text style={styles.sym}>{displaySymbol(p.symbol)}</Text>
-                <Text style={styles.val}>{fmtValue(p.marketValue ?? 0)}</Text>
-              </View>
-              <PositionPanel position={p} portfolioValue={total} bare noPercent />
-            </View>
-          ))
-      )}
+      ) : null}
     </ScrollView>
   );
 }

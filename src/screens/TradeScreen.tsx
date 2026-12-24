@@ -1,3 +1,4 @@
+import {useAssetShown} from '@/core/services-store';
 import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useNavigation, useRoute} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
@@ -7,16 +8,20 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {ActivityIndicator, Alert, Animated, Keyboard, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type StyleProp, type TextStyle} from 'react-native';
 import Svg, {Circle, Path} from 'react-native-svg';
 import {TokenIcon} from '@/components/TokenIcon';
+import {useBigText} from '@/core/text-scale';
 import {InfoIcon} from '@/components/TradeMenu';
 import {NetworkSwitcher} from '@/components/NetworkSwitcher';
 import {WatchlistMenu} from '@/components/WatchlistMenu';
 import {ProtocolChip} from '@/components/ProtocolIcon';
 import {ammAdapters, intentAdapters, venueNames, isNamedProtocol} from '@/core/protocols';
 import {fetchVaultVersions, currentServices, type VaultVersionsCatalog} from '@/vault/versions';
-import {isAssetsList, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
+import {assetId, isAssetsList, listHas, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
 import {useWatchDraft} from '@/core/watch-draft';
+import {useMainNetworks, useShowsAll} from '@/core/network-view';
+import {useAllHoldings} from '@/vault/all-holdings';
 import {Amount} from '@/components/Amount';
 import {ConfirmButton} from '@/components/Button';
+import {useWatching} from '@/vault/watch-only';
 import {PercentSlider} from '@/components/PercentSlider';
 import {ClearBtn} from '@/components/ClearBtn';
 import {FundRow} from '@/components/FundRow';
@@ -33,13 +38,14 @@ import {useVaultBalances} from '@/vault/useVaultBalances';
 import {useVaultPositions} from '@/vault/useVaultPositions';
 import {positionToken} from '@/vault/position-token';
 import {susdsRate} from '@/vault/yielding';
-import {LIMIT_APP_DATA_HASHES} from '@/core/cow';
+import {LIMIT_APP_DATA_HASHES, PREMIUM_LIMIT_APP_DATA_HASHES, cowSupported} from '@/core/cow';
+import {activeAccount, useWalletMode} from '@/core/account-mode';
 import {usePrices} from '@/vault/usePrices';
-import {getFlag, setFlag, getPref, setPref, SHOW_OTHER_ORDERS, LAST_PAIR} from '@/core/prefs';
+import {getFlag, setFlag, getPref, setPref, SHOW_OTHER_ORDERS, LAST_PAIR, lastPairKey} from '@/core/prefs';
 import {usdValue, fmtUsd} from '@/core/prices';
-import {balanceOfSymbol} from '@/vault/read';
+import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
 import {feeWeth, feeCoinForSpend, resolveFeeReserve, reserveHeld, useWethFeeCoin} from '@/vault/stableCoinAsGas';
-import {FINISHED_WINDOWS, finishedSince, setSlippageBps, slippageBps, useFinishedWindow, type FinishedWindow} from '@/core/prefs';
+import {FINISHED_WINDOWS, finishedSince, setSlippageBps, useFinishedWindow, useSlippage, type FinishedWindow} from '@/core/prefs';
 import {relayGasFor} from '@/vault/fee-quote';
 import {useFeeFloor} from '@/vault/useFeeFloor';
 import {intentPrepCalls, needsRelayerApproval} from '@/vault/limit';
@@ -86,9 +92,11 @@ import {fmtNum, fmtShort, displaySymbol, floor6, round6} from '@/core/format';
 import {formatUnits, parseUnits, type Address} from 'viem';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
-import {useAssetCatalog} from '@/core/asset-catalog';
+import {currentCatalog, useAssetCatalog, useCatalogVersion} from '@/core/asset-catalog';
 import {useAssetPick} from '@/core/asset-pick';
 import {activeVaultAddress, useActiveVaultAddress} from '@/core/active-vault';
+import {FeeRate, PremiumIcon, usePremiumCheck} from '@/components/PremiumNudge';
+import {buyPremiumAndWait} from '@/vault/premium';
 import {useAllowancesOff} from '@/vault/risk';
 import {GateHint} from '@/components/LockNotice';
 import {capability} from '@/vault/capabilities';
@@ -168,11 +176,41 @@ const fmtFee = (n: number): string =>
  *
  * "Assets" is not a name anyone chose, so there it is plain text.
  */
-function WatchlistTitle({network}: {network: Network}) {
+/**
+ * The pair a network opens on when there is no last pair to return to there: TRX/USDT on Tron (its
+ * wrapped TRX against Tether's USDT, the chain's one liquid market), where the catalog order would
+ * otherwise decide. Elsewhere the catalog's first asset against its preferred stablecoin.
+ */
+const DEFAULT_PAIR: Partial<Record<Network, readonly [base: string, quote: string]>> = {
+  tron: ['WTRX', 'USDT'],
+  'tron-nile': ['WTRX', 'USDT'],
+};
+
+/** {DEFAULT_PAIR}'s base where the catalog has it, else the first non-stable asset. */
+/**
+ * The pair last traded on `network`, when both its sides are in that network's catalog; the last
+ * pair on any network when this one has none of its own yet. Checked against the network's own
+ * catalog, never the list on screen, which can still be the previous network's for a frame.
+ */
+function savedPair(network: Network): [string, string] | null {
+  const have = new Set(currentCatalog(network).map((a) => a.symbol));
+  for (const raw of [getPref(lastPairKey(network)), getPref(LAST_PAIR)]) {
+    const [base, quote] = (raw ?? '').split('/');
+    if (base && quote && base !== quote && have.has(base) && have.has(quote)) return [base, quote];
+  }
+  return null;
+}
+
+function defaultBase(network: Network, assets: readonly {symbol: string; kind: string}[]): string | undefined {
+  const d = DEFAULT_PAIR[network]?.[0];
+  return (d && assets.some((a) => a.symbol === d) ? d : undefined) ?? assets.find((a) => a.kind !== 'stable')?.symbol;
+}
+
+function WatchlistTitle() {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
-  const watch = useWatchLists(network);
+  const watch = useWatchLists();
   /**
    * A draft has no list to read a name off, and nothing to rename.
    *
@@ -194,7 +232,7 @@ function WatchlistTitle({network}: {network: Network}) {
     <TextInput
       style={styles.navTitleInput}
       value={drafting ? draftName : watch.active?.name ?? ''}
-      onChangeText={(v) => (drafting ? setDraftName(v) : watch.active && watch.rename(network, watch.active.id, v))}
+      onChangeText={(v) => (drafting ? setDraftName(v) : watch.active && watch.rename(watch.active.id, v))}
       placeholder={fallback}
       placeholderTextColor={c.subtext}
       maxLength={24}
@@ -265,7 +303,15 @@ function SearchIcon({open, color, size = 20}: {open: boolean; color: string; siz
   );
 }
 
+/** A market order filling more than this far under the market price is refused. See {marketImpact}. */
+const MAX_MARKET_IMPACT = 0.05;
+
 export function TradeScreen() {
+  /**
+   * At the accessibility text sizes: an asset is named without its icon, and the validity is a
+   * dropdown of the presets beside the field for a number of days, since four chips do not fit.
+   */
+  const bigText = useBigText();
   const headerHeight = useTransparentHeaderInset();
   // Read through the context, not the hook: this screen is also PUSHED from the Overview, and
   // there it sits outside the tab navigator, where the hook throws. No bar means no gap to leave.
@@ -296,18 +342,22 @@ export function TradeScreen() {
   // Also what `pairAmmLiquid` below is read from (each row carries its guard category), so this
   // re-renders when the answer to "does this pair get a Market tab" lands.
   const assets = useAssetCatalog(network);
+  const assetShown = useAssetShown();
   const stables = useMemo(() => assets.filter((a) => a.kind === 'stable'), [assets]);
 
-  // The tab has no params, so it starts from the pair last traded — reopening on a default while
-  // the user has been watching one asset all week is a small, daily annoyance.
-  const [lastBase, lastQuote] = (getPref(LAST_PAIR) ?? '').split('/');
-  const [baseSym, setBaseSym] = useState(
-    (lastBase && assets.some((a) => a.symbol === lastBase) ? lastBase : null) ??
-      assets.find((a) => a.kind !== 'stable')?.symbol ??
-      'WETH',
-  );
-  const rememberedQuote = lastQuote && lastQuote !== lastBase && assets.some((a) => a.symbol === lastQuote) ? lastQuote : null;
+  // The tab has no params, so it starts from the pair last traded on this network — reopening on a
+  // default while the user has been watching one asset all week is a small, daily annoyance.
+  const [initialPair] = useState(() => savedPair(network));
+  const [baseSym, setBaseSym] = useState(initialPair?.[0] ?? defaultBase(network, assets) ?? 'WETH');
+  const rememberedQuote = initialPair?.[1] ?? null;
   const [quoteSym, setQuoteSym] = useState(rememberedQuote ?? stables[0]?.symbol ?? 'USDC');
+  /**
+   * The network whose saved pair is on screen. A switch puts back the pair last traded on the
+   * network switched to (see the effect below), and until it has, nothing is saved: the pair on
+   * screen for that moment is the previous network's, and writing it down would overwrite the
+   * new network's own.
+   */
+  const pairFor = useRef<Network>(network);
   /**
    * Whether the quote on screen is a CHOICE or the app's own guess.
    *
@@ -338,12 +388,27 @@ export function TradeScreen() {
     // Nothing to check against yet. An empty catalog answers "no" to everything, which would reset
     // a perfectly good pair to WETH on every cold launch.
     if (assets.length === 0) return;
-    if (!assets.some((a) => a.symbol === baseSym)) setBaseSym(assets.find((a) => a.kind !== 'stable')?.symbol ?? assets[0]?.symbol ?? 'WETH');
+    // Arrived on another network: the pair last traded there, when it has one. A choice, like the
+    // pair the tab opened on, so `preferredQuote` leaves it alone.
+    if (pairFor.current !== network) {
+      pairFor.current = network;
+      const saved = savedPair(network);
+      if (saved) {
+        quoteChosen.current = true;
+        setBaseSym(saved[0]);
+        setQuoteSym(saved[1]);
+        return;
+      }
+    }
+    // Asked of this network's own list: `assets` is the previous one's for a render after a switch, and
+    // would throw out a pair picked for the network just arrived on.
+    const here = currentCatalog(network);
+    if (!here.some((a) => a.symbol === baseSym)) setBaseSym(defaultBase(network, here) ?? here[0]?.symbol ?? 'WETH');
     // Provisional: the new network's balances are not in yet, so `preferredQuote` cannot run here.
     // Clearing the flag is what lets it correct this once they are.
-    if (!assets.some((a) => a.symbol === quoteSym)) {
+    if (!here.some((a) => a.symbol === quoteSym)) {
       quoteChosen.current = false;
-      setQuoteSym(stables[0]?.symbol ?? 'USDC');
+      setQuoteSym(here.find((a) => a.kind === 'stable')?.symbol ?? 'USDC');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [network, assetKey, stableKey]);
@@ -371,6 +436,7 @@ export function TradeScreen() {
   const routeName = route.name;
   const isWatchlist = routeName === 'Watchlist';
   const isPair = !isWatchlist;
+  const isPushedPair = routeName === 'TradePair';
   const toggleFavorite = useFavorites((st) => st.toggle);
   /**
    * The watch list this page is editing — always the one the Overview has in front.
@@ -379,13 +445,34 @@ export function TradeScreen() {
    * never a question it has to ask. Renaming and deleting live here for the same reason: this is
    * the page about the list, where the Overview's row is only the way to choose one.
    */
-  const watch = useWatchLists(network);
+  const watch = useWatchLists();
   const builtIn = isAssetsList(watch.active?.id);
   const drafting = useWatchDraft((st) => st.drafting);
   const draftName = useWatchDraft((st) => st.name);
   const endDraft = useWatchDraft((st) => st.end);
-  // A draft is empty by definition — the previously active list's ticks are not this list's.
-  const onList = new Set(drafting ? [] : watch.active?.symbols ?? []);
+  // A draft is empty by definition — the previously active list's ticks are not this list's. A
+  // quiet default on Assets (WBTC, the smart wallet's ETH) is ticked only once picked: the
+  // Overview leaves it off until then, and a tick here has to mean a row there.
+  const watchWallet = useWalletMode(network);
+  const onList = new Set(drafting ? [] : (watch.active?.symbols ?? []).filter((s) => listHas(watch.active, s, watchWallet)).map(assetId));
+  /**
+   * What there is to star: with every network on show, what any of them has, each asset once; else
+   * what the one in front has. A list is not one network's, so one opened from there holds them all.
+   */
+  const showsAll = useShowsAll();
+  const everywhere = isWatchlist && showsAll;
+  const mainNetworks = useMainNetworks().join(',');
+  const catalogVersion = useCatalogVersion();
+  const listable = useMemo(() => {
+    if (!everywhere) return assets;
+    const seen = new Set<string>();
+    return [...assets, ...(mainNetworks ? (mainNetworks.split(',') as Network[]) : []).flatMap(currentCatalog)].filter(
+      (a) => !seen.has(assetId(a.symbol)) && !!seen.add(assetId(a.symbol)),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the version stands for the catalogs
+  }, [everywhere, assets, mainNetworks, catalogVersion]);
+  // Read by the Overview this page is pushed from: only looked at here.
+  const {rows: allHeld} = useAllHoldings(false);
   /**
    * The first tick is what creates the list.
    *
@@ -395,10 +482,10 @@ export function TradeScreen() {
    */
   const star = (symbol: string) => {
     if (drafting) {
-      watch.add(network, draftName);
+      watch.add(draftName);
       endDraft();
     }
-    toggleFavorite(network, symbol);
+    toggleFavorite(symbol, drafting ? false : onList.has(assetId(symbol)));
   };
   /** What an unnamed list is called: "Assets" for the built-in one, "Watch list #2" for the rest. */
   const listFallback = unnamedListLabel(watch.lists, watch.active, t);
@@ -414,9 +501,9 @@ export function TradeScreen() {
    */
   useEffect(() => {
     if (!isWatchlist) return;
-    nav.setOptions({headerTitle: () => <WatchlistTitle network={network} />});
+    nav.setOptions({headerTitle: () => <WatchlistTitle />});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isWatchlist, network]);
+  }, [isWatchlist]);
   /**
    * The ⋯ menu, as the bar's right-hand item — the same shape the Trade screen uses.
    *
@@ -430,7 +517,7 @@ export function TradeScreen() {
   /**
    * Star a shared list's tickers onto the one in front, and report how many were recognised.
    *
-   * Matched against THIS network's catalog, by the symbol as stored and as displayed — a shared
+   * Matched against what this page offers, by the symbol as stored and as displayed — a shared
    * "ETH" has to find WETH, which is what the row is labelled. Already-starred tickers are
    * skipped rather than toggled off, so importing a list that overlaps the current one adds to
    * it instead of punching holes in it. Zero means nothing matched, and the sheet says so rather
@@ -439,19 +526,19 @@ export function TradeScreen() {
   const importSymbols = (incoming: string[]): number => {
     const want = new Set(incoming.map((x) => x.toUpperCase()));
     // A draft holds nothing yet; the list in front belongs to whatever was open before it.
-    const already = new Set(drafting ? [] : watch.active?.symbols ?? []);
-    const hits = assets.filter(
+    const already = new Set(drafting ? [] : onList);
+    const hits = listable.filter(
       (a) =>
-        !already.has(a.symbol) &&
+        !already.has(assetId(a.symbol)) &&
         (want.has(a.symbol.toUpperCase()) || want.has(displaySymbol(a.symbol).toUpperCase())),
     );
     if (hits.length === 0) return 0;
     // An import is a first tick like any other: it is what creates the list.
     if (drafting) {
-      watch.add(network, draftName);
+      watch.add(draftName);
       endDraft();
     }
-    hits.forEach((a) => toggleFavorite(network, a.symbol));
+    hits.forEach((a) => toggleFavorite(a.symbol, false));
     return hits.length;
   };
   useEffect(() => {
@@ -484,7 +571,7 @@ export function TradeScreen() {
               action: t('mobile.home.delete_list'),
               danger: true,
               run: () => {
-                if (watch.active) watch.remove(network, watch.active.id);
+                if (watch.active) watch.remove(watch.active.id);
                 nav.goBack();
               },
             })
@@ -529,9 +616,51 @@ export function TradeScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantBase, wantQuote]);
 
-  // Written whenever the pair settles, so the tab reopens on it next launch.
+  /**
+   * An asset against a stablecoin always reads asset/stable: ETH/USDC, never USDC/ETH. Whichever way
+   * the pair arrived — a leg picked in the sheet, a pair handed over, the one last traded — a stable
+   * base with a non-stable quote is turned around, so the price is always the asset's, in dollars.
+   * Two stables, or two assets, stay as they were picked.
+   */
   useEffect(() => {
-    if (baseSym && quoteSym) setPref(LAST_PAIR, `${baseSym}/${quoteSym}`);
+    const isStable = (sym: string) => stables.some((a) => a.symbol === sym);
+    if (!isStable(baseSym) || isStable(quoteSym)) return;
+    setBaseSym(quoteSym);
+    setQuoteSym(baseSym);
+  }, [baseSym, quoteSym, stables]);
+
+  /**
+   * Never a coin against itself. On Tron, USDT is the only stablecoin, so a stable base — USDT tapped
+   * on the Overview of a vault holding nothing else, or a last pair like USDT/USDC from another
+   * network — fell back to USDT as its quote too and opened on USDT/USDT. A stable base then gives
+   * way to the network's default asset (TRX on Tron), keeping the stable as the quote; an asset base
+   * takes the preferred stable instead.
+   */
+  useEffect(() => {
+    if (!baseSym || baseSym !== quoteSym || assets.length === 0) return;
+    if (stables.some((a) => a.symbol === baseSym)) {
+      const base = defaultBase(network, assets);
+      if (base && base !== quoteSym) setBaseSym(base);
+    } else {
+      const quote = preferredQuote(baseSym);
+      if (quote) setQuoteSym(quote);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseSym, quoteSym, assetKey, stableKey]);
+
+  // Written whenever the pair settles, under its network, so the tab reopens on it next launch and a
+  // switch back to this network brings it back. Only a pair that belongs to the network on screen:
+  // both sides in its catalog, and its saved pair already put back after a switch.
+  useEffect(() => {
+    if (!baseSym || !quoteSym || baseSym === quoteSym || pairFor.current !== network) return;
+    const have = new Set(currentCatalog(network).map((a) => a.symbol));
+    if (!have.has(baseSym) || !have.has(quoteSym)) return;
+    const pair = `${baseSym}/${quoteSym}`;
+    setPref(lastPairKey(network), pair);
+    setPref(LAST_PAIR, pair);
+    // Not on `network`: a switch alone changes no pair, and the pair on screen at that moment is
+    // still the previous network's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseSym, quoteSym]);
 
   const [tab, setTab] = useState<Tab>('open');
@@ -570,8 +699,18 @@ export function TradeScreen() {
   const [mode, setMode] = useState<Mode>('Market');
   // Market trade slippage in 24 hours at $0: the owner turned market trading off (see `marketOk`).
   const tradeVault = useActiveVaultAddress(network);
-  const allowanceMarketOff = useAllowancesOff(tradeVault, network).marketTrades;
+  // Watched only: the market is shown, its buttons are off.
+  const watching = useWatching(network);
+  const allowances = useAllowancesOff(tradeVault, network);
+  const allowanceMarketOff = allowances.marketTrades;
   const vaultGate = useVaultGate();
+  /**
+   * Wallet mode (core/account-mode): the key trades in its own name (wallet/trade) — a market swap
+   * along the vault's own route, a limit order on CoW signed by the key. No vault, so none of its
+   * locks, allowances, fee float or positions apply; TWAP needs a smart account and is the vault's.
+   */
+  const walletOn = useWalletMode(network);
+  // Premium halves Bitty's fee on a market trade, a limit order and a TWAP (the vault's; not the wallet's).
   // A locked vault cancels nothing (nor will the orderbook take an off-chain cancel from it): the
   // Cancel stays, dimmed, and says why and when the order runs out on its own.
   const cancelGate = capability('cancelIntentOrder', vaultGate);
@@ -697,7 +836,10 @@ export function TradeScreen() {
   const preferredQuote = (exclude?: string): string | undefined => {
     const held = (sym: string) => Number(balanceOfSymbol(balances.balances, sym) || 0) > 0;
     const options = stables.map((a) => a.symbol).filter((sy) => sy !== exclude);
+    // A network's own default quote first (USDT on Tron, which has no USDC).
+    const own = DEFAULT_PAIR[network]?.[1];
     return (
+      options.find((sy) => sy === own) ??
       options.find((sy) => sy === 'USDC' && held(sy)) ??
       options.find(held) ??
       options.find((sy) => sy === 'USDC') ??
@@ -731,6 +873,12 @@ export function TradeScreen() {
   // `intent`, but a new one goes to `placeIntent`, which names it only while it is still open.
   const cowIntent = adapterByName(network, 'CoW Swap');
   const uxIntent = cowIntent ? null : uniswapXAdapter(network);
+  // On already, or bought with this trade from the box over Confirm. A UniswapX limit order (no CoW
+  // on the chain) knows nothing of premium, so neither applies to it.
+  const premiumCheck = usePremiumCheck(tradeVault, network, walletOn);
+  const premiumApplies = mode === 'Market' || !!cowIntent;
+  const premium = {...premiumCheck, buying: premiumCheck.buying && premiumApplies, halved: premiumCheck.on || (premiumCheck.buying && premiumApplies)};
+  const feeRate = premium.on ? PARTNER_FEE / 2 : PARTNER_FEE;
   const intent = cowIntent ?? uxIntent;
   const placeIntent = cowIntent ?? (uxIntent && uniswapXOpen(network, vaultGate.vaultVersion) ? uxIntent : null);
 
@@ -760,8 +908,8 @@ export function TradeScreen() {
     });
   const lockRefuses = (g: ReturnType<typeof capability>) => !g.allowed && g.reason !== 'market_trade_off';
   const marketGate = marketGateFor(shownSide);
-  const marketLocked = lockRefuses(marketGate);
-  const marketOff = allowanceMarketOff || (lockRefuses(marketGateFor('buy')) && lockRefuses(marketGateFor('sell')));
+  const marketLocked = !walletOn && lockRefuses(marketGate);
+  const marketOff = !walletOn && (allowanceMarketOff || (lockRefuses(marketGateFor('buy')) && lockRefuses(marketGateFor('sell'))));
 
   // Order-form denomination: you always enter the PAY leg. A sell pays the base (e.g. ETH); a buy pays
   // the quote (e.g. USDC). So the Amount field + Max button sit on a DIFFERENT asset per side.
@@ -821,7 +969,22 @@ export function TradeScreen() {
     spendSymbol: spendSym,
     floorUsd: feeFloor,
   });
-  const feeReserve = reserve.keep;
+  /** In wallet mode: only the gas, and only when the chain's coin (shown as its wrapped token) is spent. */
+  const [walletGas, setWalletGas] = useState(0);
+  useEffect(() => {
+    if (!walletOn) return;
+    let live = true;
+    (require('@/wallet/earn') as typeof import('@/wallet/earn'))
+      .estimateWalletGas(network)
+      .then((g) => live && setWalletGas(g * 1.2))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [walletOn, network]);
+  const feeReserve = walletOn ? (spendSym === NATIVE[network].wrapped ? walletGas : 0) : reserve.keep;
+  // What the wallet's own swap costs in gas, in dollars, for the fee line (the estimate, without the margin kept back).
+  const walletFeeUsd = walletOn && walletGas > 0 ? usdValue(walletGas / 1.2, NATIVE[network].wrapped, prices) : null;
   /**
    * The float this order may not touch, as ONE row definition for both source sheets.
    *
@@ -838,7 +1001,7 @@ export function TradeScreen() {
       ? {
           label: `${displaySymbol(spendSym)} ${t('mobile.trade.fee_reserved')}`,
           // What is held back, not what was asked for — see {reserveHeld}.
-          sub: `${fmtNum(reserveHeld(feeReserve, freeNum))} ${displaySymbol(spendSym)}`,
+          sub: `${balanceReadFailed(balances.balances, spendSym) ? '—' : fmtNum(reserveHeld(feeReserve, freeNum))} ${displaySymbol(spendSym)}`,
         }
       : null;
 
@@ -983,7 +1146,7 @@ export function TradeScreen() {
   const payTokenAddr = spendAsset?.address as Address | undefined;
   const buyTokenAddr = (paysBase ? quoteAsset : base)?.address as Address | undefined;
   useEffect(() => {
-    if (mode === 'Market' || !placeIntent || !owner || !payTokenAddr || !buyTokenAddr) {
+    if (walletOn || mode === 'Market' || !placeIntent || !owner || !payTokenAddr || !buyTokenAddr) {
       setIntentSetup(null);
       return;
     }
@@ -1045,7 +1208,10 @@ export function TradeScreen() {
   // Whether BOTH legs are flagged AMM-liquid by the guard. The tokenized stocks are not: a pool may
   // exist for one, but with too little depth to price anything — CRCL's 1% pool quotes ~8% under the
   // market. So for those pairs the pool is ignored entirely, here and in the mode switch.
-  const pairAmmLiquid = isAmmLiquid(network, baseSym) && isAmmLiquid(network, quoteSym);
+  // A token with no price feed needs one only where the trade is priced: a vault with a loss limit.
+  // With no limit, or in wallet mode, the pool and the slippage bound are enough.
+  const feedless = walletOn || allowances.marketUnlimited;
+  const pairAmmLiquid = isAmmLiquid(network, baseSym, {feedless}) && isAmmLiquid(network, quoteSym, {feedless});
 
   // Live Uniswap pool price (quote per 1 base) for THIS network's pool — the price the market swap
   // executes at. Re-quoted whenever the pair or network changes.
@@ -1121,7 +1287,9 @@ export function TradeScreen() {
 
   const refreshOrders = () => {
     if (!owner) return;
-    const vault = activeVaultAddress(network)!;
+    // The wallet's own orders and swaps in wallet mode: CoW lists any owner's.
+    const vault = (walletOn ? activeAccount(network).address : activeVaultAddress(network))!;
+    if (!vault) return;
     fetchRecentOrders(vault, network).then(setOrders).catch(() => setOrders([]));
     // Completed market swaps leave no order record — they're recovered from the vault's transfer
     // feed, which is also where a CoW fill's timestamp comes from.
@@ -1136,6 +1304,7 @@ export function TradeScreen() {
         setFillAt(new Map());
         setCancelAt(new Map());
       });
+    if (walletOn) return setTwaps(new Map());
     fetchTwapSchedules(vault, network)
       .then((rows) => setTwaps(new Map(rows.map((r) => [r.appData.toLowerCase(), r]))))
       .catch(() => setTwaps(new Map()));
@@ -1215,9 +1384,22 @@ export function TradeScreen() {
   // reach them in one tab and untick any without hunting down the real categories. Only on the
   // watch list, and only while the list has something on it.
   const [category, setCategory] = useState<DirCategory>('crypto_native');
+  // The directory's assets: without crypto or stock assets switched off in Settings › Services —
+  // but anything the account holds stays, so it can still be sold.
+  const dirAssets = useMemo(
+    () =>
+      listable.filter(
+        (a) =>
+          assetShown(a) ||
+          Number((balances.balances && balanceOfSymbol(balances.balances, a.symbol)) || 0) > 0 ||
+          (everywhere && allHeld.some((r) => assetId(r.symbol) === assetId(a.symbol))),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- assetShown changes with the switches
+    [listable, everywhere, allHeld, balances.balances, assetShown],
+  );
   const categories = useMemo(
-    () => ASSET_CATEGORIES.filter((k) => assets.some((a) => assetCategory(a.category) === k)),
-    [assets],
+    () => ASSET_CATEGORIES.filter((k) => dirAssets.some((a) => assetCategory(a.category) === k)),
+    [dirAssets],
   );
   /**
    * What the Selected tab remembers, so unticking an asset there leaves it on the tab (unchecked,
@@ -1237,15 +1419,19 @@ export function TradeScreen() {
   // a trade directory, so that is what is priced.
   const heldSet = useMemo(() => {
     const s = new Set<string>();
+    if (everywhere) {
+      for (const r of allHeld) if ((r.usd ?? 0) > 0.1) s.add(assetId(r.symbol));
+      return s;
+    }
     if (!balances.balances) return s;
     for (const a of assets) {
       const amt = Number(balanceOfSymbol(balances.balances, a.symbol) || 0);
       if (amt <= 0) continue;
       const v = usdValue(amt, a.symbol, prices);
-      if (v != null && v > 0.1) s.add(a.symbol);
+      if (v != null && v > 0.1) s.add(assetId(a.symbol));
     }
     return s;
-  }, [assets, balances.balances, prices]);
+  }, [assets, everywhere, allHeld, balances.balances, prices]);
   // The tab exists while anything is on the list, held over $0.10, OR has been shown on it this
   // session (so the row you just unticked keeps its place).
   const showSelected = isWatchlist && (onList.size > 0 || selSnapshot.size > 0 || heldSet.size > 0);
@@ -1270,7 +1456,8 @@ export function TradeScreen() {
      */
     // On "Assets", a funded row cannot be unticked: that list shows everything held whatever the
     // ticks say, so a tick there is a statement of fact (the muted mark), not a control.
-    const pinned = isWatchlist && builtIn && totalOf(a.symbol) > 0;
+    const pinned =
+      isWatchlist && builtIn && (everywhere ? allHeld.some((r) => assetId(r.symbol) === assetId(a.symbol) && (r.total ?? 0) > 0) : totalOf(a.symbol) > 0);
     // Editing the watch list, a check takes the price's place — the same blue tick every picker in
     // the app uses for "chosen"; only chosen rows carry a mark, so the list reads as what is on it.
     // On a pair directory the row shows the price instead, lined up at the right edge as a column.
@@ -1282,7 +1469,7 @@ export function TradeScreen() {
         query={query.trim()}
         disabled={pinned}
         value={isWatchlist ? undefined : fmtUsd(usdValue(1, a.symbol, prices))}
-        check={isWatchlist ? (onList.has(a.symbol) ? 'accent' : pinned ? 'muted' : 'none') : 'none'}
+        check={isWatchlist ? (onList.has(assetId(a.symbol)) ? 'accent' : pinned ? 'muted' : 'none') : 'none'}
         onPress={() => (isWatchlist ? star(a.symbol) : openPair(a.symbol))}
       />
     );
@@ -1429,17 +1616,17 @@ export function TradeScreen() {
     const symbolOf = (a: (typeof assets)[number]) => displaySymbol(a.symbol);
     const nameOf = (a: (typeof assets)[number]) => company(a.symbol, a.tokenName) ?? '';
 
-    const bySymbol = assets.filter((a) => symbolOf(a).toLowerCase().includes(q)).sort(byPosition(symbolOf));
+    const bySymbol = dirAssets.filter((a) => symbolOf(a).toLowerCase().includes(q)).sort(byPosition(symbolOf));
     const hit = new Set(bySymbol.map((a) => a.address));
-    const byName = assets.filter((a) => !hit.has(a.address) && nameOf(a).toLowerCase().includes(q)).sort(byPosition(nameOf));
+    const byName = dirAssets.filter((a) => !hit.has(a.address) && nameOf(a).toLowerCase().includes(q)).sort(byPosition(nameOf));
     return [...bySymbol, ...byName];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, assets, company]);
+  }, [query, dirAssets, company]);
 
   const inCategory = (k: DirCategory) =>
     k === 'selected'
-      ? assets.filter((a) => selSnapshot.has(a.symbol) || onList.has(a.symbol) || heldSet.has(a.symbol))
-      : assets
+      ? dirAssets.filter((a) => [selSnapshot, onList, heldSet].some((s) => s.has(assetId(a.symbol))))
+      : dirAssets
           .filter((a) => assetCategory(a.category) === k)
           .sort((x, y) => Number(y.kind === 'stable') - Number(x.kind === 'stable'));
 
@@ -1452,9 +1639,10 @@ export function TradeScreen() {
 
 
   // Asset pickers: a sheet with icons, for the base and the quote side of the pair.
-  const [picker, setPicker] = useState<'base' | 'quote' | 'source' | 'slippage' | null>(null);
+  const [picker, setPicker] = useState<'base' | 'quote' | 'source' | 'slippage' | 'valid' | null>(null);
   // Read once into state so the sheet redraws on a change; written through on every pick.
-  const [slippage, setSlippage] = useState(() => slippageBps());
+  // Shared by every Trade screen: see {useSlippage}.
+  const slippage = useSlippage((x) => x.bps);
   /**
    * Choosing an asset is a PAGE now, not a sheet — see {SelectAssetScreen}.
    *
@@ -1521,7 +1709,9 @@ export function TradeScreen() {
     ] as {key: 'free' | 'yield' | 'lend'; label: string; held: number; rate: string}[]
   ).map((r) => {
     const cap = spendableFrom(r.key, r.held);
-    const sub = r.key === 'free' ? `${t('vault.balance')} · ${fmtNum(cap)}` : `${fmtNum(cap)} ${displaySymbol(spendSym)}${r.rate}`;
+    const sub = r.key === 'free'
+      ? `${t('vault.balance')} · ${balanceReadFailed(balances.balances, spendSym) ? '—' : fmtNum(cap)}`
+      : `${fmtNum(cap)} ${displaySymbol(spendSym)}${r.rate}`;
     return {...r, cap, sub};
   });
 
@@ -1530,7 +1720,7 @@ export function TradeScreen() {
 
   const openSheet = (side: Side) => {
     setSheetSide(side);
-    if (marketOff && intentable && mode === 'Market') setMode('Limit');
+    if (marketOff && intentable && !tradingOff && mode === 'Market') setMode('Limit');
     setSpendSource('free');
     setStatus('idle');
     setErr(null);
@@ -1745,16 +1935,41 @@ export function TradeScreen() {
   // A locked vault fills only orders that BUY a stablecoin (the vault checks when the order fills):
   // selling the base for the quote passes, buying a non-stable base does not.
   const orderBuys = shownSide === 'buy' ? base : quoteAsset;
-  const intentGate = capability('placeIntentOrder', vaultGate, {buysStablecoin: orderBuys ? orderBuys.kind === 'stable' : undefined});
-  const lockedOrder = intentGate.allowed && (vaultGate.lockLevel === 1 || vaultGate.lockLevel === 2);
+  const vaultIntentGate = capability('placeIntentOrder', vaultGate, {buysStablecoin: orderBuys ? orderBuys.kind === 'stable' : undefined});
+  const intentGate: typeof vaultIntentGate = walletOn ? {allowed: true} : vaultIntentGate;
+  /**
+   * Every order type off: from 1.1.1 a daily loss limit of $0 refuses limit and TWAP orders as well
+   * as market trades (the vault authorises no off-chain order), so there is no other type to send
+   * the user to. The sheet then says trading is off under every tab, with the limit linked.
+   */
+  const tradingOff = allowanceMarketOff && !walletOn && !vaultIntentGate.allowed && vaultIntentGate.reason === 'market_trade_off';
+  const lockedOrder = !walletOn && intentGate.allowed && (vaultGate.lockLevel === 1 || vaultGate.lockLevel === 2);
   // The lock refuses this order: a market one, or one that does not buy a stablecoin.
-  const orderLocked = mode === 'Market' ? marketLocked : !intentGate.allowed;
+  const orderLocked = walletOn ? false : mode === 'Market' ? marketLocked : !intentGate.allowed;
 
   // The same checks onSubmit makes, so the button is disabled rather than erroring on tap.
+  /**
+   * How much worse than the market the route fills this order, as a fraction: the dollars that
+   * arrive against the dollars paid, both at the market price. Null without both prices.
+   *
+   * The guard flags a token AMM-liquid once, and depth moves. cbHYPE is flagged, but its depth is
+   * on Aerodrome, which the Universal Router cannot reach: Uniswap's one 1% pool gave 0.396 cbHYPE
+   * for $217 — about $28 of HYPE at $70. The route quotes such a pool faithfully, and the
+   * slippage floor is set off that quote, so nothing else stops the trade.
+   */
+  const marketImpact = useMemo(() => {
+    if (mode !== 'Market' || !mktQuote || mktQuoting) return null;
+    const pay = Number(amount) * (prices.get(spendSym) ?? NaN);
+    const got = Number(mktQuote.est) * (prices.get(recvSym) ?? NaN);
+    return isFinite(pay) && isFinite(got) && pay > 0 && got > 0 ? 1 - got / pay : null;
+  }, [mode, mktQuote, mktQuoting, amount, prices, spendSym, recvSym]);
+  // Well past what fees and an honest pool cost (cbZEC's $10k buy: ~1%), well short of a dust pool.
+  const thinLiquidity = marketImpact != null && marketImpact > MAX_MARKET_IMPACT;
+
   const canConfirm =
-    !!sheetSide && unlocked && !!owner && !!base && !!quoteAsset &&
+    !watching && !!sheetSide && unlocked && !!owner && !!base && !!quoteAsset &&
     Number(amount) > 0 &&
-    (mode === 'Market' ? !marketOff && !marketLocked : Number(price) > 0 && intentGate.allowed) &&
+    (mode === 'Market' ? !marketOff && !marketLocked && !thinLiquidity : Number(price) > 0 && intentGate.allowed) &&
     (mode !== 'TWAP' || Number(parts) >= 2) &&
     !overBalance;
 
@@ -1790,8 +2005,8 @@ export function TradeScreen() {
           : 0;
     // Through the same formatter the order rows use, not the raw field: what the user typed can be
     // "12.212123121", and a toast reporting the trade should read like the row the trade becomes.
-    const payLeg = `${fmtShort(Number(amt))} ${displaySymbol(spendSym)}`;
-    const recvLeg = `${fmtShort(toastRecv)} ${displaySymbol(recvSym)}`;
+    const payLeg = `${fmtNum(Number(amt))} ${displaySymbol(spendSym)}`;
+    const recvLeg = `${fmtNum(toastRecv)} ${displaySymbol(recvSym)}`;
     // Named, so a failure recorded in the catch below reads exactly as the toast did.
     const toastTitle =
       toastRecv > 0
@@ -1810,6 +2025,44 @@ export function TradeScreen() {
     // the button an open sheet looked like a tap that did nothing. The badge and the orders list
     // carry it from here, and a failure raises a toast.
     setSheetSide(null);
+    if (walletOn) {
+      try {
+        const wacct = await useWallet.getState().walletSigner();
+        const wallet = activeAccount(network).address;
+        const recv = paysBase ? quoteAsset : base;
+        if (!wallet || !spendAsset || !recv) return tx.done();
+        const sellToken = spendAsset.address as Address;
+        const buyToken = recv.address as Address;
+        const amountIn = parseUnits(amount as `${number}`, spendAsset.decimals);
+        const {walletMarketSell, walletLimitOrder} = require('@/wallet/trade') as typeof import('@/wallet/trade');
+        if (mode === 'Market') {
+          const {hash} = await walletMarketSell({account: wacct, network, wallet, sellToken, buyToken, amountIn, slippageBps: slippage});
+          tx.success(hash);
+        } else if (mode === 'Limit') {
+          const recvNum = Number(receiveInput) > 0 ? Number(receiveInput) : effPrice > 0 && Number(amount) > 0 ? (paysBase ? Number(amount) * effPrice : Number(amount) / effPrice) : 0;
+          if (!(recvNum > 0)) {
+            tx.done();
+            setErr(t('mobile.trade.enter_receive'));
+            setStatus('error');
+            return;
+          }
+          const buyAmount = parseUnits(recvNum.toFixed(Math.min(recv.decimals, 8)) as `${number}`, recv.decimals);
+          await walletLimitOrder({account: wacct, network, wallet, sellToken, buyToken, sellAmount: amountIn, buyAmount, validSeconds: validSec});
+          tx.success();
+        } else {
+          throw new Error(t('mobile.account.vault_only'));
+        }
+        setStatus('done');
+        refreshOrders();
+        for (const ms of [2000, 6000]) setTimeout(refreshOrders, ms);
+      } catch (e) {
+        const msg = String((e as Error)?.message ?? e);
+        tx.error(msg);
+        setErr(msg);
+        setStatus('error');
+      }
+      return;
+    }
     try {
       const acct = await getSigner();
       const vault = activeVaultAddress(network)!;
@@ -1901,14 +2154,21 @@ export function TradeScreen() {
       }
 
       if (mode === 'Market') {
-        if (withdrawCalls.length) {
-          const {setup, swap} = await buildMarketSell({network, vault, sellToken, buyToken, sellAmount: amount, slippageBps: slippage});
-          const {hash} = await relayVaultMulticall({account: acct, vault, network, calls: [...withdrawCalls, ...setup, swap], stableCoin: feeCoin, pinFee});
-          tx.success(hash);
-        } else {
-          // marketSell bundles any required allowlist setup ahead of the swap; exact-in, works both sides.
-          const {hash} = await marketSell({account: acct, vault, network, sellToken, buyToken, sellAmount: amount, slippageBps: slippage, stableCoin: feeCoin, pinFee});
-          tx.success(hash);
+        // Premium ticked over Confirm: bought in the same transaction, in front of the swap, so the
+        // swap already pays the premium fee.
+        premium.arm();
+        try {
+          if (withdrawCalls.length) {
+            const {setup, swap} = await buildMarketSell({network, vault, sellToken, buyToken, sellAmount: amount, slippageBps: slippage});
+            const {hash} = await relayVaultMulticall({account: acct, vault, network, calls: [...withdrawCalls, ...setup, swap], stableCoin: feeCoin, pinFee});
+            tx.success(hash);
+          } else {
+            // marketSell bundles any required allowlist setup ahead of the swap; exact-in, works both sides.
+            const {hash} = await marketSell({account: acct, vault, network, sellToken, buyToken, sellAmount: amount, slippageBps: slippage, stableCoin: feeCoin, pinFee});
+            tx.success(hash);
+          }
+        } finally {
+          premium.disarm();
         }
       } else {
         if (!placeIntent) throw new Error(t('mobile.trade.cow_unavailable'));
@@ -1946,6 +2206,11 @@ export function TradeScreen() {
 
         // Asked of the chain, not of a Set that empties on restart: an unlimited allowance is
         // already there after the first order, and approving it again costs a relay fee for nothing.
+        // Premium ticked over Confirm, on a CoW order: bought first, on its own, and waited for — the
+        // order is a signature CoW checks against the vault's premium when it is posted.
+        if (premium.buying && cowIntent && premium.coin) {
+          await buyPremiumAndWait({account: acct, vault, network, coin: premium.coin, upgradeVault: !premium.status?.supported});
+        }
         const needApprove = await needsRelayerApproval({vault, network, intentProtocol: orderIntent, token: payToken});
         await prepareIntent({account: acct, vault, network, intentProtocol: orderIntent, tokens: [payToken, buyToken], approveToken: needApprove ? payToken : undefined, stableCoin: feeCoin});
         // Minimum received (what the user wants), in the receive leg's units. Falls back to the
@@ -2022,6 +2287,21 @@ export function TradeScreen() {
 
   const onCancel = async (o: CowOrder) => {
     if (!owner || !quoteAsset) return;
+    if (walletOn) {
+      setCancelling(o.uid);
+      const tx = showTx(t('mobile.actions.cancel_intent'), network);
+      try {
+        const wacct = await useWallet.getState().walletSigner();
+        await (require('@/wallet/trade') as typeof import('@/wallet/trade')).walletCancelOrders({account: wacct, network, uids: [o.uid as `0x${string}`]});
+        tx.success();
+        markCancelled([o.uid]);
+      } catch (e) {
+        tx.error(String((e as Error)?.message ?? e));
+      } finally {
+        setCancelling(null);
+      }
+      return;
+    }
     if (!intent) return showToast('error', t('mobile.trade.cannot_cancel'), t('mobile.trade.cow_unavailable'));
     setCancelling(o.uid);
     const tx = showTx(t('mobile.actions.cancel_intent'), network);
@@ -2038,6 +2318,21 @@ export function TradeScreen() {
 
   const onCancelAll = async (uids: string[]) => {
     if (!owner || !quoteAsset || uids.length === 0) return;
+    if (walletOn) {
+      setCancellingAll(true);
+      const tx = showTx(t('mobile.actions.cancel_intents', {count: uids.length}), network);
+      try {
+        const wacct = await useWallet.getState().walletSigner();
+        await (require('@/wallet/trade') as typeof import('@/wallet/trade')).walletCancelOrders({account: wacct, network, uids: uids as `0x${string}`[]});
+        tx.success();
+        markCancelled(uids);
+      } catch (e) {
+        tx.error(String((e as Error)?.message ?? e));
+      } finally {
+        setCancellingAll(false);
+      }
+      return;
+    }
     if (!intent) return showToast('error', t('mobile.trade.cannot_cancel'), t('mobile.trade.cow_unavailable'));
     setCancellingAll(true);
     const tx = showTx(t('mobile.actions.cancel_intents', {count: uids.length}), network);
@@ -2402,8 +2697,8 @@ export function TradeScreen() {
   const marketOk = marketable && !marketOff;
   // Limit goes to the intent adapter a new order may be placed on, CoW or (on an older vault, while
   // the guard still runs it) UniswapX; TWAP is a CoW order, offered only with CoW.
-  const intentable = !!placeIntent;
-  const twapable = !!cowIntent;
+  const intentable = walletOn ? cowSupported(network) : !!placeIntent;
+  const twapable = !walletOn && !!cowIntent;
   // Until the catalog has served guard categories, "not marketable" means "not known yet" — demoting
   // the default Market mode to Limit then would stick after the answer turned out to be yes.
   const ammKnown = ammLiquidKnown(network);
@@ -2421,9 +2716,9 @@ export function TradeScreen() {
   }, [marketable, intentable, twapable, mode, ammKnown]);
   // Off when the read lands (the sheet may already be open on Market): over to Limit.
   useEffect(() => {
-    if (marketOff && intentable && mode === 'Market') setMode('Limit');
+    if (marketOff && intentable && !tradingOff && mode === 'Market') setMode('Limit');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [marketOff, intentable]);
+  }, [marketOff, intentable, tradingOff]);
   // Market spends the vault balance and tops up from the positions by itself, so a named source has
   // no meaning there.
   useEffect(() => {
@@ -2470,7 +2765,7 @@ export function TradeScreen() {
             },
           },
         ])
-      : Alert.alert(t('mobile.trade.market_off_title'), t('mobile.trade.market_off'), [
+      : Alert.alert(t(tradingOff ? 'mobile.trade.trading_off_title' : 'mobile.trade.market_off_title'), t(tradingOff ? 'mobile.trade.trading_off' : 'mobile.trade.market_off'), [
       {text: t('common.cancel'), style: 'cancel'},
       {
         text: t('mobile.vault.market_trade_loss_allowance'),
@@ -2484,6 +2779,25 @@ export function TradeScreen() {
     marketable && marketOff
       ? explainMarketOff()
       : Alert.alert(t('mobile.trade.not_tradable_title'), t('mobile.trade.not_tradable', {token: displaySymbol(baseSym)}));
+
+  // "Trading is off: your Daily loss limit in Risk settings is $0", the limit's name in blue and a
+  // link to its own page, as the Bridge page says it.
+  const goLossLimit = () => {
+    setSheetSide(null);
+    nav.navigate('VaultRiskValue', {field: 'marketTradeDailyLossAllowance'});
+  };
+  const tradingOffLine = () => {
+    const [before, after = ''] = t('mobile.trade.trading_off_line', {limit: '\u0000'}).split('\u0000');
+    return (
+      <Text style={styles.marketOff}>
+        {before}
+        <Text style={styles.link} onPress={goLossLimit} suppressHighlighting>
+          {t('mobile.vault.market_trade_loss_allowance')}
+        </Text>
+        {after}
+      </Text>
+    );
+  };
 
   const pickMode = (next: Mode) => {
     if (next === mode) return;
@@ -2682,7 +2996,7 @@ export function TradeScreen() {
             </Pressable>
           ) : null}
           <Pressable style={styles.sourcePill} onPress={() => setPicker('source')}>
-            <TokenIcon symbol={spendSym} size={20} />
+            {bigText ? null : <TokenIcon symbol={spendSym} size={20} />}
             <Text style={styles.fieldSym}>{displaySymbol(spendSym)}</Text>
             {spendSource !== 'free' ? (
               <Text style={styles.sourceTag}>{spendSource === 'yield' ? t('vault.yielding') : t('vault.lending')}</Text>
@@ -2722,7 +3036,7 @@ export function TradeScreen() {
           onChangeText={applyReceive}
           {...receiveCaret}
         />
-        <TokenIcon symbol={recvSym} size={20} />
+        {bigText ? null : <TokenIcon symbol={recvSym} size={20} />}
         <Text style={styles.fieldSym}>{displaySymbol(recvSym)}</Text>
       </View>
     </View>
@@ -2853,7 +3167,20 @@ export function TradeScreen() {
             onSelect={(key) => {
               const bps = Number(key);
               setSlippageBps(bps);
-              setSlippage(bps);
+            }}
+            onClose={() => setPicker(null)}
+          />
+          {/* The validity's presets at the accessibility sizes, where the chips do not fit. */}
+          <PickerSheet
+            visible={picker === 'valid'}
+            title={mode === 'TWAP' ? t('mobile.trade.over') : t('vault.valid_for')}
+            items={VALID_PRESETS.map((v) => ({key: String(v.s), label: `${v.n}${t(v.unit)}`}))}
+            selected={validDays === '' ? String(validSec) : undefined}
+            onSelect={(key) => {
+              const sec = Number(key);
+              lastPreset.current = sec;
+              setValidSec(sec);
+              setValidDays('');
             }}
             onClose={() => setPicker(null)}
           />
@@ -2958,7 +3285,7 @@ export function TradeScreen() {
             });
             return line ? whenText(line, t, language) : undefined;
           })()}
-          leg={{amount: fmtShort(finished ? settledAmt : perPart * g.total), symbol: legM.symbol}}
+          leg={{amount: fmtNum(finished ? settledAmt : perPart * g.total), symbol: legM.symbol}}
           /* The average of the slots that filled, which is the whole point of a TWAP and the
              one figure its row never carried. */
           price={fmtPrice(finished && settledAmt > 0 ? settledQuote / settledAmt : twapPx)}
@@ -2979,7 +3306,7 @@ export function TradeScreen() {
               // `partDuration` after the last — so the time is arithmetic, not a lookup.
               const due = g.schedule.startTime + i * g.schedule.partDuration;
               return {
-                label: `${fmtShort(perPart)} ${displaySymbol(legM.symbol)}${atPrice(twapPx)}`,
+                label: `${fmtNum(perPart)} ${displaySymbol(legM.symbol)}${atPrice(twapPx)}`,
                 state: fmtDue(due),
                 pending: true,
               };
@@ -3010,7 +3337,7 @@ export function TradeScreen() {
             );
             return {
               // Filled: what it went at. Posted and waiting: what it is waiting for.
-              label: `${fmtShort(done ? got : sized)} ${displaySymbol(legM.symbol)}${atPrice(done ? px : twapPx)}`,
+              label: `${fmtNum(done ? got : sized)} ${displaySymbol(legM.symbol)}${atPrice(done ? px : twapPx)}`,
               state: t(statusPill(ps).key),
             };
           })}
@@ -3027,9 +3354,9 @@ export function TradeScreen() {
                         run: () => onCancelTwap(g),
                       })
                 }
-                disabled={cancellingTwap === g.appData}
+                disabled={watching || cancellingTwap === g.appData}
                 hitSlop={8}>
-                <Text style={[styles.cancelInline, !cancelGate.allowed && styles.cancelOff]}>
+                <Text style={[styles.cancelInline, (watching || !cancelGate.allowed) && styles.cancelOff]}>
                   {cancellingTwap === g.appData ? t('mobile.trade.cancelling') : t('vault.cancel')}
                 </Text>
               </Pressable>
@@ -3060,7 +3387,9 @@ export function TradeScreen() {
       const isBuy = buysBase(o.sellToken, o.buyToken);
       // Price stated in the quote leg.
       const px0 = isBuy ? sellNum / buyNum : buyNum / sellNum;
-      const px = px0 / (o.kind === 'buy' ? 1 + PARTNER_FEE : 1 - PARTNER_FEE);
+      // A premium vault's order carries half the fee, in its own appData.
+      const orderFee = o.appData && PREMIUM_LIMIT_APP_DATA_HASHES.has(o.appData.toLowerCase()) ? PARTNER_FEE / 2 : PARTNER_FEE;
+      const px = px0 / (o.kind === 'buy' ? 1 + orderFee : 1 - orderFee);
       /**
        * An OPEN row starts expanded; everything else starts shut.
        *
@@ -3100,7 +3429,7 @@ export function TradeScreen() {
              a bare "Buy" looked like a different, nameless thing rather than the limit
              order it is. */
           badge={words(t(isTwap ? 'vault.twap' : 'vault.limit'), sideWord(isBuy))}
-          leg={{amount: fmtShort(isBuy ? buyNum : sellNum), symbol: isBuy ? buySym : sellSym}}
+          leg={{amount: fmtNum(isBuy ? buyNum : sellNum), symbol: isBuy ? buySym : sellSym}}
           price={fmtPrice(avgPx)}
           /* Only a sell can come out of a position, and only the leg on screen can say
              so — on a buy the paying leg is not shown at all. */
@@ -3138,9 +3467,9 @@ export function TradeScreen() {
                     run: () => onCancel(o),
                   });
                 }}
-                disabled={cancelling === o.uid}
+                disabled={watching || cancelling === o.uid}
                 hitSlop={8}>
-                <Text style={[styles.cancelInline, !cancelGate.allowed && styles.cancelOff]}>{cancelling === o.uid ? t('mobile.trade.cancelling') : t('common.cancel')}</Text>
+                <Text style={[styles.cancelInline, (watching || !cancelGate.allowed) && styles.cancelOff]}>{cancelling === o.uid ? t('mobile.trade.cancelling') : t('common.cancel')}</Text>
               </Pressable>
             ) : null
           }
@@ -3157,8 +3486,8 @@ export function TradeScreen() {
            */
           lines={[
             isBuy
-              ? [t('vault.pay'), {amount: fmtShort(sellNum), symbol: sellSym}]
-              : [t('vault.receive'), {amount: fmtShort(buyNum), symbol: buySym}],
+              ? [t('vault.pay'), {amount: fmtNum(sellNum), symbol: sellSym}]
+              : [t('vault.receive'), {amount: fmtNum(buyNum), symbol: buySym}],
 
           ]}
           expanded={isExp}
@@ -3176,7 +3505,7 @@ export function TradeScreen() {
           key={m.txHash}
           badge={words(t('vault.market'), sideWord(isBuy))}
           leg={{
-            amount: fmtShort(isBuy ? m.bought.amount : m.sold.amount),
+            amount: fmtNum(isBuy ? m.bought.amount : m.sold.amount),
             symbol: isBuy ? m.bought.symbol : m.sold.symbol,
           }}
           price={fmtPrice(px)}
@@ -3187,8 +3516,8 @@ export function TradeScreen() {
           /* The OTHER leg, only: the head states the one the swap was for. */
           lines={[
             isBuy
-              ? [t('mobile.trade.paid'), {amount: fmtShort(m.sold.amount), symbol: m.sold.symbol}]
-              : [t('vault.received'), {amount: fmtShort(m.bought.amount), symbol: m.bought.symbol}],
+              ? [t('mobile.trade.paid'), {amount: fmtNum(m.sold.amount), symbol: m.sold.symbol}]
+              : [t('vault.received'), {amount: fmtNum(m.bought.amount), symbol: m.bought.symbol}],
           ]}
           /* A swap has one ending and it already happened. */
           outcome={{label: t('vault.fulfilled'), tone: 'green'}}
@@ -3210,7 +3539,7 @@ export function TradeScreen() {
         <OrderRow
           key={key}
           badge={words(t('vault.market'), sideWord(tr!.buy))}
-          leg={{amount: fmtShort(leg.amount), symbol: leg.symbol}}
+          leg={{amount: fmtNum(leg.amount), symbol: leg.symbol}}
           /* The price it was ASKED at — it never got one of its own. */
           price={
             tr!.sold.amount > 0 && tr!.bought.amount > 0
@@ -3221,8 +3550,8 @@ export function TradeScreen() {
           /** Pay / Receive, and why it did not happen. */
           lines={[
             tr!.buy
-              ? [t('vault.pay'), {amount: fmtShort(tr!.sold.amount), symbol: tr!.sold.symbol}]
-              : [t('vault.receive'), {amount: fmtShort(tr!.bought.amount), symbol: tr!.bought.symbol}],
+              ? [t('vault.pay'), {amount: fmtNum(tr!.sold.amount), symbol: tr!.sold.symbol}]
+              : [t('vault.receive'), {amount: fmtNum(tr!.bought.amount), symbol: tr!.bought.symbol}],
             /* Why, where the relayer said why — the only account of a refusal, since
                nothing was sent and there is no receipt to read. */
             ...(a.reason ? [[t('vault.status'), a.reason] as [string, string]] : []),
@@ -3280,12 +3609,19 @@ export function TradeScreen() {
           // pushed pair screen there is no tab bar (tabBarHeight 0) but the bar still floats above the
           // home indicator, so keying the padding to tabBarHeight left the last rows under the bar and
           // the scroll-hide misjudging the content height.
-          {paddingTop: 8, paddingBottom: barBottom + 16 + (isPair ? BAR_HEIGHT : 0)},
+          // The automatic inset below already leaves the home indicator's room.
+          {paddingTop: 8, paddingBottom: barBottom - (isPushedPair && Platform.OS === 'ios' ? insets.bottom : 0) + 16 + (isPair ? BAR_HEIGHT : 0)},
         ]}
-        contentInset={{top: headerHeight}}
-        contentOffset={{x: 0, y: -headerHeight}}
-        scrollIndicatorInsets={{top: headerHeight}}
-        automaticallyAdjustContentInsets={false}
+        // The pushed pair page leaves the header's room to iOS, as every pushed page does: the height
+        // known here is a guess for the first moments, and the page moved when the real one came.
+        {...(isPushedPair
+          ? {contentInsetAdjustmentBehavior: 'automatic' as const}
+          : {
+              contentInset: {top: headerHeight},
+              contentOffset: {x: 0, y: -headerHeight},
+              scrollIndicatorInsets: {top: headerHeight},
+              automaticallyAdjustContentInsets: false,
+            })}
         refreshControl={<RefreshControl refreshing={pulled} onRefresh={onPull} tintColor={c.text} colors={[c.accent]} />}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
@@ -3407,12 +3743,12 @@ export function TradeScreen() {
             title={
               <View style={styles.pair}>
                 <Pressable style={styles.pairPart} onPress={pickBase}>
-                  <TokenIcon symbol={baseSym} size={22} />
+                  {bigText ? null : <TokenIcon symbol={baseSym} size={22} />}
                   <Text style={styles.pairText}>{displaySymbol(baseSym)}</Text>
                 </Pressable>
                 <Text style={styles.pairSlash}>/</Text>
                 <Pressable style={styles.pairPart} onPress={pickQuote}>
-                  <TokenIcon symbol={quoteSym} size={22} />
+                  {bigText ? null : <TokenIcon symbol={quoteSym} size={22} />}
                   <Text style={styles.pairText}>{displaySymbol(quoteSym)}</Text>
                 </Pressable>
               </View>
@@ -3492,9 +3828,9 @@ export function TradeScreen() {
                   run: () => onCancelAll(openUids),
                 })
               }
-              disabled={cancellingAll}
+              disabled={watching || cancellingAll}
               hitSlop={6}>
-              <Text style={styles.cancelAllText}>{cancellingAll ? t('mobile.trade.cancelling_all') : `${t('vault.cancel_all')} (${openUids.length})`}</Text>
+              <Text style={[styles.cancelAllText, watching && styles.cancelOff]}>{cancellingAll ? t('mobile.trade.cancelling_all') : `${t('vault.cancel_all')} (${openUids.length})`}</Text>
             </Pressable>
           ) : null}
 
@@ -3590,10 +3926,10 @@ export function TradeScreen() {
         // BAR_HEIGHT / BAR_SLIDE / the content padding stay consistent (the bar grows down by
         // exactly the gap it used to float above). When hidden it slides its full height clear.
         style={[styles.bar, {bottom: 0, paddingBottom: 18 + barBottom, transform: [{translateY: barY}]}]}>
-        <Pressable style={[styles.barBtn, {backgroundColor: c.buy}, untradable && styles.dim]} onPress={() => (untradable ? explainUntradable() : openSheet('buy'))}>
+        <Pressable style={[styles.barBtn, {backgroundColor: c.buy}, (untradable || watching) && styles.dim]} disabled={watching} onPress={() => (untradable ? explainUntradable() : openSheet('buy'))}>
           <Text style={styles.barText}>{t('vault.buy')}</Text>
         </Pressable>
-        <Pressable style={[styles.barBtn, {backgroundColor: c.sell}, untradable && styles.dim]} onPress={() => (untradable ? explainUntradable() : openSheet('sell'))}>
+        <Pressable style={[styles.barBtn, {backgroundColor: c.sell}, (untradable || watching) && styles.dim]} disabled={watching} onPress={() => (untradable ? explainUntradable() : openSheet('sell'))}>
           <Text style={styles.barText}>{t('vault.sell')}</Text>
         </Pressable>
       </Animated.View>
@@ -3615,7 +3951,7 @@ export function TradeScreen() {
               {MODES.map((m) => (
                 <Pressable
                   key={m.key}
-                  style={[styles.segBtn, m.key === 'Market' && marketOff && styles.dim]}
+                  style={[styles.segBtn, ((m.key === 'Market' && marketOff) || tradingOff) && styles.dim]}
                   onPress={() => pickMode(m.key)}>
                   <Text style={[styles.segText, mode === m.key && styles.segTextOn]}>{m.label}</Text>
                 </Pressable>
@@ -3630,8 +3966,11 @@ export function TradeScreen() {
                 </View>
               ) : null}
             </View>
-            {/* Off by the owner's $0 allowance. A lock says so on the confirm button instead. */}
-            {mode === 'Market' && marketOff && !marketLocked ? (
+            {/* Off by the owner's $0 allowance. A lock says so on the confirm button instead. With
+                every order type off (1.1.1 on), the same line stands under every tab. */}
+            {tradingOff && !marketLocked ? (
+              tradingOffLine()
+            ) : mode === 'Market' && marketOff && !marketLocked ? (
               <Pressable onPress={explainMarketOff} hitSlop={6}>
                 <Text style={styles.marketOff}>{t('mobile.trade.market_off_line')}</Text>
               </Pressable>
@@ -3722,10 +4061,45 @@ export function TradeScreen() {
                 ) : null}
               </View>
             ) : null}
+            {mode === 'Market' && thinLiquidity ? (
+              <Text style={styles.err}>{t('mobile.trade.thin_liquidity', {pct: Math.round(marketImpact! * 100)})}</Text>
+            ) : null}
 
             {/* Validity: the usual answers as chips, and a field for anything else. A preset is one
                 tap where it fits, and 45 days was previously unreachable without picking 30. */}
             {mode !== 'Market' ? (
+              bigText ? (
+                // The accessibility sizes: four chips and a field do not fit one row, so the presets
+                // are a dropdown, and the field for any number of days stays beside it.
+                <View style={[styles.validRow, styles.validRowBig]}>
+                  <Text style={styles.fieldLabel}>{mode === 'TWAP' ? t('mobile.trade.over') : t('vault.valid_for')}</Text>
+                  <View style={styles.validChips}>
+                    <Pressable
+                      style={[styles.vchip, styles.vdrop, validDays === '' && styles.vchipOn]}
+                      onPress={() => setPicker('valid')}
+                      accessibilityRole="button"
+                      accessibilityLabel={mode === 'TWAP' ? t('mobile.trade.over') : t('vault.valid_for')}>
+                      <Text style={[styles.vchipText, validDays === '' && styles.vchipTextOn]}>
+                        {`${(VALID_PRESETS.find((v) => v.s === (validDays === '' ? validSec : lastPreset.current)) ?? VALID_PRESETS[0]).n}${t(DAY)}`}
+                      </Text>
+                      <Text style={styles.vdropMark}>▾</Text>
+                    </Pressable>
+                  <View style={[styles.vdays, validDays !== '' && styles.vdaysOn]}>
+                    <TextInput
+                      style={styles.vdaysInput}
+                      keyboardType="number-pad"
+                      placeholder="0"
+                      placeholderTextColor={c.subtext}
+                      value={validDays}
+                      onChangeText={onValidDays}
+                      onBlur={onValidDaysBlur}
+                      maxLength={3}
+                    />
+                    <Text style={[styles.vchipText, validDays !== '' && styles.vchipTextOn]}>{t(DAY)}</Text>
+                  </View>
+                  </View>
+                </View>
+              ) : (
               <View style={styles.validRow}>
                 <Text style={styles.fieldLabel}>{mode === 'TWAP' ? t('mobile.trade.over') : t('vault.valid_for')}</Text>
                 <View style={styles.validChips}>
@@ -3758,6 +4132,7 @@ export function TradeScreen() {
                   </View>
                 </View>
               </View>
+              )
             ) : null}
 
             {status === 'error' && err ? <Text style={styles.err} selectable>{err}</Text> : null}
@@ -3769,19 +4144,26 @@ export function TradeScreen() {
             {(() => {
               const quoteNotional =
                 (shownSide === 'buy' ? Number(amount) : Number(receiveInput)) || 0;
-              const fee = quoteNotional * PARTNER_FEE;
+              const fee = quoteNotional * (premium.halved ? PARTNER_FEE / 2 : PARTNER_FEE);
               return (
-                <View style={[styles.quoteLine, styles.feeLine]}>
-                  <Text style={styles.quoteLabel}>
-                    {t('mobile.trade.bitty_fee')}{' '}
-                    <Text style={styles.quoteValue}>{(PARTNER_FEE * 100).toFixed(1)}%</Text>
-                  </Text>
-                  {fee > 0 ? (
-                    <Text style={styles.quoteValue}>
-                      {fmtFee(fee)} {displaySymbol(quoteSym)}
-                    </Text>
-                  ) : null}
-                </View>
+                <>
+                  <View style={[styles.quoteLine, styles.feeLine]}>
+                    {/* The fee, then the crown that buys premium with this trade (or the crown in place of
+                        the label, once premium is on). */}
+                    <View style={styles.feeLead}>
+                      <Text style={styles.quoteLabel}>
+                        {premium.crown ? <PremiumIcon /> : t('mobile.trade.bitty_fee')}{' '}
+                        <FeeRate style={styles.quoteValue} full={`${(PARTNER_FEE * 100).toFixed(1)}%`} half={`${((PARTNER_FEE / 2) * 100).toFixed(1)}%`} halved={premium.halved} />
+                      </Text>
+                      {premiumApplies ? premiumCheck.element : null}
+                    </View>
+                    {fee > 0 ? (
+                      <Text style={styles.quoteValue}>
+                        {fmtFee(fee)} {displaySymbol(quoteSym)}
+                      </Text>
+                    ) : null}
+                  </View>
+                </>
               );
             })()}
 
@@ -3791,11 +4173,13 @@ export function TradeScreen() {
               color={shownSide === 'buy' ? c.buy : c.sell}
               style={styles.submit}
               gas={feeGas}
-              fee={feeApplies}
-              free={feeFree}
+              // The wallet pays its own gas: no relay fee to quote (a limit order is a signature).
+              fee={walletOn ? mode === 'Market' && walletFeeUsd != null : feeApplies}
+              networkFeeUsd={walletOn && walletFeeUsd != null ? walletFeeUsd : undefined}
+              free={walletOn ? mode !== 'Market' : feeFree}
               locked={orderLocked}
             />
-            {mode !== 'Market' && !orderLocked ? <GateHint gate={intentGate} /> : null}
+            {mode !== 'Market' && !orderLocked && !tradingOff ? <GateHint gate={intentGate} /> : null}
             {mode === 'Market' && marketLocked && !marketOff ? <GateHint gate={marketGate} /> : null}
             {mode !== 'Market' && lockedOrder ? (
               <Text style={styles.marketOff}>{t('mobile.vault.lock_order_no_cancel')}</Text>
@@ -3813,10 +4197,10 @@ export function TradeScreen() {
         {infoGroup && infoFacts ? (
           <OrderDetailLines
             lines={[
-              [t('vault.pay'), {amount: fmtShort(infoFacts.partSell * infoGroup.total), symbol: infoFacts.sellM.symbol}],
-              [t('vault.receive'), {amount: fmtShort(infoFacts.partBuy * infoGroup.total), symbol: infoFacts.buyM.symbol}],
+              [t('vault.pay'), {amount: fmtNum(infoFacts.partSell * infoGroup.total), symbol: infoFacts.sellM.symbol}],
+              [t('vault.receive'), {amount: fmtNum(infoFacts.partBuy * infoGroup.total), symbol: infoFacts.buyM.symbol}],
               // What one slot buys, so the fraction on the row has a size attached to it.
-              [t('mobile.trade.per_part'), {amount: fmtShort(infoFacts.partSell), symbol: infoFacts.sellM.symbol}],
+              [t('mobile.trade.per_part'), {amount: fmtNum(infoFacts.partSell), symbol: infoFacts.sellM.symbol}],
               [
                 t('mobile.trade.parts_history'),
                 t('mobile.trade.parts_posted', {posted: infoGroup.parts.length, total: infoGroup.total}),
@@ -3836,7 +4220,7 @@ export function TradeScreen() {
 const makeStyles = (c: Colors) => StyleSheet.create({
   container: {flex: 1, backgroundColor: c.bg},
   // paddingBottom is set inline from the tab bar's height; see the ScrollView.
-  body: {flexGrow: 1, padding: 16, gap: 14},
+  body: {flexGrow: 1, padding: 16, gap: 20},
   /**
    * Inset to the cards' own content, not to the page.
    *
@@ -3946,6 +4330,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   segText: {color: c.subtext, fontSize: 15, fontWeight: '600'},
   segTextOn: {color: c.text, fontWeight: '700'},
   marketOff: {color: c.warning, fontSize: 13, lineHeight: 19},
+  link: {color: c.accent, fontWeight: '600'},
   // web-style inline field: left label + right value + token adornment
   field: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: c.input, borderRadius: 12, paddingHorizontal: 14, height: 52},
   fieldLabel: {color: c.subtext, fontSize: 12, fontWeight: '600'},
@@ -3969,6 +4354,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   quoteLine: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10},
   // The Bitty-fee line sits just above the confirm button; a little breathing room on each side.
   feeLine: {paddingHorizontal: 4, marginTop: 2, marginBottom: 2},
+  feeLead: {flexDirection: 'row', alignItems: 'center', flexShrink: 1},
   // A line whose value sits with its label rather than in the right-hand column.
   quoteLineTight: {justifyContent: 'flex-start'},
   quoteLabel: {color: c.subtext, fontSize: 13},
@@ -3981,6 +4367,10 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   vdaysOn: {backgroundColor: c.accentSoft},
   vdaysInput: {minWidth: 26, textAlign: 'right', color: c.text, fontSize: 13, fontWeight: '600', padding: 0},
   vchip: {paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8},
+  // At the accessibility sizes the row grows with its text, and wraps before it clips.
+  validRowBig: {height: undefined, minHeight: 52, paddingVertical: 6, flexWrap: 'wrap', gap: 6},
+  vdrop: {flexDirection: 'row', alignItems: 'center', gap: 4},
+  vdropMark: {color: c.subtext, fontSize: 13},
   vchipOn: {backgroundColor: c.buttonSecondary},
   vchipText: {color: c.subtext, fontSize: 13, fontWeight: '600'},
   vchipTextOn: {color: c.text},

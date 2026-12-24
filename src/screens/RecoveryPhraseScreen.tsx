@@ -1,10 +1,18 @@
-import React, {useEffect, useMemo, useState} from 'react';
-import {Alert, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import React, {useEffect, useLayoutEffect, useMemo, useState} from 'react';
+import {Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
+import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import type {RootStackParamList} from '@/App';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
 import Svg, {Path, Rect} from 'react-native-svg';
-import {SettingsGroup} from '@/components/SettingsRow';
-import {revealMnemonic} from '@/wallet/keyring';
+import {EditButton} from '@/components/EditButton';
+import {Button} from '@/components/Button';
+import {SettingsGroup, makeSettingsStyles} from '@/components/SettingsRow';
+import {listPhrases, MAIN_PHRASE, phraseLabel, renamePhrase, revealMnemonic} from '@/wallet/keyring';
+import {useWallet} from '@/wallet/store';
+import {phraseOf, useVaults} from '@/core/vault-store';
+import {showToast} from '@/components/Toast';
 import {useRevealGuard} from '@/core/device-security';
 import {backupChoices, isPhraseVerified, markPhraseVerified} from '@/wallet/phrase-backup';
 
@@ -85,14 +93,24 @@ function TipIcon({name, color}: {name: Tip; color: string}) {
  *
  * Above it all, how to keep the words safe — paper, no cameras, nobody watching, never typed in,
  * and that Bitty never asks.
+ *
+ * One phrase of those on the phone (`phrase` in the route, the main one when absent), titled with
+ * its name. It can be renamed (the header's pencil), or deleted, last on the page: after Face ID, and a warning that its
+ * vaults leave the phone with it and only the words bring them back.
  */
 export function RecoveryPhraseScreen() {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const c = useColors();
+  const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const id = useRoute<RouteProp<RootStackParamList, 'VaultRecoveryPhrase'>>().params?.phrase ?? MAIN_PHRASE;
+  const removePhrase = useWallet((s) => s.removePhrase);
+  const vaultCount = useVaults((s) => s.vaults.filter((v) => !v.imported && phraseOf(v) === id).length);
+  const [info, setInfo] = useState(() => listPhrases().find((p) => p.id === id));
+  const title = info ? phraseLabel(info, (n) => t('mobile.phrases.phrase_n', {n})) : t('mobile.settings.recovery_phrase');
   const [phrase, setPhrase] = useState<string | null>(null);
   const reveal = useRevealGuard();
-  const [verified, setVerified] = useState(() => isPhraseVerified());
+  const [verified, setVerified] = useState(() => isPhraseVerified(id));
   // Positions being asked for, or null while the words show (or nothing does).
   const [ask, setAsk] = useState<number[] | null>(null);
   const [answers, setAnswers] = useState<Record<number, string>>({});
@@ -110,7 +128,7 @@ export function RecoveryPhraseScreen() {
   const onVerify = () => {
     if (!ask) return;
     if (ask.every((p) => answers[p] === words[p - 1])) {
-      markPhraseVerified();
+      markPhraseVerified(id);
       setVerified(true);
       setAsk(null);
       setPhrase(null);
@@ -126,11 +144,64 @@ export function RecoveryPhraseScreen() {
 
   const onReveal = async () => {
     try {
-      const m = await revealMnemonic();
+      const m = await revealMnemonic(id);
       if (m) setPhrase(m);
     } catch {
       // cancelled biometric prompt
     }
+  };
+
+  /** The name is this phone's, like a vault's; saved empty, it goes back to "Recovery phrase {n}". */
+  const onRename = () =>
+    Alert.prompt(
+      t('mobile.phrases.rename'),
+      undefined,
+      [
+        {text: t('common.cancel'), style: 'cancel'},
+        {
+          text: t('vault.save'),
+          onPress: (name?: string) => {
+            renamePhrase(id, name ?? '');
+            setInfo(listPhrases().find((p) => p.id === id));
+          },
+        },
+      ],
+      'plain-text',
+      info?.name ?? '',
+    );
+
+  useLayoutEffect(() => {
+    // The rename dialog is iOS's own; Android has none.
+    nav.setOptions({title, headerRight: Platform.OS === 'ios' ? () => <EditButton onPress={onRename} label={t('mobile.phrases.rename')} /> : undefined});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nav, title, info]);
+
+  /**
+   * Delete, after a warning and Face ID — whoever holds an unlocked phone should not be able to
+   * throw a phrase away. The last phrase takes the wallet with it, and the app starts over.
+   */
+  const onDelete = () => {
+    // Nothing else on the phone holds a vault: the wallet goes with it.
+    const last = !useVaults.getState().vaults.some((v) => !v.watch && (v.imported || phraseOf(v) !== id));
+    Alert.alert(
+      t('mobile.phrases.delete_title', {name: title}),
+      last ? t('mobile.phrases.delete_last_body') : t('mobile.phrases.delete_body', {count: vaultCount}),
+      [
+        {text: t('common.cancel'), style: 'cancel'},
+        {
+          text: t('mobile.phrases.delete_confirm'),
+          style: 'destructive',
+          onPress: async () => {
+            const words = await revealMnemonic(id).catch(() => null);
+            if (!words) return;
+            setPhrase(null);
+            await removePhrase(id);
+            showToast('success', t('mobile.phrases.deleted'));
+            if (!last) nav.goBack();
+          },
+        },
+      ],
+    );
   };
   useEffect(() => {
     if (reveal.screenshotCount > 0 && phrase) {
@@ -213,26 +284,23 @@ export function RecoveryPhraseScreen() {
           ) : null}
           <View style={styles.btns}>
             {phrase ? (
-              <Pressable style={styles.btn} onPress={hide}>
-                <Text style={styles.btnText}>{t('mobile.settings.hide')}</Text>
-              </Pressable>
+              <Button title={t('mobile.settings.hide')} variant="secondary" style={styles.btn} onPress={hide} />
             ) : null}
             {phrase && !reveal.captured ? (
               ask ? (
-                <Pressable
-                  style={[styles.btn, styles.btnPrimary, ask.some((p) => !answers[p]) && styles.btnOff]}
-                  disabled={ask.some((p) => !answers[p])}
-                  onPress={onVerify}>
-                  <Text style={[styles.btnText, styles.btnPrimaryText]}>{t('mobile.settings.phrase_verify')}</Text>
-                </Pressable>
+                <Button title={t('mobile.settings.phrase_verify')} style={styles.btn} disabled={ask.some((p) => !answers[p])} onPress={onVerify} />
               ) : (
-                <Pressable style={[styles.btn, styles.btnPrimary]} onPress={startVerify}>
-                  <Text style={[styles.btnText, styles.btnPrimaryText]}>{t('mobile.payments.onboarding_verify_phrase')}</Text>
-                </Pressable>
+                <Button title={t('mobile.settings.phrase_verify')} style={styles.btn} onPress={startVerify} />
               )
             ) : null}
           </View>
         </View>
+      </SettingsGroup>
+
+      <SettingsGroup>
+        <Pressable style={({pressed}) => [styles.deleteBtn, pressed && styles.btnOff]} onPress={onDelete} accessibilityRole="button">
+          <Text style={styles.deleteText}>{t('mobile.phrases.delete')}</Text>
+        </Pressable>
       </SettingsGroup>
     </ScrollView>
   );
@@ -240,6 +308,9 @@ export function RecoveryPhraseScreen() {
 
 const makeStyles = (c: Colors) =>
   StyleSheet.create({
+    ...makeSettingsStyles(c),
+    deleteBtn: {minHeight: 64, paddingVertical: 18, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center'},
+    deleteText: {color: c.danger, fontSize: 17, fontWeight: '600', textAlign: 'center'},
     container: {flex: 1, backgroundColor: c.bg},
     body: {flexGrow: 1, padding: 16, gap: 20},
     box: {padding: 16, gap: 12},
@@ -247,19 +318,16 @@ const makeStyles = (c: Colors) =>
     tip: {flexDirection: 'row', alignItems: 'flex-start', gap: 12},
     tipText: {flex: 1, color: c.text, fontSize: 14, lineHeight: 20},
     tipWarn: {color: c.danger, fontWeight: '600'},
-    revealBtn: {height: 48, borderRadius: 24, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center'},
+    revealBtn: {minHeight: 48, paddingVertical: 8, borderRadius: 24, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center'},
     revealText: {color: c.onAccent, fontSize: 15, fontWeight: '700'},
-    btn: {backgroundColor: c.bg, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 14, borderWidth: 1, borderColor: c.border, alignSelf: 'flex-start'},
-    btnText: {color: c.text, fontSize: 13, fontWeight: '600'},
+    btn: {flex: 1},
     grid: {flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between'},
     word: {width: '47%', flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.bg, borderRadius: 10, paddingVertical: 10, paddingHorizontal: 12},
     wordIdx: {color: c.subtext, fontSize: 12, width: 18},
     wordText: {color: c.text, fontSize: 14, fontWeight: '600'},
     warn: {color: c.danger, fontSize: 12, lineHeight: 17},
     ok: {color: c.success, fontSize: 14, fontWeight: '600'},
-    btns: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
-    btnPrimary: {backgroundColor: c.accent, borderColor: c.accent},
-    btnPrimaryText: {color: c.onAccent},
+    btns: {flexDirection: 'row', gap: 12},
     btnOff: {opacity: 0.5},
     p: {color: c.subtext, fontSize: 14, lineHeight: 20},
     questions: {gap: 16},

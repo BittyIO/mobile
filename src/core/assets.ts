@@ -68,6 +68,8 @@ export const ASSETS: Record<Network, Asset[]> = {
     {symbol: 'AAVE', address: '0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9', decimals: 18, kind: 'crypto'},
     {symbol: 'USDC', address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', decimals: 6, kind: 'stable'},
     {symbol: 'USDT', address: '0xdAC17F958D2ee523a2206206994597C13D831ec7', decimals: 6, kind: 'stable'},
+    // Paxos's Global Dollar, registered in the mainnet guard as a stablecoin.
+    {symbol: 'USDG', address: '0xe343167631d89B6Ffc58B88d6b7fB0228795491D', decimals: 6, kind: 'stable'},
     // Ondo Global Markets tokenized stocks, registered in the mainnet guard without the AMM-liquid
     // bit: limit / TWAP only (no pool to market-swap through).
     // Crypto treasury companies lead the stock list: Circle, Coinbase, SharpLink, Strategy,
@@ -131,6 +133,12 @@ export const ASSETS: Record<Network, Asset[]> = {
     {symbol: 'USDC', address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', decimals: 6, kind: 'stable'},
     {symbol: 'USDT', address: '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0', decimals: 6, kind: 'stable'},
   ],
+  // Base Sepolia: what its guard registers (contracts guard/deployments/base-sepolia.toml). The
+  // bridge is the only protocol there so far.
+  'base-sepolia': [
+    {symbol: 'WETH', address: '0x4200000000000000000000000000000000000006', decimals: 18, kind: 'crypto'},
+    {symbol: 'USDC', address: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', decimals: 6, kind: 'stable'},
+  ],
   // Arbitrum One: what the v1.0.0 guard registers (contracts guard/deployments/arbitrum.toml).
   // USDC is Circle's native one, USDT is USDT0.
   arbitrum: [
@@ -147,6 +155,12 @@ export const ASSETS: Record<Network, Asset[]> = {
     {symbol: 'ETH', tokenName: 'Binance-Peg Ethereum', address: '0x2170Ed0880ac9A755fd29B2688956BD959F933F8', decimals: 18, kind: 'crypto'},
     {symbol: 'USDT', address: '0x55d398326f99059fF775485246999027B3197955', decimals: 18, kind: 'stable'},
     {symbol: 'USDC', address: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', decimals: 18, kind: 'stable'},
+  ],
+  // What the mainnet guard lists (guard repo deployments/tron.json, registered 2026-11-22): Tether's
+  // USDT (TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t) and Wrapped TRX (TNUC9Qb1rRpS5CbWLmNMxXBjyFoydXjWFR).
+  tron: [
+    {symbol: 'WTRX', address: '0x891cdb91d149f23B1a45D9c5Ca78a88d0cB44C18', decimals: 6, kind: 'crypto'},
+    {symbol: 'USDT', address: '0xa614f803B6FD780986A42c78Ec9c7f77e6DeD13C', decimals: 6, kind: 'stable'},
   ],
   // What the Nile guard lists (guard repo deployments/tron-nile.json): Tether's Nile USDT
   // (TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf) and Wrapped TRX (TYsbWxNnyTgsZaTFaue9hqpxkU3Fkco94a), the
@@ -169,14 +183,16 @@ const ASSET_AMM_LIQUID = 4;
  * web and drifted from the guard twice. Before the catalog answers this is false; the Trade
  * screen waits for {ammLiquidKnown} before it treats that as "no".
  */
-export function isAmmLiquid(network: Network, symbolOrAddress: string): boolean {
+export function isAmmLiquid(network: Network, symbolOrAddress: string, o?: {feedless?: boolean}): boolean {
   const a = knownAssets(network).find(
     (x) => x.symbol === symbolOrAddress || x.address.toLowerCase() === symbolOrAddress.toLowerCase(),
   );
-  // The vault values a non-stable leg off the guard's price feed and reverts without one, so an
-  // asset flagged liquid with no feed is not market-tradeable either. Unknown
-  // (an older server) is not "no".
-  return a?.guardCategory != null && (a.guardCategory & ASSET_AMM_LIQUID) !== 0 && a.priced !== false;
+  // A vault with a market loss limit values each non-stable leg off the guard's price feed and
+  // reverts without one, so there an asset flagged liquid with no feed is not market-tradeable.
+  // `feedless`: the trade is not priced — a vault with no loss limit (from 1.1.1, which swaps on the
+  // slippage bound alone) or the wallet's own swap — so the pool is all it needs. Unknown (an older
+  // server) is not "no".
+  return a?.guardCategory != null && (a.guardCategory & ASSET_AMM_LIQUID) !== 0 && (o?.feedless || a.priced !== false);
 }
 
 /** Whether the catalog has delivered guard categories for this network yet. */
@@ -212,10 +228,17 @@ export const RECEIPT_TOKENS: Record<Network, Record<string, {symbol: string; dec
     '0xd4a0e0b9149bcee3c920d2e00b5de09138fd8bb7': {symbol: 'aWETH', decimals: 18, underlying: 'WETH'},
     '0xbdb9300b7cde636d9cd4aff00f6f009ffbbc8ee6': {symbol: 'acbBTC', decimals: 8, underlying: 'cbBTC'},
   },
+  // The first five are Bitty's own Sepolia Aave, Sky and Lido; the last two are Sepolia's public Aave.
   sepolia: {
+    '0x94e799b981ecd62068d7847f72cceb9ced3d9f3b': {symbol: 'aUSDT', decimals: 6, underlying: 'USDT'},
+    '0xcd9e708f19e5f1253b6df9cb50dc101ba9c687c8': {symbol: 'aUSDC', decimals: 6, underlying: 'USDC'},
+    '0xdd1b1caecba027d05a530c927693edf5673c2d64': {symbol: 'aWETH', decimals: 18, underlying: 'WETH'},
+    '0xc19ca96052981b8fe86e351d03775d1fdb6f3bad': {symbol: 'sUSDS', decimals: 18, underlying: 'USDC'},
+    '0x9d168c4221298525ff6b3f27f43ffd698a6dea37': {symbol: 'stETH', decimals: 18, underlying: 'WETH'},
     '0xaf0f6e8b0dc5c913bbf4d14c22b4e78dd14310b6': {symbol: 'aUSDT', decimals: 6, underlying: 'USDT'},
     '0x1804bf30507dc2eb3bdebbbdd859991eaef6eeff': {symbol: 'aWBTC', decimals: 8, underlying: 'WBTC'},
   },
+  'base-sepolia': {},
   robinhood: {},
   arbitrum: {
     '0xddb46999f8891663a8f2828d25298f70416d7610': {symbol: 'sUSDS', decimals: 18, underlying: 'USDC'},
@@ -232,7 +255,8 @@ export const RECEIPT_TOKENS: Record<Network, Record<string, {symbol: string; dec
     '0xa9251ca9de909cb71783723713b21e4233fbf1b1': {symbol: 'aBnbUSDT', decimals: 18, underlying: 'USDT'},
     '0x00901a076785e0906d1028c7d6372d247bec7d61': {symbol: 'aBnbUSDC', decimals: 18, underlying: 'USDC'},
   },
-  // No protocol on Tron, so nothing a vault holds there is a receipt for something else.
+  // TRON Stake and SunSwap mint no receipt token, so nothing a vault holds on Tron is a receipt.
+  tron: {},
   'tron-nile': {},
 };
 

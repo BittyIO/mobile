@@ -4,6 +4,7 @@ import Svg, {Path} from 'react-native-svg';
 import {TokenIcon} from '@/components/TokenIcon';
 import {displaySymbol} from '@/core/format';
 import type {Asset} from '@/core/assets';
+import type {Network} from '@/core/chain';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
 
@@ -48,7 +49,10 @@ export function AssetPickRow({
   value,
   check = 'none',
   iconSize = 30,
+  network,
 }: {
+  /** The network it is on, marked on its icon. */
+  network?: Network;
   asset: Asset;
   onPress: () => void;
   /** A row that cannot be acted on — a funded entry whose tick is a statement of fact. */
@@ -89,7 +93,7 @@ export function AssetPickRow({
       style={({pressed}) => [styles.row, !first && styles.divided, pressed && !disabled && styles.pressed]}
       disabled={disabled}
       onPress={onPress}>
-      <TokenIcon symbol={asset.symbol} size={iconSize} />
+      <TokenIcon symbol={asset.symbol} uri={asset.icon} size={iconSize} network={network} />
       <View style={styles.name}>
         <Highlight text={displaySymbol(asset.symbol)} q={query} style={styles.symbol} />
         {/* A stock's full company name and its issuer on the one line under the ticker:
