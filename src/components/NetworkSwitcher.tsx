@@ -4,6 +4,7 @@ import {Sheet} from '@/components/Sheet';
 import {SwipeRow} from '@/components/SwipeRow';
 import {useT} from '@/i18n';
 import {useNetwork, useNetworks, networkLabel} from '@/core/network-store';
+import {useNetworkView, useShowsAll} from '@/core/network-view';
 import Svg, {Circle, G, Path, Rect} from 'react-native-svg';
 import {useColors, useIsDark} from '@/theme';
 import type {Network} from '@/core/chain';
@@ -107,14 +108,33 @@ export function NetworkIcon({network, size}: {network: Network; size: number}) {
   return <Image source={ICONS[network]} style={{width: size, height: size}} resizeMode="contain" />;
 }
 
-/** Network selector for the nav header — the current chain's icon, opening the same picker sheet as the asset selectors. */
-export function NetworkSwitcher({stack = false}: {stack?: boolean} = {}) {
+/** All networks' mark: one globe, drawn on the same 24x24 grid as the other line icons. */
+export function AllNetworksIcon({size}: {size: number}) {
+  const c = useColors();
+  const line = {stroke: c.text, strokeWidth: 1.8, fill: 'none', strokeLinecap: 'round' as const};
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Circle cx={12} cy={12} r={10} {...line} />
+      <Path d="M2 12h20" {...line} />
+      <Path d="M12 2c2.7 2.8 4 6.2 4 10s-1.3 7.2-4 10c-2.7-2.8-4-6.2-4-10s1.3-7.2 4-10z" {...line} />
+    </Svg>
+  );
+}
+
+/**
+ * Network selector for the nav header — the current chain's icon, opening the same picker sheet as the asset selectors.
+ * `home`: the Overview's and Earn's, which offer every network at once too (core/network-view).
+ */
+export function NetworkSwitcher({stack = false, home = false}: {stack?: boolean; home?: boolean} = {}) {
   const {t} = useT();
   const network = useNetwork((s) => s.network);
   const setNetwork = useNetwork((s) => s.setNetwork);
   const [open, setOpen] = useState(false);
   // Nile last, beside the other testnets (see {NETWORKS}).
   const networks = useNetworks();
+  const showsAll = useShowsAll();
+  const setAll = useNetworkView((s) => s.setAll);
+  const all = home && showsAll;
 
   return (
     <>
@@ -122,10 +142,28 @@ export function NetworkSwitcher({stack = false}: {stack?: boolean} = {}) {
           than the text's cap height — the loudest thing in a bar whose job is to be quiet. The
           hit area is unchanged: hitSlop carries it past 44. */}
       <Pressable onPress={() => setOpen(true)} style={stack ? styles.stack : styles.pill} hitSlop={12}>
-        <NetworkIcon network={network} size={22} />
+        {all ? <AllNetworksIcon size={22} /> : <NetworkIcon network={network} size={22} />}
       </Pressable>
-      <NetworkSheet visible={open} networks={networks} selected={network} onSelect={setNetwork} onClose={() => setOpen(false)} />
+      <NetworkSheet
+        visible={open}
+        networks={networks}
+        front={network}
+        all={home ? {on: all, onSelect: () => setAll(true)} : undefined}
+        onSelect={(n) => {
+          if (home) setAll(false);
+          setNetwork(n);
+        }}
+        onClose={() => setOpen(false)}
+      />
     </>
+  );
+}
+
+function Tick({color}: {color: string}) {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Path d="M20 6 9 17l-5-5" stroke={color} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+    </Svg>
   );
 }
 
@@ -137,13 +175,16 @@ export function NetworkSwitcher({stack = false}: {stack?: boolean} = {}) {
 function NetworkSheet({
   visible,
   networks,
-  selected,
+  front,
+  all,
   onSelect,
   onClose,
 }: {
   visible: boolean;
   networks: Network[];
-  selected: Network;
+  front: Network;
+  /** The first row on the Overview and Earn: every network at once. */
+  all?: {on: boolean; onSelect: () => void};
   onSelect: (n: Network) => void;
   onClose: () => void;
 }) {
@@ -161,6 +202,20 @@ function NetworkSheet({
     <Sheet visible={visible} title={t('mobile.settings.choose_network')} onClose={close}>
       <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={styles.sheetBody}>
         <View style={[styles.list, {backgroundColor: c.card}]}>
+          {all ? (
+            <Pressable
+              onPress={() => {
+                all.onSelect();
+                close();
+              }}
+              style={({pressed}) => [styles.row, pressed && styles.pressed]}>
+              <AllNetworksIcon size={30} />
+              <Text style={[styles.label, {color: c.text}]} numberOfLines={1}>
+                {t('mobile.trade.all_networks')}
+              </Text>
+              {all.on ? <Tick color={c.accent} /> : null}
+            </Pressable>
+          ) : null}
           {networks.map((n, i) => (
             <SwipeRow
               key={n}
@@ -169,7 +224,7 @@ function NetworkSheet({
               onClose={() => setSwipeOpen((o) => (o === n ? null : o))}
               actionLabel={t('mobile.settings.hide')}
               onAction={() => setShown(n, false)}
-              disabled={n === selected}>
+              disabled={n === front}>
               <Pressable
                 // A row slid open closes on a tap, rather than switching to the network under it.
                 onPress={() => {
@@ -177,16 +232,12 @@ function NetworkSheet({
                   onSelect(n);
                   close();
                 }}
-                style={({pressed}) => [styles.row, i > 0 && {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border}, pressed && styles.pressed]}>
+                style={({pressed}) => [styles.row, (i > 0 || !!all) && {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border}, pressed && styles.pressed]}>
                 <NetworkIcon network={n} size={30} />
                 <Text style={[styles.label, {color: c.text}]} numberOfLines={1}>
                   {networkLabel(n, t)}
                 </Text>
-                {n === selected ? (
-                  <Svg width={18} height={18} viewBox="0 0 24 24">
-                    <Path d="M20 6 9 17l-5-5" stroke={c.accent} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-                  </Svg>
-                ) : null}
+                {n === front && !all?.on ? <Tick color={c.accent} /> : null}
               </Pressable>
             </SwipeRow>
           ))}

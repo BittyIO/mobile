@@ -25,6 +25,9 @@ import {ClearBtn} from '@/components/ClearBtn';
 import {AddressInput} from '@/components/AddressInput';
 import {TokenIcon} from '@/components/TokenIcon';
 import {useVaults} from '@/core/vault-store';
+import {actOn, useShowsAll} from '@/core/network-view';
+import {useAllHoldings} from '@/vault/all-holdings';
+import {DUST_USD} from '@/core/prices';
 import {walletRows} from './WalletListScreen';
 import {ScanButton} from '@/components/ScanIcon';
 import {QrScanner} from '@/components/QrScanner';
@@ -74,6 +77,25 @@ export function WalletSendScreen() {
       .filter((x) => x.raw > BigInt(0) || x.symbol === 'USDT');
     return [coin, ...tokens];
   }, [bal.balances, native]);
+
+  // What the wallet holds on the other networks: picked, the page moves to that network.
+  const showsAll = useShowsAll();
+  const all = useAllHoldings(showsAll);
+  const elsewhere = useMemo(
+    () =>
+      showsAll
+        ? all.rows
+            .filter((r) => r.network !== network && (r.free ?? 0) > 0 && (r.usd == null || r.usd >= DUST_USD))
+            .flatMap((r) => {
+              const own = NATIVE[r.network];
+              const row = {network: r.network, icon: r.symbol, symbol: r.symbol, amount: r.free ?? 0};
+              if (r.symbol !== own.wrapped) return [row];
+              const coin = r.coin ?? row.amount;
+              return [{...row, symbol: own.symbol, amount: coin}, {...row, amount: row.amount - coin}].filter((x) => x.amount > 0);
+            })
+        : [],
+    [showsAll, all.rows, network],
+  );
 
   const [toText, setToText] = useState(params?.to ? displayAddress(network, params.to) : '');
   // USDT by default, even with none held, where the chain has it; else the chain's coin.
@@ -263,10 +285,10 @@ export function WalletSendScreen() {
 
         <Text style={styles.label}>{t('mobile.account.asset')}</Text>
         <Pressable style={[styles.card, styles.assetRow]} onPress={() => setPicking(true)} accessibilityRole="button">
-          {asset ? <TokenIcon symbol={asset.address === 'native' ? native.wrapped : asset.symbol} size={30} /> : <ActivityIndicator color={c.subtext} />}
+          {asset ? <TokenIcon symbol={asset.address === 'native' ? native.wrapped : asset.symbol} size={30} network={network} /> : <ActivityIndicator color={c.subtext} />}
           <View style={styles.assetText}>
             <Text style={styles.assetSymbol}>{asset?.label ?? '—'}</Text>
-            <Text style={styles.sub}>{asset ? fmtNum(Number(formatUnits(asset.raw, asset.decimals))) : ''}</Text>
+            <Text style={styles.sub}>{`${networkLabel(network, t)}${asset ? ` · ${fmtNum(Number(formatUnits(asset.raw, asset.decimals)))}` : ''}`}</Text>
           </View>
           <Text style={styles.chevron}>›</Text>
         </Pressable>
@@ -327,9 +349,27 @@ export function WalletSendScreen() {
                 setAmount('');
                 setPicking(false);
               }}>
-              <TokenIcon symbol={h.address === 'native' ? native.wrapped : h.symbol} size={30} />
+              <TokenIcon symbol={h.address === 'native' ? native.wrapped : h.symbol} size={30} network={network} />
               <Text style={[styles.assetSymbol, styles.assetText]}>{h.label}</Text>
               <Text style={styles.sub}>{fmtNum(Number(formatUnits(h.raw, h.decimals)))}</Text>
+            </Pressable>
+          ))}
+          {elsewhere.map((h) => (
+            <Pressable
+              key={`${h.network}:${h.symbol}`}
+              style={styles.pickRow}
+              onPress={() => {
+                actOn(h.network);
+                setSymbol(h.symbol);
+                setAmount('');
+                setPicking(false);
+              }}>
+              <TokenIcon symbol={h.icon} size={30} network={h.network} />
+              <View style={styles.assetText}>
+                <Text style={styles.assetSymbol}>{h.symbol}</Text>
+                <Text style={styles.sub}>{networkLabel(h.network, t)}</Text>
+              </View>
+              <Text style={styles.sub}>{fmtNum(h.amount)}</Text>
             </Pressable>
           ))}
         </ScrollView>

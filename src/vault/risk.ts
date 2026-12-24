@@ -41,8 +41,8 @@ import {runningVaultVersion} from './vault-abi';
 import {bornVault, NEW_VAULT_DEFAULTS_VERSION, NEW_VAULT_LOSS_ALLOWANCE} from './activate';
 import {relayVaultWrite} from './relay';
 import {MAX_DAILY_ALLOWANCE, NO_LIMIT, OPEN_RISK_SINCE, versionAtLeast} from './capabilities';
-import {readPendingChanges} from './pending-changes';
-import {fetchWhitelist, type PayeeChain} from './payments';
+import {readPendingChanges, type PendingChangesRead} from './pending-changes';
+import {fetchWhitelist, readWhitelist, type PayeeChain, type WhitelistedRecipient} from './payments';
 
 type Acct = Parameters<typeof relayVaultWrite>[0]['account'];
 
@@ -369,7 +369,8 @@ export type PendingChange =
 /**
  * Everything in flight, soonest first: the vault's own `pendingChanges()` slot read, plus the address
  * book entries still maturing or queued for removal, which the contract leaves out of that read and
- * reports per entry. Empty on any failed read.
+ * reports per entry. What could not be read is left out, so an empty answer may be a failed one:
+ * see {readPendingOrNull} where that matters.
  */
 export async function getPendingChanges(vault: Address, network: Network): Promise<PendingChange[]> {
   const [p, book] = await Promise.all([
@@ -377,6 +378,21 @@ export async function getPendingChanges(vault: Address, network: Network): Promi
     // Every entry: a payee added on another network waits out the delay as one here does.
     fetchWhitelist(vault, network, {all: true}),
   ]);
+  return pendingOf(vault, network, p, book);
+}
+
+/** The same, but null when any of it could not be read. Nothing waits in a vault not activated yet. */
+export async function readPendingOrNull(vault: Address, network: Network): Promise<PendingChange[] | null> {
+  try {
+    const [p, book] = await Promise.all([readPendingChanges(vault, network), readWhitelist(vault, network)]);
+    return await pendingOf(vault, network, p, book.filter((e) => e.status !== WHITELIST_STATUS.removed));
+  } catch {
+    const code = await publicClientFor(network).getBytecode({address: vault}).catch(() => null);
+    return code === undefined || code === '0x' ? [] : null;
+  }
+}
+
+async function pendingOf(vault: Address, network: Network, p: PendingChangesRead | null, book: WhitelistedRecipient[]): Promise<PendingChange[]> {
   const out: PendingChange[] = [];
   if (p) {
     const limits = (['timelock', 'sendDailyAllowance', 'marketTradeDailyLossAllowance', 'gasBudgetDaily', 'maxFeePerOp'] as const).filter(
@@ -432,6 +448,45 @@ async function currentLimits(
   return out;
 }
 
+/** A change as the server writes it: numbers as strings. */
+export type ServedChange = {kind: PendingChange['kind']; value?: string; address?: Address; perms?: number; id?: string};
+export type ServedDelay = ServedChange & {queuedAt: number; effectiveAt: number; txHash: string};
+export type ServedStrengthening = {kind: string; at: number; txHash: string; from?: string; value?: string | number; change?: ServedChange};
+
+/** One served change, taking effect at `at`; null when what its kind needs is not there. */
+export function changeFrom(c: ServedChange, at: bigint): PendingChange | null {
+  switch (c.kind) {
+    case 'newOwner':
+      return c.address ? {kind: c.kind, address: c.address, at} : null;
+    case 'newAssetManager':
+      return c.address ? {kind: c.kind, address: c.address, perms: c.perms ?? 0, at} : null;
+    case 'whitelistAdd':
+    case 'whitelistRemove':
+      return c.address ? {kind: c.kind, address: c.address, id: c.id ?? '', at} : null;
+    default:
+      return c.value != null ? {kind: c.kind, value: BigInt(c.value), at} : null;
+  }
+}
+
+export const delaysFrom = (rows: ServedDelay[]): TimelockHistoryItem[] =>
+  rows.flatMap((r) => {
+    const change = changeFrom(r, BigInt(r.effectiveAt));
+    return change ? [{...change, queuedAt: r.queuedAt, effectiveAt: r.effectiveAt, txHash: r.txHash}] : [];
+  });
+
+export const strengthenedFrom = (rows: ServedStrengthening[]): SecurityHistoryItem[] =>
+  rows.flatMap((r): SecurityHistoryItem[] => {
+    const meta = {at: r.at, txHash: r.txHash};
+    if (r.kind === 'lock') return [{kind: 'lock', level: Number(r.value ?? 0), ...meta}];
+    if (r.kind === 'cancel') {
+      const change = r.change ? changeFrom(r.change, BigInt(r.at)) : null;
+      return change ? [{kind: 'cancel', change, ...meta}] : [];
+    }
+    if ((r.kind === 'timelock' || r.kind === 'sendDailyAllowance' || r.kind === 'marketTradeDailyLossAllowance') && r.from != null && r.value != null)
+      return [{kind: r.kind, from: BigInt(r.from), value: BigInt(r.value), ...meta}];
+    return [];
+  });
+
 /** A queued change that went through: what it was, and when it was queued and took effect. */
 export type TimelockHistoryItem = PendingChange & {queuedAt: number; effectiveAt: number; txHash: string};
 
@@ -444,33 +499,7 @@ export async function fetchTimelockHistory(vault: Address, network: Network): Pr
   try {
     const res = await fetch(apiUrl(`/api/ethereum/vaults/timelock-history/${vault}`, network));
     if (!res.ok) return null;
-    const json = (await res.json()) as {
-      data?: {
-        kind: PendingChange['kind'];
-        value?: string;
-        address?: Address;
-        perms?: number;
-        id?: string;
-        queuedAt: number;
-        effectiveAt: number;
-        txHash: string;
-      }[];
-    };
-    return (json.data ?? []).flatMap((r): TimelockHistoryItem[] => {
-      const at = BigInt(r.effectiveAt);
-      const meta = {queuedAt: r.queuedAt, effectiveAt: r.effectiveAt, txHash: r.txHash};
-      switch (r.kind) {
-        case 'newOwner':
-          return r.address ? [{kind: r.kind, address: r.address, at, ...meta}] : [];
-        case 'newAssetManager':
-          return r.address ? [{kind: r.kind, address: r.address, perms: r.perms ?? 0, at, ...meta}] : [];
-        case 'whitelistAdd':
-        case 'whitelistRemove':
-          return r.address ? [{kind: r.kind, address: r.address, id: r.id ?? '', at, ...meta}] : [];
-        default:
-          return r.value != null ? [{kind: r.kind, value: BigInt(r.value), at, ...meta}] : [];
-      }
-    });
+    return delaysFrom(((await res.json()) as {data?: ServedDelay[]}).data ?? []);
   } catch {
     return null;
   }
@@ -490,39 +519,11 @@ export async function fetchSecurityHistory(vault: Address, network: Network): Pr
   try {
     const res = await fetch(apiUrl(`/api/ethereum/vaults/security-history/${vault}`, network));
     if (!res.ok) return null;
-    type Change = {kind: PendingChange['kind']; value?: string; address?: Address; perms?: number; id?: string};
-    const json = (await res.json()) as {
-      data?: ({kind: string; at: number; txHash: string; from?: string; value?: string | number; change?: Change})[];
-    };
-    const changeOf = (c: Change, at: bigint): PendingChange | null => {
-      switch (c.kind) {
-        case 'newOwner':
-          return c.address ? {kind: c.kind, address: c.address, at} : null;
-        case 'newAssetManager':
-          return c.address ? {kind: c.kind, address: c.address, perms: c.perms ?? 0, at} : null;
-        case 'whitelistAdd':
-        case 'whitelistRemove':
-          return c.address ? {kind: c.kind, address: c.address, id: c.id ?? '', at} : null;
-        default:
-          return c.value != null ? {kind: c.kind, value: BigInt(c.value), at} : null;
-      }
-    };
-    return (json.data ?? []).flatMap((r): SecurityHistoryItem[] => {
-      const meta = {at: r.at, txHash: r.txHash};
-      if (r.kind === 'lock') return [{kind: 'lock', level: Number(r.value ?? 0), ...meta}];
-      if (r.kind === 'cancel') {
-        const change = r.change ? changeOf(r.change, BigInt(r.at)) : null;
-        return change ? [{kind: 'cancel', change, ...meta}] : [];
-      }
-      if ((r.kind === 'timelock' || r.kind === 'sendDailyAllowance' || r.kind === 'marketTradeDailyLossAllowance') && r.from != null && r.value != null)
-        return [{kind: r.kind, from: BigInt(r.from), value: BigInt(r.value), ...meta}];
-      return [];
-    });
+    return strengthenedFrom(((await res.json()) as {data?: ServedStrengthening[]}).data ?? []);
   } catch {
     return null;
   }
 }
-
 /**
  * Where the vault keeps its own count of today's plain sends. No view returns it, so it is read
  * straight from storage: {VaultStorage} sits at the ERC-7201 root `bitty.storage.vault.main`, and

@@ -3,28 +3,14 @@ import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import Svg, {Circle, Path} from 'react-native-svg';
 import {useNavigation} from '@react-navigation/native';
 import {PickerList} from '@/components/AssetPicker';
-import {NetworkIcon} from '@/components/NetworkSwitcher';
+import {AllNetworksIcon, NetworkIcon} from '@/components/NetworkSwitcher';
 import type {PieMode} from '@/components/PortfolioPie';
 import {Sheet} from '@/components/Sheet';
 import {MoreIcon} from '@/components/TradeMenu';
-import type {Network} from '@/core/chain';
 import {networkLabel} from '@/core/network-store';
 import {useChoiceNetworks, useDistribution, type Choice} from '@/vault/distribution-store';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
-
-/** All networks' mark: four of the networks in a 2x2 grid — "every chain" without a word. */
-export function AllNetworksIcon({networks, size}: {networks: Network[]; size: number}) {
-  const styles = useStyles(makeStyles);
-  const cell = Math.floor((size - 2) / 2);
-  return (
-    <View style={[styles.grid, {width: size, height: size}]}>
-      {networks.slice(0, 4).map((n) => (
-        <NetworkIcon key={n} network={n} size={cell} />
-      ))}
-    </View>
-  );
-}
 
 /** The ring or the list, as a 22pt stroke mark for the style rows. */
 function StyleIcon({mode, color}: {mode: PieMode; color: string}) {
@@ -98,7 +84,7 @@ export function DistributionMenu({title, mode, onMode}: {title: string; mode?: P
         <Text style={styles.group}>{t('mobile.settings.network')}</Text>
         <PickerList
           items={[
-            {key: 'all', label: t('mobile.trade.all_networks'), icon: <AllNetworksIcon networks={networks} size={30} />},
+            {key: 'all', label: t('mobile.trade.all_networks'), icon: <AllNetworksIcon size={30} />},
             ...networks.map((n) => ({key: n, label: networkLabel(n, t), icon: <NetworkIcon network={n} size={30} />})),
           ]}
           selected={pick}
@@ -114,7 +100,6 @@ export function DistributionMenu({title, mode, onMode}: {title: string; mode?: P
 
 const makeStyles = (c: Colors) =>
   StyleSheet.create({
-    grid: {flexDirection: 'row', flexWrap: 'wrap', gap: 2, alignContent: 'center', justifyContent: 'center'},
     // Pushed header: sized to the bar's full 44, as the Trade tab's network switcher is.
     headerBtn: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
     body: {gap: 8, paddingBottom: 8},

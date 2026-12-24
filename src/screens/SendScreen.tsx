@@ -21,9 +21,13 @@ import Svg, {Circle, Path} from 'react-native-svg';
 import {Sheet} from '@/components/Sheet';
 import {SettingsGroup} from '@/components/SettingsRow';
 import {ConfirmButton} from '@/components/Button';
+import {useWatching} from '@/vault/watch-only';
 import {showTx} from '@/components/Toast';
 import {useWallet} from '@/wallet/store';
-import {useNetwork} from '@/core/network-store';
+import {networkLabel, useNetwork} from '@/core/network-store';
+import {actOn, useShowsAll} from '@/core/network-view';
+import {useAllHoldings} from '@/vault/all-holdings';
+import type {Network} from '@/core/chain';
 import {useVaultBalances} from '@/vault/useVaultBalances';
 import {useVaultPositions} from '@/vault/useVaultPositions';
 import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
@@ -64,6 +68,11 @@ type Recipient = {
   /** Typed in and not yet in the book: the send writes the entry in the same transaction. */
   needsWhitelist?: boolean;
 };
+
+/** Whether this book entry can be paid now, at `to`. */
+const payableTo = (b: WhitelistedRecipient, to: string) =>
+  b.recipientAddress.toLowerCase() === to.toLowerCase() &&
+  (b.status === undefined || b.status === WHITELIST_STATUS.payable || b.status === WHITELIST_STATUS.removalQueued);
 
 const lineKey = (l: {sym: string; source: Source}) => `${l.sym}:${l.source}`;
 /**
@@ -141,6 +150,7 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
   const c = useColors();
   const {height: screenHeight} = useWindowDimensions();
   const unlocked = useWallet((s) => s.unlocked);
+  const watching = useWatching(useNetwork((s) => s.network));
   const getSigner = useWallet((s) => s.signer);
   const owner = useWallet((s) => s.address);
   const network = useNetwork((s) => s.network);
@@ -153,7 +163,7 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
   // A locked vault pays only the address book, as an allowance of $0 does: the same route, a
   // different reason. Refused for any other cause (send_allowance_off) it is `sendsOff` above.
   const sendGate = useCapability('send');
-  const lockedSends = !sendGate.allowed && sendGate.reason !== 'send_allowance_off';
+  const lockedSends = !sendGate.allowed && sendGate.reason !== 'send_allowance_off' && sendGate.reason !== 'watch_only';
 
   const bal = useVaultBalances(network);
   const weth = useWethFeeCoin(network, vault);
@@ -236,7 +246,14 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
   // The address book, for the id a whitelisted payment is made by.
   const [book, setBook] = useState<WhitelistedRecipient[]>([]);
   useEffect(() => {
-    if (vault) fetchWhitelist(vault, network).then(setBook);
+    // Another network's book is never this one's: a payment is made by the entry's id there.
+    setBook([]);
+    if (!vault) return;
+    let live = true;
+    fetchWhitelist(vault, network).then((b) => live && setBook(b));
+    return () => {
+      live = false;
+    };
   }, [vault, network]);
 
   const [recipient, setRecipient] = useState<Recipient>({to: '', lines: [newLine(first)]});
@@ -464,6 +481,50 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
    * different coin. `k` is the line being changed, or null when the row is being added.
    */
   const [picker, setPicker] = useState<{k: number | null} | null>(null);
+  /**
+   * What the wallet holds on the other networks. Picked, the page moves to that network and the card
+   * starts again with it: one send is on one network, so they are offered only while nothing else on
+   * the card has an amount. To a payee, only from networks whose own book can pay that address — it
+   * may be nobody's on the others.
+   */
+  const showsAll = useShowsAll();
+  const all = useAllHoldings(showsAll);
+  const [bookNets, setBookNets] = useState<{to: string; on: Network[]}>({to: '', on: []});
+  const payeeTo = anyone ? '' : recipient.to;
+  const others = all.accounts.filter((a) => a.network !== network);
+  const othersKey = others.map((a) => `${a.network}:${a.address}`).join(',');
+  useEffect(() => {
+    if (!showsAll || !payeeTo) return;
+    let live = true;
+    Promise.all(
+      others.map((a) =>
+        fetchWhitelist(a.address, a.network).then(
+          (b) => (b.some((x) => payableTo(x, payeeTo)) ? [a.network] : []),
+          () => [],
+        ),
+      ),
+    ).then((r) => live && setBookNets({to: payeeTo, on: r.flat()}));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showsAll, payeeTo, othersKey]);
+  const elsewhereFor = (k: number | null) =>
+    !showsAll || recipient.lines.some((l, j) => j !== k && Number(l.amount) > 0)
+      ? []
+      : all.rows.filter(
+          (r) =>
+            r.network !== network &&
+            !r.viewOnly &&
+            (anyone || !payeeTo || (bookNets.to === payeeTo && bookNets.on.includes(r.network))) &&
+            worthShowing(r.free ?? 0, r.symbol, new Map(r.price != null ? [[r.symbol, r.price]] : []), r.stable),
+        );
+  const chooseOn = (on: Network, sym: string) => {
+    actOn(on);
+    setLinesTouched(true);
+    patchR({lines: [newLine(sym)]});
+    setPicker(null);
+  };
   const fundRows = useMemo(() => sourceOptions.filter(worth), [sourceOptions, prices]);
 
   // The fee for sending what the card holds: one transfer per line, one withdrawal per position,
@@ -551,9 +612,7 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
   const bookOnly = Array.from(new Set(recipient.lines.filter((l) => Number(l.amount) > 0 && !plain(l.sym)).map((l) => nameOf(l.sym))));
   const entry = recipient.to
     ? book.find(
-        (b) =>
-          b.recipientAddress.toLowerCase() === recipient.to.toLowerCase() &&
-          (b.status === undefined || b.status === WHITELIST_STATUS.payable || b.status === WHITELIST_STATUS.removalQueued),
+        (b) => payableTo(b, recipient.to),
       )
     : undefined;
   // A plain send carries only stablecoins, each counted at a dollar, as the vault meters them.
@@ -579,7 +638,7 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
     bookOnly.length > 0 || ((sendsOff || lockedSends) && recipient.lines.some((l) => Number(l.amount) > 0)) || (overPlain && !!entry);
   const bookBlocked = viaBook && !!recipient.to && !entry;
   const overAllowance = overPlain && !viaBook;
-  const canSubmit = unlocked && !!stable && status !== 'busy' && rows.length > 0 && !anyOver && !bookBlocked && !overAllowance;
+  const canSubmit = !watching && unlocked && !!stable && status !== 'busy' && rows.length > 0 && !anyOver && !bookBlocked && !overAllowance;
 
   const onSubmit = async () => {
     if (!vault || !stable) return;
@@ -792,7 +851,7 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
                       something. */}
                   <View style={styles.field}>
                     <Pressable style={styles.assetPill} onPress={() => setPicker({k})}>
-                      <TokenIcon symbol={nameOf(l.sym)} size={20} badgeOnly={pastedOnly(l.sym)} />
+                      <TokenIcon symbol={nameOf(l.sym)} size={20} badgeOnly={pastedOnly(l.sym)} network={network} />
                       <Text style={styles.assetSym}>{sym}</Text>
                       {l.source !== 'free' ? <Text style={styles.assetSource}>{sourceLabel(l.source)}</Text> : null}
                     </Pressable>
@@ -827,6 +886,9 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
               );
             })}
         </SettingsGroup>
+
+            {/* The one network this goes out on, in words: it follows the asset picked. */}
+            <Text style={styles.anyoneLimit}>{`${t('mobile.settings.network')}: ${networkLabel(network, t)}`}</Text>
 
             {/* Always offered. With every listed token already on the card the sheet still holds
                 the field for a token pasted by contract address, which is the only way to send one
@@ -882,7 +944,7 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
                     style={[styles.pickRow, (o.queued || o.blocked || payeeOnly) && styles.pickRowOff]}
                     disabled={o.queued || o.blocked || payeeOnly}
                     onPress={() => choose(picker.k, o.asset.symbol, o.source)}>
-                    <TokenIcon symbol={sym} size={30} badgeOnly={pastedOnly(o.asset.symbol)} />
+                    <TokenIcon symbol={sym} size={30} badgeOnly={pastedOnly(o.asset.symbol)} network={network} />
                     <View style={styles.pickCol}>
                       <Text style={styles.pickLabel}>{o.source === 'free' ? sym : `${sym} ${sourceLabel(o.source)}`}</Text>
                       {/* A pasted token is known by its address, not its name: shown in full. */}
@@ -915,6 +977,16 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
                   </Pressable>
                 );
               })}
+          {(picker == null ? [] : elsewhereFor(picker.k)).map((r) => (
+            <Pressable key={`${r.network}:${r.address}`} style={styles.pickRow} onPress={() => chooseOn(r.network, r.symbol)}>
+              <TokenIcon symbol={r.symbol} uri={r.icon} size={30} network={r.network} />
+              <View style={styles.pickCol}>
+                <Text style={styles.pickLabel}>{displaySymbol(r.symbol)}</Text>
+                <Text style={styles.pickNote}>{networkLabel(r.network, t)}</Text>
+              </View>
+              <Text style={styles.pickSub}>{fmtNum(r.free ?? 0)}</Text>
+            </Pressable>
+          ))}
           <AddByAddress
             onAdd={async (address) => {
               const x = await custom.add(address);

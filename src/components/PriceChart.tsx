@@ -1,5 +1,4 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {FIT} from '@/core/text-scale';
 import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
 import Svg, {Defs, LinearGradient, Path, Stop} from 'react-native-svg';
 import {fmtUsd} from '@/core/prices';
@@ -43,8 +42,35 @@ const savedRange = (): number => {
 
 const H = 150;
 
+/** Requests under way: a page opened while its chart is being fetched ahead waits for that one. */
+const loading = new Map<string, Promise<[number, number][] | null>>();
+
 /** One symbol's USD series for a range, through the cache. Null when there is none. */
-async function loadSeries(network: string, symbol: string, days: number, forced: boolean): Promise<[number, number][] | null> {
+function loadSeries(network: string, symbol: string, days: number, forced: boolean): Promise<[number, number][] | null> {
+  const key = `${network}:${symbol}:${days}`;
+  const under = forced ? undefined : loading.get(key);
+  if (under) return under;
+  const run = fetchSeries(network, symbol, days, forced).finally(() => {
+    if (loading.get(key) === run) loading.delete(key);
+  });
+  loading.set(key, run);
+  return run;
+}
+
+/** Fetch an asset's chart before its page is opened, so the page arrives with the line drawn. */
+export function warmChart(network: string, symbol: string): Promise<unknown> {
+  return loadSeries(network, symbol, RANGES[savedRange()].days, false).catch(() => null);
+}
+
+/** What is already here to draw, however old: the read that follows brings it up to date. */
+function drawable(network: string, symbol: string, quote: string | undefined, days: number): [number, number][] | null {
+  const base = cache.get(`${network}:${symbol}:${days}`)?.pts ?? null;
+  if (!base || !quote) return base;
+  const q = cache.get(`${network}:${quote}:${days}`)?.pts;
+  return q ? ratioSeries(base, q) : null;
+}
+
+async function fetchSeries(network: string, symbol: string, days: number, forced: boolean): Promise<[number, number][] | null> {
   const key = `${network}:${symbol}:${days}`;
   const hit = forced ? undefined : cache.get(key);
   if (hit && Date.now() - hit.at < (TTL_MS[days] ?? 60 * 60_000)) return hit.pts;
@@ -85,7 +111,7 @@ function ratioSeries(base: [number, number][], quote: [number, number][]): [numb
  * carry the quote's ticker instead of a dollar sign.
  *
  * `last`, when given, is the price the screen is trading at (the live pool quote), and the line ends
- * on it: the headline then matches the order form and the Overview rather than a history point that
+ * on it: the change then matches the order form and the Overview rather than a history point that
  * can be hours old.
  *
  * `reload` is a counter the screen bumps on pull-to-refresh. It is a PROP and not a remount — the
@@ -106,7 +132,7 @@ export function PriceChart({
   quote?: string;
   last?: number;
   reload?: number;
-  /** What the chart is OF, in its top-left corner over the price — the trade page's pair. */
+  /** What the chart is OF, in its top-left corner — the trade page's pair. */
   title?: React.ReactNode;
   /** The bottom-left corner, across from the time pills — the trade page's Asset details. */
   footerLeft?: React.ReactNode;
@@ -120,7 +146,8 @@ export function PriceChart({
     setRangeIdxState(i);
     setPref(RANGE_PREF, String(RANGES[i].days));
   };
-  const [pts, setPts] = useState<[number, number][] | null>(null);
+  // Drawn from the first frame when it can be: an empty card slid in with the page otherwise.
+  const [pts, setPts] = useState(() => drawable(network, symbol, quote, RANGES[rangeIdx].days));
   const [error, setError] = useState(false);
 
   // Drop the previous asset's series the instant the asset changes — DURING render, not in an
@@ -133,7 +160,7 @@ export function PriceChart({
   const [drawnAsset, setDrawnAsset] = useState(assetKey);
   if (drawnAsset !== assetKey) {
     setDrawnAsset(assetKey);
-    setPts(null);
+    setPts(drawable(network, symbol, quote, RANGES[rangeIdx].days));
     setError(false);
   }
 
@@ -204,18 +231,15 @@ export function PriceChart({
 
   return (
     <View style={styles.card}>
-      {/* What the chart is of on the left, what it is worth on the right, on one line. */}
+      {/* What the chart is of on the left, how far it moved on the right, on one line. */}
       <View style={styles.head}>
         {title}
-        <View style={styles.headPrice}>
-          <Text {...FIT} style={styles.price}>{g ? fmt(g.last) : '—'}</Text>
-          {g ? (
-            <Text style={[styles.change, {color: g.changePct >= 0 ? c.success : c.danger}]}>
-              {g.changePct >= 0 ? '+' : ''}
-              {g.changePct.toFixed(2)}%
-            </Text>
-          ) : null}
-        </View>
+        {g ? (
+          <Text style={[styles.change, {color: g.changePct >= 0 ? c.success : c.danger}]}>
+            {g.changePct >= 0 ? '+' : ''}
+            {g.changePct.toFixed(2)}%
+          </Text>
+        ) : null}
       </View>
 
       <View style={styles.plot}>
@@ -265,9 +289,6 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   card: {backgroundColor: c.card, borderRadius: 20, padding: 16, paddingTop: 20, gap: 12},
   // Ruled off from the plot, as an Earn card's header is from its rows.
   head: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.border},
-  // The price, then the change after it, on one line; the price gives way first if space runs out.
-  headPrice: {flexDirection: 'row', alignItems: 'baseline', gap: 6, flexShrink: 1},
-  price: {color: c.text, fontSize: 20, fontWeight: '700', flexShrink: 1},
   change: {fontSize: 13, fontWeight: '600', flexShrink: 0},
   // Ruled off from the plot as Earn's rows are from each other.
   foot: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},

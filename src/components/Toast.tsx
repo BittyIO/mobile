@@ -5,7 +5,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Path} from 'react-native-svg';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {create} from 'zustand';
-import {EXPLORER_TX, type Network} from '@/core/chain';
+import {EXPLORER_NAME, EXPLORER_TX, type Network} from '@/core/chain';
 import {trackTx, usePending} from '@/vault/pending';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
@@ -240,7 +240,7 @@ function Row({item, index}: {item: Toast; index: number}) {
         style={styles.body}
         // The transaction, which is what a reader wants from a toast that names one. Nothing to
         // open while it is still being signed, so the card is inert until the hash arrives.
-        onPress={link ? () => openLink(link, item.explorer?.name ?? (tronTx ? 'Tronscan' : 'Etherscan')) : undefined}
+        onPress={link ? () => openLink(link, item.explorer?.name ?? (item.network && EXPLORER_NAME[item.network])) : undefined}
         onLongPress={() => item.hash && Clipboard.setString(item.hash)}
         accessibilityRole={link ? 'link' : 'text'}
         accessibilityLabel={[item.title, detail, short].filter(Boolean).join(' · ')}>

@@ -1,11 +1,12 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {ActivityIndicator, Alert, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
-import {StackActions, useNavigation} from '@react-navigation/native';
+import {StackActions, useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
 import Clipboard from '@react-native-clipboard/clipboard';
-import Svg, {Circle, Path, Rect} from 'react-native-svg';
+import Svg, {Circle, Path} from 'react-native-svg';
 import {getAddress, isAddress, type Address} from 'viem';
+import {useRevealGuard} from '@/core/device-security';
 import {networkLabel, useNetwork} from '@/core/network-store';
 import {planSafeDeploy, SafeReplicateError, type SafeDeploy} from '@/vault/safe-replicate';
 import {deploySafeFromKey} from '@/vault/safe-deploy';
@@ -18,8 +19,10 @@ import {fetchSafe, SafeApiError, type SafeInfo} from '@/vault/safe';
 import * as keyring from '@/wallet/keyring';
 import {useWallet} from '@/wallet/store';
 import {Button} from '@/components/Button';
+import {useFormInsets} from '@/components/header-inset';
 import {SecretKeyInput} from '@/components/SecretKeyInput';
 import {QrScanner} from '@/components/QrScanner';
+import {ScanButton} from '@/components/ScanIcon';
 import {SettingsIcon} from '@/components/SettingsIcon';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors, MONO} from '@/theme';
@@ -28,8 +31,8 @@ import {CopyButton} from '@/components/CopyButton';
 /** An address shortened to its first and last six: 0x111111…000000. */
 const shortAddr = (a: string) => `${a.slice(0, 8)}…${a.slice(-6)}`;
 
-/** Line-drawn marks used on this page: scan (lucide ScanLine), the footnote's lock, and an alert. */
-function Glyph({name, color, size = 20}: {name: 'scan' | 'lock' | 'alert'; color: string; size?: number}) {
+/** Line-drawn marks used on this page: scan (lucide ScanLine) and an alert. */
+function Glyph({name, color, size = 20}: {name: 'scan' | 'alert'; color: string; size?: number}) {
   const st = {stroke: color, strokeWidth: 2, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const};
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24">
@@ -37,11 +40,6 @@ function Glyph({name, color, size = 20}: {name: 'scan' | 'lock' | 'alert'; color
         <>
           <Path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" {...st} />
           <Path d="M7 12h10" {...st} />
-        </>
-      ) : name === 'lock' ? (
-        <>
-          <Rect x={4} y={11} width={16} height={10} rx={2} {...st} />
-          <Path d="M8 11V7a4 4 0 0 1 8 0v4" {...st} />
         </>
       ) : (
         <>
@@ -54,13 +52,15 @@ function Glyph({name, color, size = 20}: {name: 'scan' | 'lock' | 'alert'; color
 }
 
 /**
- * Settings › Choose vault › Add a Safe vault.
+ * Add a new wallet › Import a multisig (`existing`: step 2 is the Safe's address, nothing is created), and
+ * Generate a new wallet › Create multisig (a new Safe, or an existing one).
  *
  * A Safe vault is signed for by one of the Safe's owners, and that owner is a key the user already
  * has somewhere else — a hardware wallet, MetaMask, a script — not one of this phrase's. So the page
  * is two steps, each a card with its number, ticked once it is done:
  *
- * 1. The owner's private key, imported onto this phone (or one imported before). It is kept in the
+ * 1. The owner's private key, imported onto this phone (or one imported before): typed, pasted, or
+ *    scanned with the header's button, which fills the field in for Import to take. It is kept in the
  *    Keychain behind Face ID like the phrase, never sent anywhere, and not restored by the phrase.
  * 2. The Safe's other owners and its threshold (2 of 3, say): Create Safe deploys a standard Safe
  *    1.4.1 with them from the key in step 1, which pays the network fee — no Safe{Wallet} needed.
@@ -75,7 +75,10 @@ export function AddSafeVaultScreen() {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
+  const room = useFormInsets();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  // Import a multisig: only one that exists already. Creating one is Generate a new wallet's.
+  const importOnly = !!useRoute<RouteProp<RootStackParamList, 'AddSafeVault'>>().params?.existing;
   const network = useNetwork((s) => s.network);
   const selectVault = useWallet((s) => s.selectVault);
 
@@ -89,7 +92,14 @@ export function AddSafeVaultScreen() {
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
+  // The header's scan reads the owner's private key; the one in the address field, an address. Like
+  // the key's own field, not while the screen is recorded or mirrored.
+  const [scanningKey, setScanningKey] = useState(false);
+  const {captured} = useRevealGuard();
   const [busy, setBusy] = useState(false);
+  useLayoutEffect(() => {
+    nav.setOptions({headerRight: () => <ScanButton onPress={() => setScanningKey(true)} disabled={busy || captured} />});
+  }, [nav, busy, captured]);
   // The address fields sit low on the page: focused, they are scrolled up above the keyboard (once
   // it is up and the insets have grown), so what is typed or pasted is seen.
   const scroll = useRef<ScrollView>(null);
@@ -98,7 +108,7 @@ export function AddSafeVaultScreen() {
   // at the same address, sent and paid for by the imported owner key.
   const [copyOffer, setCopyOffer] = useState<{safe: Address; plan: SafeDeploy} | null>(null);
   // Step 2: a new Safe (the key + these owners, `threshold` of them to sign), or an existing one.
-  const [existing, setExisting] = useState(false);
+  const [existing, setExisting] = useState(importOnly);
   const [others, setOthers] = useState<Address[]>([]);
   const [ownerDraft, setOwnerDraft] = useState('');
   const [ownerError, setOwnerError] = useState<string | null>(null);
@@ -281,8 +291,8 @@ export function AddSafeVaultScreen() {
 
   const paste = async (into: (v: string) => void) => into((await Clipboard.getString()).trim());
 
-  /** One step's card: its number (a tick once done), its title, what it asks for, and a footnote. */
-  const step = (n: number, title: string, done: boolean, off: boolean, body: React.ReactNode, note?: React.ReactNode) => (
+  /** One step's card: its number (a tick once done), its title, and what it asks for. */
+  const step = (n: number, title: string, done: boolean, off: boolean, body: React.ReactNode) => (
     <View style={[styles.card, off && styles.cardOff]}>
       <View style={styles.stepHead}>
         <View style={[styles.badge, done ? styles.badgeDone : off ? styles.badgeOff : null]}>
@@ -291,7 +301,6 @@ export function AddSafeVaultScreen() {
         <Text style={styles.stepTitle}>{title}</Text>
       </View>
       {body}
-      {note}
     </View>
   );
 
@@ -489,13 +498,6 @@ export function AddSafeVaultScreen() {
     </Pressable>
   );
 
-  const note = (text: string) => (
-    <View style={styles.note}>
-      <Glyph name="lock" color={c.subtext} size={14} />
-      <Text style={styles.noteText}>{text}</Text>
-    </View>
-  );
-
   return (
     <ScrollView
       ref={scroll}
@@ -504,10 +506,10 @@ export function AddSafeVaultScreen() {
       automaticallyAdjustKeyboardInsets
       keyboardDismissMode="interactive"
       keyboardShouldPersistTaps="handled"
-      contentInsetAdjustmentBehavior="automatic"
+      contentInsetAdjustmentBehavior="never"
       style={styles.container}
-      contentContainerStyle={styles.body}>
-      {step(1, t('mobile.safe.step_key'), !!key && !importing, false, keyBody, note(t('mobile.safe.step_key_footer')))}
+      contentContainerStyle={[styles.body, {paddingTop: 16 + room.top, paddingBottom: 40 + room.bottom}]}>
+      {step(1, t('mobile.safe.step_key'), !!key && !importing, false, keyBody)}
       {existing
         ? step(
             2,
@@ -515,9 +517,6 @@ export function AddSafeVaultScreen() {
             false,
             !key || importing,
             vaultBody,
-            <View style={styles.gap10}>
-              <Text style={styles.hint}>{t('mobile.safe.step_vault_footer')}</Text>
-            </View>,
           )
         : step(2, t('mobile.safe.step_owners'), false, !key || importing, ownersBody)}
 
@@ -554,7 +553,7 @@ export function AddSafeVaultScreen() {
         />
       )}
       {/* Away from the owners and threshold, so a tap meant for them cannot land on it. */}
-      <View style={styles.toggleWrap}>{toggle}</View>
+      {importOnly ? null : <View style={styles.toggleWrap}>{toggle}</View>}
 
       <QrScanner
         visible={scanning}
@@ -565,6 +564,20 @@ export function AddSafeVaultScreen() {
           setError(null);
         }}
       />
+      {scanningKey && !captured ? (
+        <QrScanner
+          visible
+          parse={keyring.parsePrivateKey}
+          hint={t('mobile.scan.key_hint')}
+          onClose={() => setScanningKey(false)}
+          onScan={(pk) => {
+            setScanningKey(false);
+            setImporting(true);
+            setKeyDraft(pk);
+            setKeyError(null);
+          }}
+        />
+      ) : null}
     </ScrollView>
   );
 }
@@ -625,8 +638,6 @@ const makeStyles = (c: Colors) =>
     textBtn: {paddingVertical: 4},
     link: {color: c.accent, fontSize: 15, fontWeight: '600'},
     cancel: {color: c.subtext, fontSize: 15, fontWeight: '600'},
-    note: {flexDirection: 'row', alignItems: 'flex-start', gap: 8},
-    noteText: {flex: 1, color: c.subtext, fontSize: 12, lineHeight: 17},
     hint: {color: c.subtext, fontSize: 12, lineHeight: 17},
     banner: {flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 14, borderRadius: 14, backgroundColor: c.dangerSoft},
     bannerText: {flex: 1, color: c.danger, fontSize: 14, lineHeight: 20},

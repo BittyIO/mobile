@@ -8,6 +8,7 @@ import {useStyles, type Colors} from '@/theme';
 import {SettingsRow, SettingsGroup} from '@/components/SettingsRow';
 import {getRiskConfig} from '@/vault/risk';
 import {useVaultGate} from '@/vault/gate';
+import {useWatching} from '@/vault/watch-only';
 import {valuesInForce, type RiskValues} from '@/core/safety-levels';
 import {RISK_TITLE, fmtRiskValue} from '@/components/riskFormat';
 import {useWallet} from '@/wallet/store';
@@ -44,6 +45,8 @@ export function SecurityScreen() {
   );
   const network = useNetwork((s) => s.network);
   const vault = useActiveVaultAddress(network);
+  // Only watched: this phone's seed phrases have nothing to do with it, so their row is left out.
+  const watching = useWatching(network);
   const activeSafe = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex));
   const isSafe = !!activeSafe?.safe;
   // An imported private key has no one-time keys of a phrase to hand the vault on to.
@@ -84,7 +87,7 @@ export function SecurityScreen() {
         {isTronNetwork(network) ? null : (
           <SettingsRow
             icon="multisig"
-            title={t('mobile.multisigsetup.title')}
+            title={t(isSafe ? 'mobile.multisigsetup.title' : 'mobile.walletdetail.make_multisig')}
             onPress={() =>
               activeSafe?.safe ? nav.navigate('ManageMultisig', {safe: activeSafe.safe, payer: activeSafe.signer}) : nav.navigate('MakeMultisig')
             }
@@ -105,14 +108,16 @@ export function SecurityScreen() {
       </SettingsGroup>
       {/* The last resorts: freezing the vault, and the phrase that restores the key. */}
       <SettingsGroup>
-        <SettingsRow icon={LOCK_ICON[lockLevel ?? 0]} title={t('mobile.vault.vault_lock')} value={lockValue} onPress={() => nav.navigate('VaultLock')} />
-        <SettingsRow
-          icon="recovery"
-          title={phraseCount > 1 ? t('mobile.phrases.title') : t('mobile.settings.recovery_phrase')}
-          // "Verified" once the words have been checked; nothing otherwise — a standing "Not
-          // verified" read as a fault on every visit, where the page itself is where to deal with it.
-          value={phraseOk ? t('mobile.settings.phrase_verified') : undefined}
-          onPress={() => nav.navigate('RecoveryPhrases')} last />
+        <SettingsRow icon={LOCK_ICON[lockLevel ?? 0]} title={t('mobile.vault.vault_lock')} value={lockValue} onPress={() => nav.navigate('VaultLock')} last={watching} />
+        {watching ? null : (
+          <SettingsRow
+            icon="recovery"
+            title={phraseCount > 1 ? t('mobile.phrases.title') : t('mobile.settings.recovery_phrase')}
+            // "Verified" once the words have been checked; nothing otherwise — a standing "Not
+            // verified" read as a fault on every visit, where the page itself is where to deal with it.
+            value={phraseOk ? t('mobile.settings.phrase_verified') : undefined}
+            onPress={() => nav.navigate('RecoveryPhrases')} last />
+        )}
       </SettingsGroup>
     </ScrollView>
   );

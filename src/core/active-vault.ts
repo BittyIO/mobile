@@ -1,8 +1,9 @@
 import type {Address} from 'viem';
-import type {Network} from '@/core/chain';
+import {isTronNetwork, type Network} from '@/core/chain';
 import {useNetwork} from '@/core/network-store';
 import {useVaults, type VaultRef} from '@/core/vault-store';
 import {ownerVaultAddress} from '@/vault/read';
+import {entryFor} from './follow-rule';
 
 /**
  * The address of a listed vault on `network`.
@@ -14,6 +15,8 @@ import {ownerVaultAddress} from '@/vault/read';
  */
 export function vaultAddressOf(v: VaultRef | undefined, network: Network): Address | null {
   if (!v) return null;
+  // Watched: the address itself, the same on every EVM chain.
+  if (v.watch) return isTronNetwork(network) ? null : (v.vault ?? null);
   if (v.vault) {
     if (v.network === network) return v.vault;
     // Added as received, but it is its own key's vault, the one the factory derives from that key
@@ -66,17 +69,23 @@ export function useActiveVaultAddress(network: Network): Address | null {
  * on the phone stays as it is.
  */
 export function followActiveVault(network: Network): void {
-  const {vaults, activeIndex, select} = useVaults.getState();
+  const pick = activeEntryOn(network);
+  const {activeIndex, select} = useVaults.getState();
+  if (pick && pick.index !== activeIndex) select(pick.index);
+}
+
+/** The entry that has the address in front on `network`, as {followActiveVault} would put it there. */
+export function activeEntryOn(network: Network): VaultRef | undefined {
+  const {vaults, activeIndex} = useVaults.getState();
   const v = vaults.find((x) => x.index === activeIndex);
-  if (!v) return;
+  if (!v) return undefined;
   // The address it stands for: a received vault's own; any other, its owner's on this chain.
   const at = (v.vault ?? vaultAddressOf(v, network))?.toLowerCase();
-  if (!at) return;
+  if (!at) return undefined;
   // Never onto a vault the user removed from the list.
   const here = vaults.filter((x) => !x.hidden && vaultAddressOf(x, network)?.toLowerCase() === at);
-  // Received on this chain wins: there the first owner's key no longer owns it.
-  const pick = here.find((x) => !!x.vault) ?? here.find((x) => x.index === activeIndex) ?? here[0];
-  if (pick && pick.index !== activeIndex) select(pick.index);
+  // From what the phone knows; the owner the chain names then settles it (vault/follow-owner).
+  return entryFor(here, activeIndex);
 }
 
 followActiveVault(useNetwork.getState().network);

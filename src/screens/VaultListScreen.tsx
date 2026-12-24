@@ -1,32 +1,33 @@
 import {useService, useServices} from '@/core/services-store';
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {ActivityIndicator, Alert, InteractionManager, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
+import {Alert, InteractionManager, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useIsFocused, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
-import Svg, {Path} from 'react-native-svg';
 import type {Address} from 'viem';
-import {IMPORTED_SECTION, nextAccountOf, nextNumberOf, phraseOf, useVaults, vaultLabel, type VaultRef} from '@/core/vault-store';
+import {IMPORTED_SECTION, nextNumberOf, phraseOf, useVaults, vaultLabel, type VaultRef} from '@/core/vault-store';
 import {vaultAddressOf} from '@/core/active-vault';
 import {ownerVaultAddress} from '@/vault/read';
-import {networkLabel, useNetwork} from '@/core/network-store';
+import {useNetwork} from '@/core/network-store';
 import {NATIVE, isTronNetwork, type Network} from '@/core/chain';
 import {useWallet} from '@/wallet/store';
 import * as keyring from '@/wallet/keyring';
 import {deviceKeys, fetchOneTimeKeyVaults, fetchOwnedVaults, recall, remember, useVaultDirectory, type FoundVault} from '@/vault/owned-vaults';
+import {followOwner} from '@/vault/follow-owner';
+import {hideOwnerWallets} from '@/vault/owner-wallets';
 import {acceptOwnership} from '@/vault/ownership';
 import {CopyButton} from '@/components/CopyButton';
-import {ReceiveDialog} from '@/components/ReceiveDialog';
+import {AddWalletButton, ManageWalletsButton, PinMark, WalletMore} from '@/components/WalletCard';
 import {SwipeRow} from '@/components/SwipeRow';
+import {WatchMark} from '@/components/WatchMark';
+import {useMainNetworks, useShowsAll} from '@/core/network-view';
+import {useWatchOnly} from '@/vault/watch-only';
 import {fetchSafe} from '@/vault/safe';
 import {relayGasFor} from '@/vault/fee-quote';
 import {useAssetCatalog} from '@/core/asset-catalog';
 import {useConfirmAction} from '@/components/ConfirmAction';
 import {showTx} from '@/components/Toast';
-import {Sheet} from '@/components/Sheet';
-import {MoreIcon} from '@/components/TradeMenu';
-import {getPref, setPref} from '@/core/prefs';
-import {SettingsGroup, makeSettingsStyles} from '@/components/SettingsRow';
+import {makeSettingsStyles} from '@/components/SettingsRow';
 import {useT} from '@/i18n';
 import {asShown, shortAddress} from '@/core/format';
 import {useColors, useStyles, type Colors, MONO} from '@/theme';
@@ -48,40 +49,19 @@ import {useColors, useStyles, type Colors, MONO} from '@/theme';
  * here — under that owner's address. Choosing a vault is one tap whatever its owner; the grouping
  * only says whose it is.
  */
-const SHOW_OWNERS = 'vaults.showOwners';
 /** The section for vaults signed for by a private key imported on its own, outside every phrase. */
 const IMPORTED = IMPORTED_SECTION;
 /** The section multisig (Safe) vaults are listed in, after Imported private keys, whoever signs for them. */
 const MULTISIG = 'multisig';
-const SHOW_TRANSFERRED = 'vaults.showTransferred';
-
-/**
- * The Vaults page's header-right: a ⋯ like the Trade screen's, opening how the list is shown (see
- * the sheet in {VaultListScreen}). Owner addresses are a detail most people never need, so the list
- * is one plain list of vaults until "Show owners" is turned on; Safe vaults, and adding one, show
- * only with "Show Safe multi-sig vaults". Remembered on this phone. Module scope so the header's
- * right side keeps one element type across renders.
- *
- * Only the button is in the header. The sheet and its switches live in the screen: a header item is
- * re-rendered by the native header when its options change, and a switch inside it read its new
- * value a render late, so each one took two taps to turn.
- */
-function VaultsMenuButton({onPress}: {onPress: () => void}) {
-  const {t} = useT();
-  const c = useColors();
-  const styles = useStyles(makeStyles);
-  return (
-    <Pressable onPress={onPress} style={styles.moreBtn} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('mobile.trade.more')}>
-      <MoreIcon color={c.text} />
-    </Pressable>
-  );
-}
 
 export function VaultListScreen() {
   const {t, language} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  useLayoutEffect(() => {
+    nav.setOptions({headerRight: () => <ManageWalletsButton onPress={() => nav.navigate('ManageWallets')} />});
+  }, [nav]);
   const multisigOn = useService('multisig');
   const network = useNetwork((s) => s.network);
   // Every entry on the phone, removed ones included, and the ones the page lists (see {VaultRef.hidden}).
@@ -95,24 +75,6 @@ export function VaultListScreen() {
   const selectVault = useWallet((s) => s.selectVault);
 
   const [refresh, setRefresh] = useState(0);
-  // Owner headers only on request (the ⋯ menu); remembered on this phone.
-  const [showOwners, setShowOwners] = useState(() => getPref(SHOW_OWNERS) === '1');
-  const toggleOwners = (on: boolean) => {
-    setShowOwners(on);
-    setPref(SHOW_OWNERS, on ? '1' : '0');
-  };
-  // Vaults transferred away: hidden unless asked for (the ⋯ menu); remembered on this phone.
-  const [showTransferred, setShowTransferred] = useState(() => getPref(SHOW_TRANSFERRED) === '1');
-  const toggleTransferred = (on: boolean) => {
-    setShowTransferred(on);
-    setPref(SHOW_TRANSFERRED, on ? '1' : '0');
-  };
-  const [menuOpen, setMenuOpen] = useState(false);
-  // The owner whose address is up as a QR code (tapped in its header).
-  const [ownerQr, setOwnerQr] = useState<string | null>(null);
-  useLayoutEffect(() => {
-    nav.setOptions({headerRight: () => <VaultsMenuButton onPress={() => setMenuOpen(true)} />});
-  }, [nav]);
   const [pulled, setPulled] = useState(false);
 
   /**
@@ -125,6 +87,13 @@ export function VaultListScreen() {
   // Read again on coming back to the page as well: a phrase deleted (or added) with no vaults of its
   // own changes no vault, and its section would otherwise stay, empty, until something else did.
   const focused = useIsFocused();
+  // A multisig owner's imported key has no wallet of its own on the list (see {hideOwnerWallets}).
+  useEffect(() => {
+    if (!focused) return;
+    void hideOwnerWallets().catch(() => {});
+    // And the one marked as chosen is the entry of whoever owns it on this chain.
+    void followOwner().catch(() => {});
+  }, [focused]);
   /**
    * Each multisig's "signatures needed / owners", read from the Safe on this chain (its chain of
    * record when not deployed here), so the row says 2/3 beside its tag. Read again on coming back:
@@ -181,6 +150,10 @@ export function VaultListScreen() {
   }, [vaults, phrases]);
   const label = (n: number) => t('mobile.app.vault_n', {n});
   const {found, notYours, transferredTo, ownerNow} = useVaultDirectory(network, vaults, refresh);
+  // The ones this phone can only look at, on what the Overview shows.
+  const showsAll = useShowsAll();
+  const every = useMainNetworks();
+  const watchOnly = useWatchOnly(vaults, showsAll ? every : [network]);
 
   /**
    * What the server says each of this phone's keys holds on this chain, asked when the page opens,
@@ -244,9 +217,9 @@ export function VaultListScreen() {
   // Every vault already on the phone for this chain, whoever it is listed under: a one-time key's
   // vault, once added, is its own owner's row and must not be offered again under the account.
   // Removed vaults count: still on the phone, so never offered back as found.
-  const onPhone = new Set(allVaults.map((v) => vaultAddressOf(v, network)?.toLowerCase()).filter(Boolean) as string[]);
-  /** Removed from the list on this chain: not offered back as received under its owner either. */
-  const removedAt = new Set(allVaults.filter((v) => v.hidden).map((v) => vaultAddressOf(v, network)?.toLowerCase()).filter(Boolean) as string[]);
+  const onPhone = new Set(allVaults.filter((v) => !v.watch).map((v) => vaultAddressOf(v, network)?.toLowerCase()).filter(Boolean) as string[]);
+  /** Hidden, on every chain: not offered back as received under its owner either. */
+  const removedAt = new Set(allVaults.filter((v) => v.hidden).map((v) => (v.vault ?? vaultAddressOf(v, network))?.toLowerCase()).filter(Boolean) as string[]);
 
   /**
    * Every vault, grouped by the owner that holds it: those on this phone, then those the server says
@@ -255,8 +228,8 @@ export function VaultListScreen() {
    */
   const grouped = owners
     .map((o) => {
-      // A vault transferred away is listed only with "Show transferred vaults" on.
-      const listed = vaults.filter((v) => ownerOf(v) === o.key && (showTransferred || !notYours.has(v.index)));
+      // One transferred away stays, greyed: its details say to whom, and Hide takes it off.
+      const listed = vaults.filter((v) => ownerOf(v) === o.key);
       const here = new Set(listed.map((v) => vaultAddressOf(v, network)?.toLowerCase()).filter(Boolean) as string[]);
       const key = {index: o.keyIndex, address: (o.address ?? '0x') as Address, phrase: o.phrase};
       const h = held[o.key];
@@ -283,7 +256,7 @@ export function VaultListScreen() {
   /**
    * Transferred to another owner on this phone, the vault is that owner's now, and only there: it is
    * listed in the new owner's section (received, or its own entry once added) and taken out of the old
-   * one's, "Show transferred vaults" or not. Listing it in both put the same address on the page twice,
+   * one's. Listing it in both put the same address on the page twice,
    * once under a key that can no longer open it.
    *
    * Decided by who owns it on the chain now, not by `notYours`: a vault handed to one of the old key's
@@ -313,7 +286,7 @@ export function VaultListScreen() {
   /**
    * One row per vault. A vault the phone lists is not ALSO offered as received under another owner:
    * the server (or the one-time key scan) naming a second key for it put the same vault, by the same
-   * name, on the page twice — one row tagged Activated, the other Received. It is one vault, so it is
+   * name, on the page twice — one row plain, the other tagged Received. It is one vault, so it is
    * the listed row, with its name and its pencil, and its own tags and "Transferred from".
    */
   const listedAt = new Set(kept.flatMap((g) => g.listed.map((v) => vaultAddressOf(v, network)?.toLowerCase() ?? '')).filter(Boolean));
@@ -343,13 +316,22 @@ export function VaultListScreen() {
     const at = vaultAddressOf(v, network)?.toLowerCase();
     return !!at && keepAt.get(at) !== v.index;
   };
-  const groups = kept
+  const allGroups = kept
     .map((g) => ({
       ...g,
       listed: g.listed.filter((v) => !otherChainDup(v) && !sameAddressDup(v)),
       received: g.received.filter((f) => !listedAt.has(f.vault.toLowerCase()) && !removedAt.has(f.vault.toLowerCase())),
     }))
     .filter((g) => g.listed.length + g.received.length + g.waiting.length + g.incoming.length > 0);
+  const allGone = (g: (typeof allGroups)[number]) => g.listed.length > 0 && g.listed.every((v) => notYours.has(v.index)) && !g.received.length && !g.waiting.length && !g.incoming.length;
+  // Pinned ones (WalletDetailScreen) leave their owner's place for the top of the page.
+  const watched = vaults.filter((v) => v.watch && vaultAddressOf(v, network) && !shownUnder.has(v.vault!.toLowerCase()));
+  const pinned = allGroups.filter((g) => g.owner.phrase !== MULTISIG || (multisigOn && !isTronNetwork(network))).flatMap((g) => g.listed.filter((v) => v.pinned)).concat(watched.filter((v) => v.pinned));
+  const groups = allGroups
+    .map((g) => ({...g, listed: g.listed.filter((v) => !v.pinned)}))
+    .filter((g) => g.listed.length + g.received.length + g.waiting.length + g.incoming.length > 0)
+    // An owner whose wallets are all transferred away comes after the ones that can be opened.
+    .sort((a, b) => Number(allGone(a)) - Number(allGone(b)));
   /**
    * The name a vault already has on this phone, by its address on this chain: a vault moved to another
    * of the phone's owners keeps the name it was given under the old one.
@@ -390,28 +372,8 @@ export function VaultListScreen() {
   const ownVault = (vault: string, self?: string | null): boolean =>
     !!self && ownerVaultAddress(self as Address, network).toLowerCase() === vault.toLowerCase();
 
-  // The phrase whose "Add smart wallet" is working: only its row shows the spinner, though every
-  // Add row waits while one is.
-  const [busy, setBusy] = useState<string | null>(null);
   const stable = useAssetCatalog(network).find((a) => a.kind === 'stable')?.address;
   const {ask, sheet} = useConfirmAction();
-
-  /**
-   * Renaming a vault: the pencil opens the system text dialog — the name in a field, the vault's
-   * address under the title, Cancel and Save — as an address-book entry is renamed. The name is
-   * this phone's; saved empty, the vault goes back to "Vault {n}".
-   */
-  const renameVault = (v: VaultRef) =>
-    Alert.prompt(
-      t('mobile.payments.edit_name'),
-      vaultAddressOf(v, network) ?? undefined,
-      [
-        {text: t('common.cancel'), style: 'cancel'},
-        {text: t('vault.save'), onPress: (name?: string) => rename(v.index, name ?? '')},
-      ],
-      'plain-text',
-      v.name,
-    );
 
   const choose = (v: VaultRef) => {
     // Transferred away: it cannot be opened.
@@ -425,32 +387,6 @@ export function VaultListScreen() {
   };
 
   /**
-   * Add the next vault: the phrase's next account. One prompt derives every owner up to it, so a
-   * device that only ever unlocked the first fills in the addresses it never had. The vault is
-   * counterfactual until its first action, like every new one.
-   *
-   * Each phrase counts its own accounts: the next one past the highest its vaults use, so a phrase's
-   * vaults are Vault 1, 2, 3… whatever else the phone holds.
-   */
-  const onAdd = async (phrase: string = keyring.MAIN_PHRASE) => {
-    setBusy(phrase);
-    try {
-      const {setOwner, add} = useVaults.getState();
-      const account = nextAccountOf(vaults, phrase);
-      // Every account of the phrase still without an address is filled in by the same prompt.
-      const missing = vaults.filter((v) => !v.owner && !v.safe && !v.vault && phraseOf(v) === phrase);
-      const upTo = Math.max(account, ...missing.map((v) => v.account ?? v.index)) + 1;
-      const addrs = await keyring.addressesUpTo(upTo, phrase);
-      if (!addrs) return;
-      missing.forEach((v) => addrs[v.account ?? v.index] && setOwner(v.index, addrs[v.account ?? v.index]));
-      selectVault(add(addrs[account], {phrase, account}));
-      nav.goBack();
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  /**
    * Take a vault handed to one of this device's keys and not yet accepted — the second step of the
    * two-step handover the vaults deployed today use — then list it and choose it. Signed by THAT
    * key, which need not be the key of the vault in front.
@@ -460,6 +396,7 @@ export function VaultListScreen() {
       title: t('mobile.vaults.accept_title'),
       message: f.vault,
       gas: relayGasFor({}),
+      otherWallet: true,
       run: async () => {
         if (!stable) return;
         const tx = showTx(t('mobile.vaults.accept_title'), network);
@@ -478,7 +415,7 @@ export function VaultListScreen() {
   const onAddFound = (f: FoundVault) => {
     // Already on the list at this address (an account's own vault, now its one-time key's): that row
     // is the vault — choose it rather than add the same one again under another entry.
-    const listedHere = vaults.find((v) => vaultAddressOf(v, network)?.toLowerCase() === f.vault.toLowerCase());
+    const listedHere = vaults.find((v) => !v.watch && vaultAddressOf(v, network)?.toLowerCase() === f.vault.toLowerCase());
     if (listedHere) {
       selectVault(listedHere.index);
       nav.goBack();
@@ -507,12 +444,24 @@ export function VaultListScreen() {
    * chain stay as they are, and it comes back as it was from Removed vaults.
    */
   const confirmRemove = (v: VaultRef) =>
-    Alert.alert(t('mobile.vaults.remove_title', {name: vaultLabel(v, label)}), t('mobile.vaults.remove_body'), [
+    Alert.alert(t('mobile.walletdetail.hide_title', {name: vaultLabel(v, label)}), t('mobile.vaults.hide_body'), [
       {text: t('common.cancel'), style: 'cancel'},
-      {text: t('mobile.vaults.remove'), style: 'destructive', onPress: () => hideVault(v.index)},
+      {text: t('mobile.vaults.hide'), style: 'destructive', onPress: () => hideVault(v.index)},
     ]);
 
-  const row = (v: VaultRef, i: number, count: number) => {
+  /** A smart wallet not on the phone's list yet, as the entry adding it would make: for its details. */
+  const entryOf = (f: FoundVault): VaultRef => ({
+    index: -1,
+    name: '',
+    owner: f.safe ?? f.key.address,
+    safe: f.safe,
+    signer: f.key.address,
+    vault: f.vault,
+    network,
+    ...(f.key.phrase === IMPORTED ? {imported: true} : {signerIndex: f.key.index, phrase: f.key.phrase}),
+  });
+
+  const row = (v: VaultRef) => {
     const on = v.index === activeIndex;
     const gone = notYours.has(v.index);
     const address = vaultAddressOf(v, network);
@@ -521,20 +470,20 @@ export function VaultListScreen() {
     const from = v.vault && !elsewhere ? fromOf(v.vault, v.owner) : null;
     // Received from someone this phone cannot name. Named, the row says "Transferred from" instead;
     // the key's own vault was received from no one.
-    const received = !v.safe && !!v.vault && !from && !ownVault(v.vault, v.owner);
+    const received = !v.safe && !v.watch && !!v.vault && !from && !ownVault(v.vault, v.owner);
     const tag = v.safe ? t('mobile.vaults.tag_safe') : received ? t('mobile.vaults.tag_received') : null;
     return (
-      // Swiped left: Remove, off this phone's list only, restorable from the ⋯ menu's Removed vaults.
+      // Swiped left: Remove, off this phone's list only, restorable from Manage wallets › Hidden wallets.
+      <View key={v.index} style={styles.group}>
       <SwipeRow
-        key={v.index}
         open={swipeOpen === v.index}
         onOpen={() => setSwipeOpen(v.index)}
         onClose={() => setSwipeOpen((o) => (o === v.index ? null : o))}
-        actionLabel={t('mobile.vaults.remove')}
+        actionLabel={t('mobile.vaults.hide')}
         onAction={() => confirmRemove(v)}
         disabled={vaults.length <= 1}>
       <Pressable
-        style={({pressed}) => [styles.vaultRow, i < count - 1 && styles.rowDivider, gone && styles.gone, pressed && styles.pressed]}
+        style={({pressed}) => [styles.vaultRow, gone && styles.gone, pressed && styles.pressed]}
         // A row slid open closes on a tap, rather than choosing the vault under the finger.
         onPress={() => (swipeOpen != null ? setSwipeOpen(null) : choose(v))}>
         <View style={styles.vaultText}>
@@ -542,36 +491,11 @@ export function VaultListScreen() {
             <Text style={styles.name} numberOfLines={1}>
               {vaultLabel(v, label)}
             </Text>
-            <Pressable
-              hitSlop={10}
-              onPress={() => renameVault(v)}
-              accessibilityRole="button"
-              accessibilityLabel={t('vault.edit')}>
-              <Svg width={14} height={14} viewBox="0 0 24 24">
-                <Path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" stroke={c.subtext} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-              </Svg>
-            </Pressable>
-            {/* Activated on this chain: the vault has code here. Read with its owner (see
-                useVaultDirectory's `ownerNow`, which only a deployed vault answers), so it costs no
-                read of its own. A vault not activated yet, or one the chain could not be asked
-                about, says nothing. Nor does one tagged Received: a vault can only be transferred
-                once it is activated, so Received already says it. */}
-            {!received && ownerNow.has(v.index) ? <Text style={[styles.tag, styles.tagGood]}>{t('mobile.vaults.tag_activated')}</Text> : null}
+            {watchOnly.has(v.index) ? <WatchMark /> : null}
+            {v.pinned ? <PinMark /> : null}
             {tag ? <Text style={styles.tag}>{tag}</Text> : null}
             {v.safe && quorum[v.safe.toLowerCase()] ? <Text style={styles.tag}>{quorum[v.safe.toLowerCase()]}</Text> : null}
-            {/* The row's top right corner, at the end of the name's line so the address below gets
-                the row's full width: the check on the one in front, which needs no copy button (the
-                overview's own copies it); on every other vault its address's copy button. The row's
-                own tap chooses the vault. */}
-            <View style={styles.nameEnd}>
-              {on ? (
-                <Text style={styles.check}>✓</Text>
-              ) : elsewhere ? (
-                <CopyButton address={v.vault!} />
-              ) : address ? (
-                <CopyButton address={address} />
-              ) : null}
-            </View>
+            {on ? <Text style={styles.check}>✓</Text> : null}
           </View>
           {/* Full: vaults are told apart by their address, so none of it is cut. One line where it
               fits; where it does not (the accessibility text sizes) it fills the first line and
@@ -584,144 +508,97 @@ export function VaultListScreen() {
           {/* Transferred away: to whom, in full, so it can be checked against the receiving key. */}
           {gone ? <Text style={styles.goneText}>{t('mobile.vaults.transferred_to', {address: transferredTo.get(v.index) ?? ''})}</Text> : null}
         </View>
+        {/* Its name, address, owner and key, and pinning: all on its own page. */}
+        <WalletMore name={vaultLabel(v, label)} onPress={() => nav.navigate('WalletDetail', {kind: 'vault', index: v.index, from: from ?? undefined, to: gone ? transferredTo.get(v.index) : undefined})} />
       </Pressable>
       </SwipeRow>
+      </View>
     );
   };
 
   /**
-   * One owner's rows — its vaults on the phone, those the server says it holds, any handover still
-   * waiting — numbered from `start` of `total`, so the divider logic holds whether the rows stand in
-   * their own group or run on in one list.
+   * One owner's cards — its vaults on the phone, those the server says it holds, any handover still
+   * waiting.
    */
-  const groupRows = (g: (typeof groups)[number], start: number, total: number) => {
-    const {listed, received, waiting, incoming} = g;
-    const last = (k: number) => start + k >= total - 1;
-    return [
-      ...listed.map((v, i) => row(v, start + i, total)),
-      ...received.map((f, i) => (
-        <Pressable
-          key={f.vault}
-          style={({pressed}) => [styles.vaultRow, !last(listed.length + i) && styles.rowDivider, pressed && styles.pressed]}
-          onPress={() => onAddFound(f)}>
-          <View style={styles.vaultText}>
-            <View style={styles.nameLine}>
-              <Text style={styles.name} numberOfLines={1}>
-                {nameAt(f.vault) || pendingLabel(g.owner.phrase)}
-              </Text>
-              {f.safe ? (
-                <Text style={styles.tag}>{t('mobile.multisigsetup.title')}</Text>
-              ) : fromOf(f.vault, f.key.address) || ownVault(f.vault, f.key.address) ? null : (
-                <Text style={styles.tag}>{t('mobile.vaults.tag_received')}</Text>
-              )}
-              {/* The vault in front, moved here from its old owner's section: the check goes with it. */}
-              <View style={styles.nameEnd}>
-                {activeAt === f.vault.toLowerCase() ? <Text style={styles.check}>✓</Text> : <CopyButton address={f.vault} />}
+  const groupRows = ({listed, received, waiting, incoming, owner}: (typeof groups)[number]) => [
+    ...listed.map(row),
+    ...received.map((f) => {
+      const name = nameAt(f.vault) || pendingLabel(owner.phrase);
+      const from = fromOf(f.vault, f.key.address);
+      return (
+        <View key={f.vault} style={styles.group}>
+          <Pressable style={({pressed}) => [styles.vaultRow, pressed && styles.pressed]} onPress={() => onAddFound(f)}>
+            <View style={styles.vaultText}>
+              <View style={styles.nameLine}>
+                <Text style={styles.name} numberOfLines={1}>
+                  {name}
+                </Text>
+                {f.safe ? (
+                  <Text style={styles.tag}>{t('mobile.multisigsetup.title')}</Text>
+                ) : from || ownVault(f.vault, f.key.address) ? null : (
+                  <Text style={styles.tag}>{t('mobile.vaults.tag_received')}</Text>
+                )}
+                {/* The vault in front, moved here from its old owner's section: the check goes with it. */}
+                {activeAt === f.vault.toLowerCase() ? <Text style={styles.check}>✓</Text> : null}
               </View>
+              <Text style={styles.addr}>{asShown(f.vault)}</Text>
+              {from ? <Text style={styles.fromText}>{t('mobile.vaults.transferred_from', {address: shortAddr(from)})}</Text> : null}
             </View>
-            <Text style={styles.addr}>
-              {asShown(f.vault)}
-            </Text>
-            {fromOf(f.vault, f.key.address) ? (
-              <Text style={styles.fromText}>{t('mobile.vaults.transferred_from', {address: shortAddr(fromOf(f.vault, f.key.address)!)})}</Text>
-            ) : null}
-          </View>
-        </Pressable>
-      )),
-      // Handed to this owner and waiting for it to accept (older vaults): a signature.
-      ...waiting.map((f, i) => (
-        <View key={f.vault} style={[styles.vaultRow, !last(listed.length + received.length + i) && styles.rowDivider]}>
-          <View style={styles.vaultText}>
-            <View style={styles.addrLine}>
-              <Text style={[styles.addr, styles.addrText]}>{asShown(f.vault)}</Text>
-              <CopyButton address={f.vault} />
-            </View>
-            <Text style={styles.goneText}>{t('mobile.vaults.pending_note')}</Text>
-          </View>
-          <Pressable onPress={() => onAccept(f)} hitSlop={8} accessibilityRole="button">
-            <Text style={styles.link}>{t('mobile.vaults.accept')}</Text>
+            <WalletMore name={name} onPress={() => nav.navigate('WalletDetail', {kind: 'vault', entry: entryOf(f), name, from: from ?? undefined})} />
           </Pressable>
         </View>
-      )),
-      // Transferred to this owner, still in the vault's timelock: nothing to do but wait, so no
-      // button — the vault becomes this key's by itself, and is then listed like any received one.
-      ...incoming.map((f, i) => (
-        <Pressable
-          key={f.vault}
-          style={[styles.vaultRow, !last(listed.length + received.length + waiting.length + i) && styles.rowDivider]}>
+      );
+    }),
+    // Handed to this owner and waiting for it to accept (older vaults): a signature.
+    ...waiting.map((f) => (
+      <View key={f.vault} style={[styles.group, styles.vaultRow]}>
+        <View style={styles.vaultText}>
+          <View style={styles.addrLine}>
+            <Text style={[styles.addr, styles.addrText]}>{asShown(f.vault)}</Text>
+            <CopyButton address={f.vault} />
+          </View>
+          <Text style={styles.goneText}>{t('mobile.vaults.pending_note')}</Text>
+        </View>
+        <Pressable onPress={() => onAccept(f)} hitSlop={8} accessibilityRole="button">
+          <Text style={styles.link}>{t('mobile.vaults.accept')}</Text>
+        </Pressable>
+      </View>
+    )),
+    // Transferred to this owner, still in the vault's timelock: nothing to do but wait, so no
+    // button — the vault becomes this key's by itself, and is then listed like any received one.
+    ...incoming.map((f) => {
+      const name = pendingLabel(owner.phrase);
+      return (
+        <View key={f.vault} style={[styles.group, styles.vaultRow]}>
           <View style={styles.vaultText}>
             <View style={styles.nameLine}>
               <Text style={styles.name} numberOfLines={1}>
-                {pendingLabel(g.owner.phrase)}
+                {name}
               </Text>
               <Text style={styles.tag}>{t('mobile.vaults.tag_received')}</Text>
-              <View style={styles.nameEnd}>
-                <CopyButton address={f.vault} />
-              </View>
             </View>
-            <Text style={styles.addr}>
-              {asShown(f.vault)}
-            </Text>
+            <Text style={styles.addr}>{asShown(f.vault)}</Text>
             <Text style={styles.goneText}>
               {t('mobile.vaults.arriving', {date: new Date((f.readyAt ?? 0) * 1000).toLocaleString(language, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'})})}
             </Text>
           </View>
-        </Pressable>
-      )),
-    ];
-  };
-
-  const groupSize = (g: (typeof groups)[number]) => g.listed.length + g.received.length + g.waiting.length + g.incoming.length;
-
-  /**
-   * Some owners' groups: under each owner's address with "Show owners" on, otherwise as one plain
-   * list. With `addTo`, that phrase's "＋ Add vault" ends the list.
-   */
-  const renderGroups = (gs: typeof groups, addTo: string | null) => {
-    // Run on under the vaults it divides from them; on its own card (with owners shown) it needs no divider.
-    const add = addTo ? (
-      <Pressable key="add" style={[styles.row, gs.length > 0 && !showOwners && styles.addTop]} onPress={() => onAdd(addTo)} disabled={busy != null}>
-        <Text style={styles.link}>{`＋ ${t('mobile.settings.add_vault')}`}</Text>
-        {busy === addTo ? <ActivityIndicator color={c.subtext} /> : null}
-      </Pressable>
-    ) : null;
-    if (showOwners) {
-      // Spaced like the page's own groups: the Add card sat flush under the last owner's vaults.
-      return (
-        <View style={styles.ownersStack}>
-          {gs.map((g) => {
-            const o = g.owner;
-            return (
-              <View key={o.key} style={styles.section}>
-                {/* The owner, and after it the copy button for its full address. A key whose address
-                    is not derived yet goes by its number until it is, with nothing to copy. */}
-                <View style={styles.groupLabelLine}>
-                  {/* Tapped, the owner's address as a QR code to show or share. */}
-                  <Pressable disabled={!o.address} onPress={() => setOwnerQr(o.address)} hitSlop={4} style={({pressed}) => pressed && styles.pressed} accessibilityRole="button">
-                    <Text style={[styles.groupLabel, styles.groupLabelInline, o.address && styles.ownerAddr]}>
-                      {o.address ? t('mobile.vaults.owner_header', {address: shortAddr(o.address)}) : t('mobile.vaults.owner_n', {n: o.keyIndex + 1})}
-                    </Text>
-                  </Pressable>
-                  {o.address ? <CopyButton address={o.address} size={13} /> : null}
-                </View>
-                <View style={styles.group}>{groupRows(g, 0, groupSize(g))}</View>
-              </View>
-            );
-          })}
-          {add ? <View style={styles.group}>{add}</View> : null}
+          <WalletMore name={name} onPress={() => nav.navigate('WalletDetail', {kind: 'vault', entry: entryOf(f), name})} />
         </View>
       );
-    }
-    const total = gs.reduce((n, g) => n + groupSize(g), 0);
-    let at = 0;
+    }),
+  ];
+
+  /**
+   * Some owners' cards: under each owner's address with "Show owners" on, otherwise one after
+   * another.
+   */
+  const renderGroups = (gs: typeof groups) => {
+    if (!gs.length) return null;
     return (
-      <View style={styles.group}>
-        {gs.map((g) => {
-          const out = groupRows(g, at, total);
-          at += groupSize(g);
-          return <React.Fragment key={g.owner.key}>{out}</React.Fragment>;
-        })}
-        {add}
+      <View style={styles.cards}>
+        {gs.map((g) => (
+          <React.Fragment key={g.owner.key}>{groupRows(g)}</React.Fragment>
+        ))}
       </View>
     );
   };
@@ -734,8 +611,9 @@ export function VaultListScreen() {
       ? [{id: IMPORTED, label: t('mobile.phrases.imported_keys'), groups: groups.filter((g) => g.owner.phrase === IMPORTED)}]
       : []),
   ];
-  // Last: every multisig vault, under the multisig's address, whichever key signs for it.
-  const multisig = groups.filter((g) => g.owner.phrase === MULTISIG);
+  // Every multisig vault, whichever key signs for it: cards like the others', told apart by their tag,
+  // with no header. Tron has none, and Settings › Services can hide them (they stay on the phone).
+  const multisig = multisigOn && !isTronNetwork(network) ? groups.filter((g) => g.owner.phrase === MULTISIG) : [];
 
   return (
     <ScrollView
@@ -756,121 +634,47 @@ export function VaultListScreen() {
           tintColor={c.text}
         />
       }>
-      {/* Every vault on one list: grouped under each owner's address when "Show owners" is on
-          (the ⋯ in the header), otherwise one plain list. Long press a header to copy it. With more
-          than one recovery phrase, each phrase's vaults are listed under its name, with its own Add. */}
+      {/* Every vault on one list; its owner is in its details (⋯). With more than one recovery phrase, each phrase's vaults are listed under its name. */}
+      {/* With sections, multisigs come before the first header: under one, they would read as its. */}
+      {pinned.length || (sections.length > 1 && multisig.length) ? (
+        <View style={styles.cards}>
+          {pinned.map(row)}
+          {sections.length > 1 ? renderGroups(multisig) : null}
+        </View>
+      ) : null}
       {sections.length > 1 ? (
-        sections.map((sec) => (
+        // One with nothing to list (all of its wallets pinned or hidden) has no header either.
+        sections.filter((sec) => sec.groups.length).map((sec) => (
           <View key={sec.id} style={styles.section}>
-            {/* The header opens what it names: the phrase's page (reveal, rename, delete), or the
-                list of imported keys (copy, delete). */}
+            {/* A phrase's header opens its page (reveal, rename, delete). Imported keys' is a label:
+                each key is managed in its wallet's details. */}
             <Pressable
               hitSlop={4}
               style={({pressed}) => [styles.sectionHead, pressed && styles.pressed]}
-              onPress={() => (sec.id === IMPORTED ? nav.navigate('RecoveryPhrases') : nav.navigate('VaultRecoveryPhrase', {phrase: sec.id}))}
-              accessibilityRole="button">
+              disabled={sec.id === IMPORTED}
+              onPress={() => nav.navigate('VaultRecoveryPhrase', {phrase: sec.id})}
+              accessibilityRole={sec.id === IMPORTED ? undefined : 'button'}>
               <Text style={[styles.groupLabel, styles.sectionLabel]}>{sec.label}</Text>
-              <Text style={styles.sectionChev}>›</Text>
+              {sec.id === IMPORTED ? null : <Text style={styles.sectionChev}>›</Text>}
             </Pressable>
-            {renderGroups(sec.groups, sec.id === IMPORTED ? null : sec.id)}
+            {renderGroups(sec.groups)}
           </View>
         ))
       ) : (
-        <>
-          {/* Multisig vaults are not the phrase's: they have their own section below. */}
-          {renderGroups(groups.filter((g) => g.owner.phrase !== MULTISIG), null)}
-          <SettingsGroup>
-            <Pressable style={styles.row} onPress={() => onAdd(sections[0]?.id ?? keyring.MAIN_PHRASE)} disabled={busy != null}>
-              <Text style={styles.link}>{`＋ ${t('mobile.settings.add_vault')}`}</Text>
-              {busy != null ? <ActivityIndicator color={c.subtext} /> : null}
-            </Pressable>
-          </SettingsGroup>
-        </>
+        renderGroups([...groups.filter((g) => g.owner.phrase !== MULTISIG), ...multisig])
       )}
-      {/* Tron has no multisig (Safe) vaults. */}
-      {/* Hidden with Multisig switched off in Settings › Services; the vaults stay on the phone. */}
-      {multisigOn && multisig.length > 0 && !isTronNetwork(network) ? (
-        <View style={styles.section}>
-          {/* Opens the multisig page: choosing one, approvals, taking one off the phone. */}
-          <Pressable
-            hitSlop={4}
-            style={({pressed}) => [styles.sectionHead, pressed && styles.pressed]}
-            onPress={() => nav.navigate('SafeVaults')}
-            accessibilityRole="button">
-            <Text style={[styles.groupLabel, styles.sectionLabel]}>{t('mobile.safemode.section')}</Text>
-            <Text style={styles.sectionChev}>›</Text>
-          </Pressable>
-          {renderGroups(multisig, null)}
+      {watched.some((v) => !v.pinned) ? (
+        <View style={sections.length > 1 ? styles.section : undefined}>
+          {sections.length > 1 ? (
+            <View style={styles.sectionHead}>
+              <Text style={[styles.groupLabel, styles.sectionLabel]}>{t('mobile.watch.label')}</Text>
+            </View>
+          ) : null}
+          <View style={styles.cards}>{watched.filter((v) => !v.pinned).map(row)}</View>
         </View>
       ) : null}
-      {/* A key imported on its own lists its vault under Imported private keys, a multisig its vault
-          under Multisig vaults. Creating, importing, naming and deleting recovery phrases has its own page. */}
-      <SettingsGroup>
-        <Pressable style={[styles.row, styles.rowDivider]} onPress={() => nav.navigate('ImportPrivateKey')}>
-          <Text style={styles.link}>{t('mobile.phrases.import_key')}</Text>
-          <Text style={styles.chev}>›</Text>
-        </Pressable>
-        {/* Not with Multisig switched off in Settings › Services. */}
-        {isTronNetwork(network) || !multisigOn ? null : (
-          <Pressable style={[styles.row, styles.rowDivider]} onPress={() => nav.navigate('AddSafeVault')}>
-            <Text style={styles.link}>{t('mobile.safemode.import')}</Text>
-            <Text style={styles.chev}>›</Text>
-          </Pressable>
-        )}
-        <Pressable style={styles.row} onPress={() => nav.navigate('RecoveryPhrases')}>
-          <Text style={styles.link}>{t('mobile.phrases.manage')}</Text>
-          <Text style={styles.chev}>›</Text>
-        </Pressable>
-      </SettingsGroup>
-      <Sheet visible={menuOpen} title={t('mobile.settings.choose_vault')} onClose={() => setMenuOpen(false)}>
-        <View style={styles.menuCard}>
-          <View style={[styles.menuRow, styles.rowDivider]}>
-            <Text style={styles.menuLabel}>{t('mobile.vaults.show_owners')}</Text>
-            <Switch value={showOwners} onValueChange={toggleOwners} />
-          </View>
-          {/* Vaults given away stay on the phone's list; they are shown only when asked for. */}
-          <View style={[styles.menuRow, styles.rowDivider]}>
-            <Text style={styles.menuLabel}>{t('mobile.vaults.show_transferred')}</Text>
-            <Switch value={showTransferred} onValueChange={toggleTransferred} />
-          </View>
-          {/* Vaults removed from the list, to restore: offered only once there is one. */}
-          {allVaults.some((v) => v.hidden) ? (
-            <Pressable
-              style={({pressed}) => [styles.menuRow, styles.rowDivider, pressed && styles.pressed]}
-              onPress={() => {
-                setMenuOpen(false);
-                nav.navigate('RemovedVaults');
-              }}
-              accessibilityRole="button">
-              <Text style={styles.menuLabel}>{t('mobile.vaults.removed_vaults')}</Text>
-              <Text style={styles.chev}>›</Text>
-            </Pressable>
-          ) : null}
-          {/* Last: the Safe vaults' own page — adding one (the owner's key, the Safe's address),
-              choosing one, taking one off the phone. */}
-          {isTronNetwork(network) || !multisigOn ? null : (
-            <Pressable
-              style={({pressed}) => [styles.menuRow, pressed && styles.pressed]}
-              onPress={() => {
-                setMenuOpen(false);
-                nav.navigate('SafeVaults');
-              }}
-              accessibilityRole="button">
-              <Text style={styles.menuLabel}>{t('mobile.safemode.menu')}</Text>
-              <Text style={styles.chev}>›</Text>
-            </Pressable>
-          )}
-        </View>
-      </Sheet>
+      <AddWalletButton onPress={() => nav.navigate('AddWallet', {kind: 'vault'})} />
       {sheet}
-      <ReceiveDialog
-        visible={ownerQr !== null}
-        onClose={() => setOwnerQr(null)}
-        vault={ownerQr}
-        networkLabel={networkLabel(network, t)}
-        title={t('mobile.vaults.owner_qr_title')}
-        sub={t('mobile.vaults.owner_qr_sub', {network: networkLabel(network, t)})}
-      />
     </ScrollView>
   );
 }
@@ -884,7 +688,6 @@ const makeStyles = (c: Colors) =>
     vaultText: {flex: 1, gap: 3},
     nameLine: {flexDirection: 'row', alignItems: 'center', gap: 6},
     name: {color: c.text, fontSize: 15, fontWeight: '600', flexShrink: 1},
-    tagGood: {color: c.success, borderColor: c.success},
     tag: {color: c.subtext, fontSize: 11, fontWeight: '600', borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1, overflow: 'hidden'},
     // Full, and small enough to wrap to two lines rather than be cut: vaults are told apart by
     // their address, and an elided middle is where two would differ.
@@ -892,25 +695,15 @@ const makeStyles = (c: Colors) =>
     addrLine: {flexDirection: 'row', alignItems: 'flex-start', gap: 6},
     addrText: {flexShrink: 1},
     addr: {color: c.subtext, fontSize: 13, fontFamily: MONO, fontWeight: '700', lineHeight: 18},
-    // Pushed to the end of the name's line.
-    // The name line's right end, top right: the check on the vault in front, else the copy button.
-    nameEnd: {marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 12},
-    // A group's header when it is an address: the address font, small enough to fit on one line.
-    ownerAddr: {fontSize: 13, fontFamily: MONO, fontWeight: '400'},
     gone: {opacity: 0.45},
     goneText: {color: c.warning, fontSize: 12},
-    // A pushed screen's header: sized to the bar's 44, as the Trade screen's ⋯ (see TradeMenu).
-    moreBtn: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
-    menuCard: {backgroundColor: c.card, borderRadius: 20, paddingHorizontal: 16},
-    menuRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 56},
-    menuLabel: {color: c.text, fontSize: 16, fontWeight: '600'},
     fromText: {color: c.subtext, fontSize: 12},
     pressed: {opacity: 0.6},
     checkHidden: {opacity: 0},
     link: {color: c.accent, fontSize: 15, fontWeight: '600'},
-    ownersStack: {gap: 16},
+    // A card for each wallet.
+    cards: {gap: 12},
     sectionHead: {flexDirection: 'row', alignItems: 'center', marginTop: 8, marginBottom: 6, paddingRight: 16},
     sectionLabel: {flexShrink: 1, marginTop: 0, marginBottom: 0},
     sectionChev: {color: c.subtext, fontSize: 18, fontWeight: '300', marginLeft: 4},
-    addTop: {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
   });

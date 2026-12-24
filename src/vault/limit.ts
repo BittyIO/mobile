@@ -9,17 +9,17 @@
  * spender (CoW's vault relayer) for the sell token once (see {@link prepareIntent}), and the CoW
  * intent adapter must be enabled.
  */
-import {encodeAbiParameters, parseAbi, parseUnits, type Address, type Hex} from 'viem';
+import {encodeAbiParameters, isHex, parseAbi, parseUnits, type Address, type Hex} from 'viem';
 import type {Signer} from '@/wallet/signer';
 import {apiFetch, CHAIN_ID, publicClientFor, type Network} from '@/core/chain';
 import {BALANCE_ERC20, GPV2_SETTLEMENT, KIND_BUY, KIND_SELL, LIMIT_APP_DATA_HASHES, ORDER_712_TYPES, ORDER_TUPLE, VAULT_ORDER_712_TYPES, VAULT_ORDER_SINCE, buildLimitAppData, cowAdapterVersion, cowFeeBps, cowApiBase, cowFeeRecipient, cowSupported, orderSignerSig, vaultOrderDomain} from '@/core/cow';
 import {VAULT_INTENT_ABI} from '@/core/abi';
-import {intentAdapters} from '@/core/protocols';
+import {adapterByName, intentAdapters} from '@/core/protocols';
 import {assetMeta} from '@/core/assets';
 import {relayVaultWrite, relayVaultMulticall, type VaultCall} from './relay';
 import {buildSetupCalls} from './trade-setup';
 import {vaultImplVersion} from './manage';
-import {fetchUniswapXOrders, uniswapXAdapter} from './uniswapx';
+import {fetchUniswapXOrders, fetchUniswapXOrdersForRotation, uniswapXAdapter} from './uniswapx';
 
 
 export type CowOrder = {
@@ -31,6 +31,7 @@ export type CowOrder = {
   buyAmount: string;
   validTo: number;
   status: string;
+  signingScheme?: string;
   /**
    * When CoW accepted the order, ISO-8601. Present on every order the account endpoint returns.
    *
@@ -354,6 +355,62 @@ export async function fetchRecentOrders(vault: Address, network: Network): Promi
   }
 }
 
+/** Check every CoW page for rotation. Unlike the recent display list, every read must succeed. */
+export async function hasOpenLimitOrdersForRotation(vault: Address, network: Network): Promise<boolean> {
+  const cow = async (): Promise<boolean> => {
+    if (!cowSupported(network)) return false;
+    const limit = 1000;
+    const client = publicClientFor(network);
+    let clone: Address | undefined;
+    for (let offset = 0; ; offset += limit) {
+      const res = await apiFetch(`${cowApiBase(network)}/account/${vault}/orders?limit=${limit}&offset=${offset}`);
+      if (!res.ok) throw new Error(`CoW orders: HTTP ${res.status}`);
+      const page: unknown = await res.json();
+      if (!Array.isArray(page) || page.length > limit ||
+          !page.every((o: unknown) => o && typeof o === 'object' && 'status' in o && typeof o.status === 'string' && o.status.length > 0 &&
+            'uid' in o && typeof o.uid === 'string' && o.uid.length > 2 && isHex(o.uid))) {
+        throw new Error('CoW orders: invalid response');
+      }
+      const possible = (page as CowOrder[]).filter((o) =>
+        !(o.status === 'presignaturePending' && o.signingScheme === 'presign') && mayBeOpenForRotation(o));
+      // Unknown statuses and pending non-presign orders cannot be proved closed.
+      if (possible.some((o) => o.status !== 'open')) return true;
+      if (possible.length) {
+        if (!clone) {
+          const adapter = adapterByName(network, 'CoW Swap');
+          if (!adapter) throw new Error('CoW adapter: unavailable');
+          clone = await client.readContract({address: vault, abi: CLONE_ABI, functionName: 'getClone', args: [adapter]});
+        }
+        // CoW can keep reporting an on-chain-cancelled order as open until it expires.
+        // A missing clone cannot prove that the open orders were cancelled.
+        const ownClone = clone;
+        if (/^0x0+$/.test(ownClone)) return true;
+        const reads = await client.multicall({
+          allowFailure: true,
+          contracts: possible.map((o) => ({address: ownClone, abi: CLONE_ABI, functionName: 'isOrderCancelled', args: [o.uid as Hex]}) as const),
+        });
+        if (reads.length !== possible.length || reads.some((r) => r.status !== 'success' || typeof r.result !== 'boolean')) {
+          throw new Error('CoW order cancellations: unavailable');
+        }
+        if (reads.some((r) => r.result !== true)) return true;
+      }
+      if (page.length < limit) return false;
+    }
+  };
+  const ux = async (): Promise<boolean> => {
+    if (!uniswapXAdapter(network)) return false;
+    const orders = await fetchUniswapXOrdersForRotation(vault, network);
+    return orders.some(mayBeOpenForRotation);
+  };
+  const [cowOpen, uxOpen] = await Promise.all([cow(), ux()]);
+  return cowOpen || uxOpen;
+}
+
+/** Unknown statuses cannot prove an order is closed. */
+function mayBeOpenForRotation(order: CowOrder): boolean {
+  return !['fulfilled', 'filled', 'cancelled', 'expired'].includes(order.status);
+}
+
 const CLONE_ABI = parseAbi([
   'function getClone(address protocol) view returns (address)',
   'function isOrderCancelled(bytes orderId) view returns (bool)',
@@ -442,18 +499,26 @@ export async function fetchSettlements(vault: Address, network: Network): Promis
     const base = cowApiBase(network);
     const [tradesRes, orders] = await Promise.all([apiFetch(`${base}/trades?owner=${vault}`), fetchRecentOrders(vault, network)]);
     if (!tradesRes.ok) return out;
-    const trades = (await tradesRes.json()) as {orderUid: string; txHash?: string}[];
-    if (!Array.isArray(trades)) return out;
-    const appDataByUid = new Map(orders.map((o) => [o.uid.toLowerCase(), (o.appData ?? '').toLowerCase()]));
-    for (const tr of trades) {
-      if (!tr.txHash) continue;
-      const appData = appDataByUid.get(tr.orderUid.toLowerCase());
-      // A TWAP part carries a salted appData; anything else that is not the standard one is treated
-      // as a plain limit order.
-      out.set(tr.txHash.toLowerCase(), {orderUid: tr.orderUid, twap: !!appData && !LIMIT_APP_DATA_HASHES.has(appData)});
-    }
+    const trades = (await tradesRes.json()) as CowTrade[];
+    return Array.isArray(trades) ? settlementsFrom(trades, orders) : out;
   } catch {
     // Best effort: the history still shows the fill, just as a generic trade.
+  }
+  return out;
+}
+
+export type CowTrade = {orderUid: string; txHash?: string};
+
+/** CoW's fills and orders, once read, as what each settlement transaction was. */
+export function settlementsFrom(trades: CowTrade[], orders: CowOrder[]): Map<string, SettlementMeta> {
+  const out = new Map<string, SettlementMeta>();
+  const appDataByUid = new Map(orders.map((o) => [o.uid.toLowerCase(), (o.appData ?? '').toLowerCase()]));
+  for (const tr of trades) {
+    if (!tr.txHash) continue;
+    const appData = appDataByUid.get(tr.orderUid.toLowerCase());
+    // A TWAP part carries a salted appData; anything else that is not the standard one is treated
+    // as a plain limit order.
+    out.set(tr.txHash.toLowerCase(), {orderUid: tr.orderUid, twap: !!appData && !LIMIT_APP_DATA_HASHES.has(appData)});
   }
   return out;
 }

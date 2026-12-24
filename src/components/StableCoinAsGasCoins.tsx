@@ -9,6 +9,7 @@ import {feeWeth, getStableCoinAsGasConfig, setStableCoinAsGasCoins, STABLE_COIN_
 
 import {TokenIcon} from '@/components/TokenIcon';
 import {PendingSwitch} from '@/components/PendingSwitch';
+import {useWatching} from '@/vault/watch-only';
 import {useConfirmAction} from '@/components/ConfirmAction';
 import {relayGasFor} from '@/vault/fee-quote';
 import {useT} from '@/i18n';
@@ -40,7 +41,7 @@ export function StableCoinAsGasCoins({
    * A row drawn after the coins in the same card — the page's fee reserve, which is held in the
    * first of these coins and so belongs with them. Not draggable: it is not a coin.
    */
-  trailing?: {title: string; value: string; onPress: () => void};
+  trailing?: {title: string; value: string; onPress?: () => void};
 }) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
@@ -49,6 +50,7 @@ export function StableCoinAsGasCoins({
   const network = useNetwork((s) => s.network);
   const stablecoins = useAssetCatalog(network).filter((a) => a.kind === 'stable');
   const vault = useActiveVaultAddress(network);
+  const watching = useWatching(network);
 
   const [cfg, setCfg] = useState<StableCoinAsGasConfig | null | 'loading'>('loading');
   // Deployed yet? A counterfactual vault has no config to read: it shows the defaults it will start
@@ -85,7 +87,7 @@ export function StableCoinAsGasCoins({
   const coins = inFeeCoinOrder(network, vault, listed);
   const drag = useReorder({
     items: coins,
-    enabled: true,
+    enabled: !watching,
     onReorder: (next) => {
       setFeeCoinOrder(network, vault, next.map((a) => a.symbol));
       setOrdered((n) => n + 1);
@@ -196,11 +198,11 @@ export function StableCoinAsGasCoins({
           </Animated.View>
         ))}
         {trailing ? (
-          <Pressable style={[styles.row, styles.rowLast, rows === 0 && styles.rowFirst]} onPress={trailing.onPress}>
+          <Pressable style={[styles.row, styles.rowLast, rows === 0 && styles.rowFirst]} onPress={trailing.onPress} disabled={!trailing.onPress}>
             <Text style={styles.sym}>{trailing.title}</Text>
             <View style={styles.trailingValue}>
               <Text style={styles.value}>{trailing.value}</Text>
-              <Text style={styles.chev}>›</Text>
+              {trailing.onPress ? <Text style={styles.chev}>›</Text> : null}
             </View>
           </Pressable>
         ) : null}

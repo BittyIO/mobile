@@ -3,7 +3,7 @@ import {NETWORK_FEATURES, isTronNetwork} from '@/core/chain';
 import React, {useEffect} from 'react';
 import {ActivityIndicator, Linking, Platform, StatusBar, StyleSheet, View} from 'react-native';
 import {SafeAreaProvider, useSafeAreaInsets} from 'react-native-safe-area-context';
-import {NavigationContainer, DarkTheme, DefaultTheme} from '@react-navigation/native';
+import {NavigationContainer, DarkTheme, DefaultTheme, getFocusedRouteNameFromRoute} from '@react-navigation/native';
 import {navigationRef} from '@/core/open-link';
 import {codeFromUrl, REFERRAL, setReferralFromLink} from '@/vault/referral';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
@@ -11,14 +11,17 @@ import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {VaultOnly} from '@/components/VaultOnly';
 import {useWallet} from '@/wallet/store';
 import {TabIcon, type TabName} from '@/components/TabIcon';
+import {FrontNetwork} from '@/components/FrontNetwork';
 import {NetworkSwitcher} from '@/components/NetworkSwitcher';
 import {VaultSwitcher} from '@/components/VaultSwitcher';
-import {useLaunchUpdateCheck} from '@/core/app-update';
 import {useVaultAppCheck} from '@/vault/useVaultAppCheck';
+import {startFollowingOwner} from '@/vault/follow-owner';
 import {useGuardProtocols} from '@/core/guard-catalog';
 import {useAutoUpgradePlan} from '@/vault/auto-upgrade';
 import {networkLabel, useNetwork} from '@/core/network-store';
+import {useShowsAll} from '@/core/network-view';
 import type {NodeChain} from '@/core/rpc-store';
+import type {VaultRef} from '@/core/vault-store';
 import {RISK_TITLE} from '@/components/riskFormat';
 import {ToastHost} from '@/components/Toast';
 import {resumePending} from '@/vault/pending';
@@ -49,14 +52,16 @@ const HEADER_TRANSPARENT = Platform.OS === 'ios';
  * is opaque and does not have this transition.
  */
 const MAIN_NATIVE_BAR = Platform.OS === 'ios';
-function mainBarOptions() {
+/** The tabs that can be of every network at once, their network picker offering it (core/network-view). */
+const ofEveryNetwork = (tab: string) => tab === 'Overview' || tab === 'Earn';
+function mainBarOptions(home: boolean) {
   return {
     headerShown: true,
     title: '',
     unstable_headerLeftItems: () => [
-      {type: 'custom' as const, hidesSharedBackground: true, element: <VaultSwitcher stack />},
+      {type: 'custom' as const, hidesSharedBackground: true, element: <VaultSwitcher stack home={home} />},
     ],
-    unstable_headerRightItems: () => [{type: 'custom' as const, hidesSharedBackground: true, element: <NetworkSwitcher stack />}],
+    unstable_headerRightItems: () => [{type: 'custom' as const, hidesSharedBackground: true, element: <NetworkSwitcher stack home={home} />}],
   };
 }
 
@@ -78,6 +83,16 @@ export type RootStackParamList = {
   /** Choose wallet: the header's page in wallet mode, as VaultList is in vault mode. */
   WalletList: undefined;
   /** Choose wallet › ⋯ › Hidden wallets: the ones taken off the list, to restore. */
+  /** Choose wallet › Manage wallets. See {ManageWalletsScreen}. */
+  ManageWallets: undefined;
+  /**
+   * Choose wallet › ⋯: one wallet's details. `index` is its entry on the list; `entry` one not on it
+   * yet, with the `name` its row shows. See {WalletDetailScreen}.
+   */
+  WalletDetail: {kind: 'vault' | 'wallet'; index?: number; entry?: VaultRef; name?: string; from?: string; to?: string};
+  /** Wallet details › Source: every wallet of one seed phrase. */
+  /** `kind`: which addresses, the smart wallets' or the normal wallets'. */
+  PhraseAddresses: {phrase: string; kind: 'vault' | 'wallet'};
   HiddenWallets: undefined;
   /** Wallet mode's Send (see core/account-mode): `to` prefilled for "To vault", `symbol` the asset. */
   WalletSend: {to?: string; symbol?: string} | undefined;
@@ -138,7 +153,8 @@ export type RootStackParamList = {
    * tabs and never reached the stack at all.
    */
   TradePair: TradeParams;
-  Transactions: {tab?: 'confirming'} | undefined;
+  /** `waiting`: open on what a multisig's owners still have to sign. */
+  Transactions: {tab?: 'waiting'} | undefined;
   /**
    * Every order the vault has placed — the Cancelled bucket included.
    *
@@ -166,6 +182,9 @@ export type RootStackParamList = {
   /** What relay fees are billed in, and the float the app will not spend below. */
   NetworkFee: undefined;
   GeneralWallet: undefined;
+  HardwareWallets: undefined;
+  /** Temporary: step 1 of Ledger support. */
+  LedgerTest: undefined;
   /** Settings › Services: which parts of the app show. See {ServicesScreen}. */
   Services: undefined;
   /** Settings › Premium, and every "half the fee with Premium" line. See {PremiumScreen}. */
@@ -209,10 +228,9 @@ export type RootStackParamList = {
   VaultLock: undefined;
   /** Settings › Vaults: every vault on this phone, and the ones its keys own that are not yet. */
   VaultList: undefined;
-  AddSafeVault: undefined;
-  /** Choose vault › ⋯ › Safe multi-sig: the Safe vaults on this phone, and adding one. */
-  SafeVaults: undefined;
-  /** Choose vault › ⋯ › Removed vaults: the vaults swiped off the list, to restore. */
+  /** `existing`: opened to import a multisig that exists, with no way to create one. */
+  AddSafeVault: {existing?: boolean} | undefined;
+  /** Choose vault › ⋯ › Hidden wallets: the vaults swiped off the list, to restore. */
   RemovedVaults: undefined;
   ManageMultisig: {safe: `0x${string}`; payer?: `0x${string}`};
   MakeMultisig: undefined;
@@ -228,10 +246,18 @@ export type RootStackParamList = {
   VaultRecoveryPhrase: {phrase?: string} | undefined;
   /** Security › Recovery phrases: every phrase on the phone, and adding one. */
   RecoveryPhrases: undefined;
+  /** Manage wallets › Imported private keys: every key imported into this phone. */
+  PrivateKeys: undefined;
   /** Add a recovery phrase: a new one (its words, then the check) or one imported. */
-  AddRecoveryPhrase: {mode: 'create' | 'import'};
+  AddRecoveryPhrase: {mode: 'create' | 'import'; toTop?: boolean};
+  /** Choose wallet › Add a new wallet. `kind`: the list it was opened from. */
+  AddWallet: {kind: 'vault' | 'wallet'};
+  WatchWallet: undefined;
+  /** Add a new wallet › Generate a new wallet: from a seed phrase here, or a new one. */
+  GenerateWallet: {kind: 'vault' | 'wallet'};
   /** Import a private key: its vault goes under Imported private keys. */
-  ImportPrivateKey: undefined;
+  /** `stay`: back to the page it was opened from, with the same wallet in front, once imported. */
+  ImportPrivateKey: {stay?: boolean} | undefined;
   /** Show one owner key: a phrase's account (`phrase`, `account`) or an imported key (`imported`). */
   ExportPrivateKey: {address: `0x${string}`; phrase?: string; account?: number; imported?: `0x${string}`};
   VaultAssetManager: undefined;
@@ -299,6 +325,12 @@ function EarnTab() {
   const noDefi = useNoDefi();
   const network = useNetwork((s) => s.network);
   const tronWallet = isTronNetwork(network);
+  const showsAll = useShowsAll();
+  // Of every network: whichever is in front, that one having no Earn takes nothing off the others.
+  if (showsAll) {
+    const {EarnScreen} = require('@/screens/EarnScreen') as typeof import('@/screens/EarnScreen');
+    return <EarnScreen />;
+  }
   if (noDefi) {
     const {TronUnavailableScreen} = require('@/screens/TronUnavailableScreen');
     return <TronUnavailableScreen feature="earn" />;
@@ -326,10 +358,10 @@ function TradeTab() {
 
 function MainTabs() {
   const {t} = useT();
-  // Once a session reaches the vault: is a newer build out? See {useLaunchUpdateCheck}.
-  useLaunchUpdateCheck(t);
   // The vault in front runs a release this app is too old for: ask for the app update first.
   useVaultAppCheck(t);
+  // On each network, the wallet in front is the entry of whoever owns it there.
+  useEffect(startFollowingOwner, []);
   const colors = useColors();
   // Setting an explicit height opts out of the navigator's own safe-area handling, so the home
   // indicator's space has to be added back by hand or the bar sits under it.
@@ -340,6 +372,8 @@ function MainTabs() {
   const earnOn = useService('earn');
   const tradeOn = useService('trade');
   return (
+    <>
+    <FrontNetwork />
     <Tab.Navigator
       screenOptions={({route}) => ({
         /**
@@ -383,9 +417,9 @@ function MainTabs() {
          * made the page's name shift with the chain's name. The corner is also where a thumb
          * already goes for it.
          */
-        headerRight: () => <NetworkSwitcher />,
+        headerRight: () => <NetworkSwitcher home={ofEveryNetwork(route.name)} />,
         // The vault, opposite the chain, on every tab.
-        headerLeft: () => <VaultSwitcher />,
+        headerLeft: () => <VaultSwitcher home={ofEveryNetwork(route.name)} />,
         // iOS: the bar is the stack's native one, on the Main screen below — see {MAIN_NATIVE_BAR}.
         headerShown: !MAIN_NATIVE_BAR,
         /**
@@ -430,6 +464,7 @@ function MainTabs() {
           nobody has to learn beats one that is a shade more accurate. */}
       <Tab.Screen name="Settings" options={{title: t('vault.settings')}} getComponent={() => require('@/screens/SettingsScreen').SettingsScreen} />
     </Tab.Navigator>
+    </>
   );
 }
 
@@ -519,7 +554,7 @@ function Root() {
           // As above: a pushed screen covers the tabs, and the tabs keep measuring underneath it.
           freezeOnBlur: true,
         }}>
-        <Stack.Screen name="Main" component={MainTabs} options={MAIN_NATIVE_BAR ? mainBarOptions() : {headerShown: false}} />
+        <Stack.Screen name="Main" component={MainTabs} options={({route}) => (MAIN_NATIVE_BAR ? mainBarOptions(ofEveryNetwork(getFocusedRouteNameFromRoute(route) ?? 'Overview')) : {headerShown: false})} />
         <Stack.Screen name="WalletSend" getComponent={() => require('@/screens/WalletSendScreen').WalletSendScreen} options={{title: t('vault.send')}} />
         <Stack.Screen
           name="Payments"
@@ -672,6 +707,8 @@ function Root() {
         <Stack.Screen name="Services" getComponent={() => require('@/screens/ServicesScreen').ServicesScreen} options={{title: t('mobile.services.title')}} />
         <Stack.Screen name="Premium" getComponent={() => require('@/screens/PremiumScreen').PremiumScreen} options={{title: t('mobile.premium.title')}} />
         <Stack.Screen name="Referral" getComponent={() => require('@/screens/ReferralScreen').ReferralScreen} options={{title: t('mobile.premium.ref_title')}} />
+        <Stack.Screen name="HardwareWallets" getComponent={() => require('@/screens/HardwareWalletsScreen').HardwareWalletsScreen} options={{title: t('mobile.hardware.title')}} />
+        <Stack.Screen name="LedgerTest" getComponent={() => require('@/screens/LedgerTestScreen').LedgerTestScreen} options={{title: 'Ledger test'}} />
         <Stack.Screen
           name="GeneralWallet"
           getComponent={() => require('@/screens/GeneralWalletScreen').GeneralWalletScreen}
@@ -726,10 +763,15 @@ function Root() {
         />
         <Stack.Screen name="VaultList" getComponent={() => require('@/screens/VaultListScreen').VaultListScreen} options={{title: t('mobile.settings.choose_vault')}} />
         <Stack.Screen name="WalletList" getComponent={() => require('@/screens/WalletListScreen').WalletListScreen} options={{title: t('mobile.account.choose_wallet')}} />
-        <Stack.Screen name="HiddenWallets" getComponent={() => require('@/screens/HiddenWalletsScreen').HiddenWalletsScreen} options={{title: t('mobile.account.hidden_wallets')}} />
-        <Stack.Screen name="AddSafeVault" getComponent={() => require('@/screens/AddSafeVaultScreen').AddSafeVaultScreen} options={{title: t('mobile.safe.add_safe_title')}} />
-        <Stack.Screen name="SafeVaults" getComponent={() => require('@/screens/SafeVaultsScreen').SafeVaultsScreen} options={{title: t('mobile.safemode.menu')}} />
-        <Stack.Screen name="RemovedVaults" getComponent={() => require('@/screens/RemovedVaultsScreen').RemovedVaultsScreen} options={{title: t('mobile.vaults.removed_vaults')}} />
+        <Stack.Screen name="PhraseAddresses" getComponent={() => require('@/screens/PhraseAddressesScreen').PhraseAddressesScreen} options={{title: t('mobile.walletdetail.addresses')}} />
+        <Stack.Screen name="WalletDetail" getComponent={() => require('@/screens/WalletDetailScreen').WalletDetailScreen} options={{title: t('mobile.walletdetail.title')}} />
+        <Stack.Screen name="AddWallet" getComponent={() => require('@/screens/AddWalletScreen').AddWalletScreen} options={{title: t('mobile.account.add_wallet')}} />
+        <Stack.Screen name="GenerateWallet" getComponent={() => require('@/screens/GenerateWalletScreen').GenerateWalletScreen} options={{title: t('mobile.account.generate')}} />
+        <Stack.Screen name="ManageWallets" getComponent={() => require('@/screens/ManageWalletsScreen').ManageWalletsScreen} options={{title: t('mobile.account.manage_wallets')}} />
+        <Stack.Screen name="HiddenWallets" getComponent={() => require('@/screens/HiddenWalletsScreen').HiddenWalletsScreen} options={{title: t('mobile.vaults.hidden_wallets')}} />
+        <Stack.Screen name="WatchWallet" getComponent={() => require('@/screens/WatchWalletScreen').WatchWalletScreen} options={{title: t('mobile.watch.title')}} />
+        <Stack.Screen name="AddSafeVault" getComponent={() => require('@/screens/AddSafeVaultScreen').AddSafeVaultScreen} options={({route}) => ({title: t(route.params?.existing ? 'mobile.safemode.import' : 'mobile.safe.add_safe_title')})} />
+        <Stack.Screen name="RemovedVaults" getComponent={() => require('@/screens/RemovedVaultsScreen').RemovedVaultsScreen} options={{title: t('mobile.vaults.hidden_wallets')}} />
         <Stack.Screen name="MakeMultisig" getComponent={() => require('@/screens/MakeMultisigScreen').MakeMultisigScreen} options={{title: t('mobile.multisigsetup.title')}} />
         <Stack.Screen name="ManageMultisig" getComponent={() => require('@/screens/ManageMultisigScreen').ManageMultisigScreen} options={{title: t('mobile.safemode.owners_row')}} />
         <Stack.Screen name="VaultLock" getComponent={() => require('@/screens/VaultLockScreen').VaultLockScreen} options={{title: t('mobile.vault.vault_lock')}} />
@@ -756,6 +798,7 @@ function Root() {
           options={{title: t('mobile.vault.set_asset_manager')}}
         />
         <Stack.Screen name="VaultRecoveryPhrase" getComponent={() => require('@/screens/RecoveryPhraseScreen').RecoveryPhraseScreen} options={{title: t('mobile.settings.recovery_phrase')}} />
+        <Stack.Screen name="PrivateKeys" getComponent={() => require('@/screens/PrivateKeysScreen').PrivateKeysScreen} options={{title: t('mobile.phrases.imported_keys')}} />
         <Stack.Screen name="RecoveryPhrases" getComponent={() => require('@/screens/RecoveryPhrasesScreen').RecoveryPhrasesScreen} options={{title: t('mobile.phrases.title')}} />
         <Stack.Screen name="AddRecoveryPhrase" getComponent={() => require('@/screens/AddRecoveryPhraseScreen').AddRecoveryPhraseScreen} options={{title: t('mobile.phrases.add_title')}} />
         <Stack.Screen name="ExportPrivateKey" getComponent={() => require('@/screens/ExportPrivateKeyScreen').ExportPrivateKeyScreen} options={{title: t('mobile.phrases.show_key')}} />

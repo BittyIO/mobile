@@ -5,6 +5,7 @@ import {Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View} from '
 import type {RouteProp} from '@react-navigation/native';
 import {useNavigation, useRoute} from '@react-navigation/native';
 import {ConfirmButton} from '@/components/Button';
+import {useWatching} from '@/vault/watch-only';
 import {showTx} from '@/components/Toast';
 import {exceedsMax} from '@/components/AmountInput';
 import {ClearBtn} from '@/components/ClearBtn';
@@ -61,6 +62,7 @@ export function EarnActionScreen() {
   const specific = !!(params.protocol && params.asset);
 
   const unlocked = useWallet((s) => s.unlocked);
+  const watching = useWatching(useNetwork((s) => s.network));
   const getSigner = useWallet((s) => s.signer);
   const owner = useWallet((s) => s.address);
   const network = useNetwork((s) => s.network);
@@ -238,7 +240,7 @@ export function EarnActionScreen() {
           key: specific ? 'free' : a.symbol,
           label: displaySymbol(a.symbol),
           sub: `${balanceReadFailed(bal.balances, a.symbol) ? '—' : fmtNum(depositableOf(a.symbol))} ${displaySymbol(a.symbol)}`,
-          icon: <TokenIcon symbol={a.symbol} size={30} />,
+          icon: <TokenIcon symbol={a.symbol} size={30} network={network} />,
         })),
         ...(reserveCoin
           ? [
@@ -249,7 +251,7 @@ export function EarnActionScreen() {
                 sub: `${balanceReadFailed(bal.balances, reserveCoin.symbol)
                   ? '—'
                   : fmtNum(reserveHeld(reserve.size, floor6(Number(balanceOfSymbol(bal.balances, reserveCoin.symbol) || 0))))} ${displaySymbol(reserveCoin.symbol)}`,
-                icon: <TokenIcon symbol={reserveCoin.symbol} size={30} />,
+                icon: <TokenIcon symbol={reserveCoin.symbol} size={30} network={network} />,
                 disabled: true,
               },
             ]
@@ -305,7 +307,7 @@ export function EarnActionScreen() {
     !firstStakeShort &&
     !gateBlocked &&
     !reserveNotice &&
-    unlocked && !!owner && !!protocol && !!targetAsset && !!feeCoin && Number(amount) > 0 && status !== 'busy' && !exceedsMax(amount, max);
+    !watching && unlocked && !!owner && !!protocol && !!targetAsset && !!feeCoin && Number(amount) > 0 && status !== 'busy' && !exceedsMax(amount, max);
 
   const nav = useNavigation();
   const nativePrices = usePrices(network, 0, useMemo(() => [NATIVE[network].wrapped], [network]));
@@ -606,7 +608,7 @@ export function EarnActionScreen() {
               */}
             {canPickSource ? (
               <Pressable style={styles.symPill} onPress={() => setPicker(true)} hitSlop={6}>
-                <TokenIcon symbol={targetSymbol} size={20} />
+                <TokenIcon symbol={targetSymbol} size={20} network={network} />
                 <Text style={styles.fieldSym}>{displaySymbol(targetSymbol)}</Text>
                 {/* Where it comes from, when not the free balance — as the order sheet's pay pill says. */}
                 {tickedPositions.length ? (
@@ -627,7 +629,7 @@ export function EarnActionScreen() {
               </Pressable>
             ) : (
               <View style={styles.symPill}>
-                <TokenIcon symbol={targetSymbol} size={20} />
+                <TokenIcon symbol={targetSymbol} size={20} network={network} />
                 <Text style={styles.fieldSym}>{displaySymbol(targetSymbol)}</Text>
               </View>
             )}

@@ -3,7 +3,7 @@ import {useWalletMode} from '@/core/account-mode';
 import {useNetwork} from '@/core/network-store';
 import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
 import React, {useState} from 'react';
-import {Alert, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Alert, Platform, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
@@ -148,6 +148,8 @@ export function SettingsScreen() {
         {/* Which parts of the app show at all — the general wallet, Bridge, Earn, Trade, and crypto
             and stock assets. All on by default; see {ServicesScreen}. */}
         <Row icon="services" title={t('mobile.services.title')} onPress={() => nav.navigate('Services')} />
+        {/* Not finished: in a debug build on Android only, where it is tried over the USB cable. */}
+        {__DEV__ && Platform.OS === 'android' ? <Row icon="wallet" title={t('mobile.hardware.title')} onPress={() => nav.navigate('HardwareWallets')} /> : null}
         {/* Which build this is — the first thing asked when something looks wrong — and a tap to ask
             whether a newer one is out (see {fetchUpdateInfo}). */}
         <Row icon="settings" title={t('mobile.settings.app_version')} value={APP_VERSION} onPress={checkForUpdate} last />

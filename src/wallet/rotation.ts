@@ -23,7 +23,9 @@
 import type {Address, LocalAccount} from 'viem';
 import type {HDKey} from 'viem/accounts';
 import {publicClientFor, type Network} from '@/core/chain';
-import {NETWORKS} from '@/core/network-store';
+import {NETWORKS, networkLabel} from '@/core/network-store';
+import {useLanguage} from '@/core/language-store';
+import {translate} from '@/i18n';
 import {FORWARDER_ABI, VAULT_FWD_ABI} from '@/core/abi';
 import type {Signer} from './signer';
 import {accountAt, oneTimeKeys, unlockRoot} from './keyring';
@@ -36,13 +38,17 @@ import {
   nextKeyOf,
   rememberKeys,
   rotationOn,
+  useRotationStore,
   wasUsed,
 } from './rotation-store';
 import {fetchOwnedVaults, vaultOwnerOf} from '@/vault/owned-vaults';
 import {getLockLevel, getPendingChanges} from '@/vault/risk';
-import {fetchRecentOrders, isOrderOpen} from '@/vault/limit';
-import {fetchTwapSchedules} from '@/vault/twap';
-import {fetchUniswapXOrders} from '@/vault/uniswapx';
+import {cowSupported} from '@/core/cow';
+import {hasOpenLimitOrdersForRotation} from '@/vault/limit';
+import {fetchTwapSchedulesForRotation} from '@/vault/twap';
+
+/** A network's name in the user's language. */
+const networkName = (n: Network) => networkLabel(n, (k: string) => translate(useLanguage.getState().language, k));
 
 /** How far past the last key handed out a scan for the vault's owner looks, after a restore. */
 const SCAN = 24;
@@ -97,7 +103,11 @@ function tracked(a: LocalAccount): Signer & LocalAccount {
 function findOwnerKey(root: HDKey, index: number, owner: Address, phrase?: string): LocalAccount | null {
   const key = oneTimeKeys(root, index);
   const known = keyPathOf(owner);
-  if (known && isKeyOf(known, index, phrase)) return key(known.k);
+  if (known && isKeyOf(known, index, phrase)) {
+    // Recognised without a scan (see {learnKeys}), and used all the same: never handed out again.
+    bumpNextKey(index, known.k + 1, phrase);
+    return key(known.k);
+  }
   const seen: {address: string; index: number; k: number; phrase?: string}[] = [];
   let found: LocalAccount | null = null;
   for (let k = 0; k < nextKeyOf(index, phrase) + SCAN && !found; k++) {
@@ -183,14 +193,13 @@ async function isFresh(address: Address, network: Network, vault: Address): Prom
   return elsewhere.every((n) => n === 0);
 }
 
-/** An open limit order, or a recurring order still running. */
+/** An open limit order, or a recurring order still running. Throws when a source cannot be checked. */
 export async function hasOpenOrders(vault: Address, network: Network): Promise<boolean> {
-  const [orders, ux, twaps] = await Promise.all([
-    fetchRecentOrders(vault, network).catch(() => []),
-    fetchUniswapXOrders(vault, network).catch(() => []),
-    fetchTwapSchedules(vault, network),
+  const [orders, twaps] = await Promise.all([
+    hasOpenLimitOrdersForRotation(vault, network),
+    cowSupported(network) ? fetchTwapSchedulesForRotation(vault, network) : Promise.resolve([]),
   ]);
-  return orders.some(isOrderOpen) || ux.some(isOrderOpen) || twaps.some((s) => s.status === 'active');
+  return orders || twaps.some((s) => s.status !== 'done' && s.status !== 'cancelled');
 }
 
 /** The next fresh one-time key of account `index`, or null when none of the next few is. */
@@ -244,6 +253,8 @@ export async function vaultSigner(o: {root: HDKey; index: number; network: Netwo
     // here, which turned quantum-safe on for a vault and network nobody had chosen it for: it is off
     // until the owner turns it on, per network and vault (see {useRotationOn}).
     if (found) key = found;
+    // Nobody this phrase can sign as: the vault would refuse it, after a wait. Said here instead.
+    else throw new Error(translate(useLanguage.getState().language, 'mobile.watch.cannot', {network: networkName(o.network)}));
   }
   // Not deployed yet: the first write activates it, signed by the key the factory derives the address
   // from. That is the account's own key for its own vault, and a one-time key for one a bridge out
@@ -266,20 +277,32 @@ export function isOwnKey(address: string | null | undefined, base: string | null
 /**
  * Derive the first one-time keys of each account, so they are recognised without the phrase.
  *
- * Run in the background after an unlock. A restored phone has no record of them, and the vault list
- * would otherwise show a vault owned by one as handed to a stranger until its first write.
+ * Run in the background after an unlock, and when a phrase is added. A restored phone has no record of
+ * them, and would otherwise show a wallet owned by one as somebody else's until its first write. As far
+ * as signing looks ({@link SCAN}): a key it would find must not be called missing. Keys already known
+ * are not derived again, and the rest a few at a time, to leave the screen free.
  */
 export function learnKeys(root: HDKey, indexes: number[], phrase?: string): void {
   const queue = [...new Set(indexes)];
   const step = () => {
     const index = queue.shift();
     if (index === undefined) return;
+    const have = new Set(
+      Object.values(useRotationStore.getState().keys)
+        .filter((p) => isKeyOf(p, index, phrase))
+        .map((p) => p.k),
+    );
+    const todo = Array.from({length: nextKeyOf(index, phrase) + SCAN}, (_, k) => k).filter((k) => !have.has(k));
+    if (!todo.length) return void setTimeout(step, 0);
     const key = oneTimeKeys(root, index);
-    const upTo = nextKeyOf(index, phrase) + 8;
-    const out = [];
-    for (let k = 0; k < upTo; k++) out.push({address: key(k).address, index, k, phrase});
-    rememberKeys(out);
-    setTimeout(step, 0);
+    const out: {address: string; index: number; k: number; phrase?: string}[] = [];
+    const some = () => {
+      for (const k of todo.splice(0, 4)) out.push({address: key(k).address, index, k, phrase});
+      if (todo.length) return void setTimeout(some, 0);
+      rememberKeys(out);
+      setTimeout(step, 0);
+    };
+    some();
   };
   setTimeout(step, 0);
 }

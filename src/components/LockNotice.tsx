@@ -7,8 +7,7 @@ import {SettingsIcon} from '@/components/SettingsIcon';
 import {LOCK_ICON, LOCK_TITLE} from '@/core/lock-status';
 import {useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
-import {gateReasonKey, useVaultGate} from '@/vault/gate';
-import type {Gate} from '@/vault/capabilities';
+import {gateReasonKey, useVaultGate, type AppGate} from '@/vault/gate';
 
 // The lock's two colours, as the Lock status rows draw them: orange for the lock the
 // owner can undo, red for the one nobody can.
@@ -83,12 +82,12 @@ export function useLockLevel(): 0 | 1 | 2 {
   return lockLevel === 1 || lockLevel === 2 ? lockLevel : 0;
 }
 
-/** The reason a control is disabled, under it. Nothing while it is allowed. */
-export function GateHint({gate, style}: {gate: Gate; style?: StyleProp<ViewStyle>}) {
+/** The reason a control is disabled, under it. Nothing while it is allowed, or watched only: the button says that itself. */
+export function GateHint({gate, style}: {gate: AppGate; style?: StyleProp<ViewStyle>}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const key = gateReasonKey(gate);
-  if (!key) return null;
+  if (!key || (!gate.allowed && gate.reason === 'watch_only')) return null;
   return (
     <View style={style}>
       <Text style={styles.hint}>{t(key)}</Text>
