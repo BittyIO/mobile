@@ -89,7 +89,7 @@ export function GuardCustomScreen() {
   return (
     <View style={styles.fill}>
       <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical contentInsetAdjustmentBehavior="automatic" style={styles.container} contentContainerStyle={styles.body}>
-        {values ? <GuardParams values={values} onEdit={busy ? undefined : setEditing} /> : null}
+        {values ? <GuardParams values={values} onEdit={busy || vw.watching ? undefined : setEditing} /> : null}
         {refused ? <Text style={[styles.note, {color: c.danger}]}>{t('mobile.vault.timelock_needs_limits')}</Text> : null}
         <View style={styles.confirmArea}>
           <ConfirmButton

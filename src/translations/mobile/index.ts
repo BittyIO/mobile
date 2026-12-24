@@ -27,7 +27,10 @@ import {safemode} from './safemode';
 import {multisigsetup} from './multisigsetup';
 import {account} from './account';
 import {services} from './services';
+import {hardware} from './hardware';
+import {walletdetail} from './walletdetail';
 import {premium} from './premium';
+import {watch} from './watch';
 
 export const MOBILE_STRINGS: Record<string, MobileTable> = {
   settings,
@@ -52,5 +55,8 @@ export const MOBILE_STRINGS: Record<string, MobileTable> = {
   multisigsetup,
   account,
   services,
+  hardware,
+  walletdetail,
   premium,
+  watch,
 };

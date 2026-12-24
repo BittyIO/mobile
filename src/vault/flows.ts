@@ -27,6 +27,13 @@ const big = (v: unknown): bigint => {
   }
 };
 
+/** A ledger as the server sends it: totals by protocol and asset, under either spelling (see {fetchOne}). */
+export function flowMap(byProtocol: Record<string, {staked?: string; unstaked?: string; supplied?: string; withdrawn?: string}> | undefined): FlowMap {
+  return new Map(
+    Object.entries(byProtocol ?? {}).map(([k, v]) => [k.toLowerCase(), {staked: big(v.staked ?? v.supplied), unstaked: big(v.unstaked ?? v.withdrawn)}]),
+  );
+}
+
 /**
  * One flow ledger.
  *
@@ -49,9 +56,7 @@ async function fetchOne(path: string, vault: string, network: Network): Promise<
         >;
       };
     };
-    for (const [k, v] of Object.entries(j?.data?.byProtocol ?? {})) {
-      m.set(k.toLowerCase(), {staked: big(v.staked ?? v.supplied), unstaked: big(v.unstaked ?? v.withdrawn)});
-    }
+    return flowMap(j?.data?.byProtocol);
   } catch {
     /* empty on failure — earned just won't show */
   }

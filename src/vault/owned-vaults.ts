@@ -317,7 +317,7 @@ export function useVaultDirectory(
     let live = true;
     (async () => {
       const keys = deviceKeys(vaults);
-      const listed = new Set(vaults.map((v) => vaultAddressOf(v, network)?.toLowerCase()).filter(Boolean) as string[]);
+      const listed = new Set(vaults.filter((v) => !v.watch).map((v) => vaultAddressOf(v, network)?.toLowerCase()).filter(Boolean) as string[]);
       const lists = await Promise.all(keys.map((k) => fetchOwnedVaults(network, k.address)));
       const add: FoundVault[] = [];
       keys.forEach((k, i) => {
@@ -347,7 +347,8 @@ export function useVaultDirectory(
         vaults.map(async (v) => {
           const vault = vaultAddressOf(v, network);
           const expected = v.safe ?? v.owner;
-          if (!vault || !expected) return;
+          // A watched one never answered to this phone.
+          if (!vault || !expected || v.watch) return;
           const now = await vaultOwnerOf(network, vault);
           if (now) owners.set(v.index, now);
           // Handed to one of its own key's one-time keys (quantum-safe keys): still this phone's.

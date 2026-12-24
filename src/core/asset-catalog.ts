@@ -137,6 +137,9 @@ function toAsset(it: ApiItem): Asset {
   };
 }
 
+/** Whether this network's served list is on the phone, this run's or a saved one. */
+export const hasCatalog = (network: Network): boolean => cache.has(network);
+
 /** Fetch the catalog for a network; null if the host is unset or the request fails. */
 export async function fetchCatalog(network: Network): Promise<Asset[] | null> {
   if (!CATALOG_API_BASE) return null;

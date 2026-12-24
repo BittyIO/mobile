@@ -1,0 +1,477 @@
+import React, {useCallback, useEffect, useLayoutEffect, useState} from 'react';
+import {ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View} from 'react-native';
+import {useFocusEffect, useIsFocused, useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
+import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import type {Address} from 'viem';
+import type {RootStackParamList} from '@/App';
+import {VAULT_OWNERSHIP_ABI} from '@/core/abi';
+import {isTronNetwork, publicClientFor, type Network} from '@/core/chain';
+import {asShown} from '@/core/format';
+import {networkLabel, useNetwork} from '@/core/network-store';
+import {usePinnedWallets, walletAddressOf, walletNumber} from '@/core/account-mode';
+import {vaultAddressOf} from '@/core/active-vault';
+import {eachWallet, IMPORTED_SECTION, keyIndexOf, phraseOf, useVaults, vaultLabel} from '@/core/vault-store';
+import {hdPathName, hdPathOf} from '@/wallet/hd-path';
+import {keyOnPhone, ownersOnPhone, readSafeState, type SafeState} from '@/vault/safe-owners';
+import {listPhrases, phraseLabel} from '@/wallet/keyring';
+import {isOwnKey} from '@/wallet/rotation';
+import {useWallet} from '@/wallet/store';
+import {keyPathOf} from '@/wallet/rotation-store';
+import {confirmDeleteKey} from '@/components/delete-key';
+import {CopyButton} from '@/components/CopyButton';
+import {WatchMark} from '@/components/WatchMark';
+import {PencilIcon} from '@/components/EditButton';
+import {QrButton} from '@/components/QrButton';
+import {ReceiveDialog} from '@/components/ReceiveDialog';
+import {SettingsGroup, makeSettingsStyles} from '@/components/SettingsRow';
+import {useT} from '@/i18n';
+import {MONO, useColors, useStyles, type Colors} from '@/theme';
+import {hideWallet} from './WalletListScreen';
+
+/**
+ * Choose wallet › ⋯: one wallet in full — its name, its address, who owns it, where its key comes
+ * from (with every other address of that phrase, and both backups), and whether it is kept at the top
+ * of the list or hidden from it.
+ *
+ * `kind` says which of the entry's two accounts it is about: the smart wallet, or the key's own
+ * address (a normal wallet, which has no owner but itself). `entry` is a smart wallet one of this
+ * phone's keys was given that is not on the list yet: the same facts, with nothing to rename or pin.
+ */
+export function WalletDetailScreen() {
+  const {t} = useT();
+  const c = useColors();
+  const styles = useStyles(makeStyles);
+  const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const {index, entry, name: given, kind, from, to} = useRoute<RouteProp<RootStackParamList, 'WalletDetail'>>().params;
+  const current = useNetwork((s) => s.network);
+  const vaults = useVaults((s) => s.vaults);
+  const listed = useVaults((s) => s.vaults.find((x) => x.index === index));
+  const rename = useVaults((s) => s.rename);
+  const pinVault = useVaults((s) => s.pin);
+  const pinnedWallets = usePinnedWallets((s) => s.pinned);
+  const pinWallet = usePinnedWallets((s) => s.set);
+  const v = listed ?? entry;
+  const smart = kind === 'vault';
+  const [draft, setDraft] = useState(listed?.name ?? '');
+
+  const here = smart ? vaultAddressOf(v, current) : walletAddressOf(v, vaults);
+  // Received on another chain: it exists there, at its own address.
+  const elsewhere = smart && !here && !!v?.vault;
+  const address = here ?? (elsewhere ? v!.vault! : null);
+  const network = elsewhere ? (v!.network as Network) : current;
+
+  // The address as a QR code, from the header. None while the address is not known yet.
+  const [qr, setQr] = useState(false);
+  // Nor once it is transferred away: what is sent to it is someone else's.
+  const hasAddress = !!address && !to;
+  useLayoutEffect(() => {
+    nav.setOptions({headerRight: hasAddress ? () => <QrButton onPress={() => setQr(true)} /> : undefined});
+  }, [nav, hasAddress]);
+
+  // The owner is the chain's answer: a smart wallet may have moved to a one-time key, a multisig or
+  // someone else since it was created. One not activated yet belongs to the key it is derived from.
+  const [owner, setOwner] = useState<Address | null | 'reading' | 'failed'>('reading');
+  const derived = v?.watch ? null : (v?.owner ?? null);
+  // Read again on coming back: it is changed on pages opened from here. What is shown stays up meanwhile.
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (!smart || !address || !focused) return;
+    let live = true;
+    setOwner((o) => (o === 'failed' ? 'reading' : o));
+    (async () => {
+      const client = publicClientFor(network);
+      const code = await client.getCode({address});
+      if (!code || code === '0x') return derived;
+      return client.readContract({address, abi: VAULT_OWNERSHIP_ABI, functionName: 'owner'}) as Promise<Address>;
+    })().then(
+      (o) => live && setOwner(o),
+      () => live && setOwner('failed'),
+    );
+    return () => {
+      live = false;
+    };
+  }, [smart, address, network, derived, focused]);
+
+  // A multisig's owners and how many of them must sign, as the chain has them. Read on focus: they
+  // are changed on their own page, a tap away.
+  const safe = smart ? (v?.safe ?? null) : null;
+  const [multisig, setMultisig] = useState<SafeState | 'reading' | 'missing' | 'failed'>('reading');
+  const readMultisig = useCallback(() => {
+    if (!safe) return;
+    let live = true;
+    // What is already shown stays up while it is read again.
+    setMultisig((m) => (typeof m === 'string' ? 'reading' : m));
+    (async () => {
+      const code = await publicClientFor(network).getCode({address: safe});
+      return !code || code === '0x' ? ('missing' as const) : readSafeState(network, safe);
+    })().then(
+      (m) => live && setMultisig(m),
+      () => live && setMultisig('failed'),
+    );
+    return () => {
+      live = false;
+    };
+  }, [safe, network]);
+  useFocusEffect(readMultisig);
+
+  if (!v) return null;
+
+  const known = owner !== 'reading' && owner !== 'failed' ? owner : null;
+  // The key this phone signs for it with: for a multisig the owner it holds; otherwise the owner
+  // itself where that is one of the phone's keys (it may have moved to a one-time one).
+  const base = v.signer ?? v.owner;
+  const keyAddress = v.watch ? null : !smart ? address : v.safe ? (v.signer ?? null) : isOwnKey(known, base) ? known : base;
+  const oneTime = v.imported ? null : keyPathOf(keyAddress);
+  const path = v.imported || v.watch ? null : oneTime ? hdPathOf(oneTime.index, oneTime.k) : hdPathOf(keyIndexOf(v));
+  const phrase = v.imported ? undefined : listPhrases().find((p) => p.id === phraseOf(v));
+
+  const label = smart
+    ? vaultLabel({...v, name: ''}, (n) => t('mobile.app.vault_n', {n}), vaults)
+    : t('mobile.account.wallet_n', {n: walletNumber(v, vaults)});
+  const pinned = smart ? !!listed?.pinned : !!address && pinnedWallets.includes(address.toLowerCase());
+
+  const editable = smart && !!listed;
+  const editName = () =>
+    Alert.prompt(
+      t('mobile.payments.edit_name'),
+      address ? asShown(address) : undefined,
+      [
+        {text: t('common.cancel'), style: 'cancel'},
+        {text: t('vault.save'), onPress: (x?: string) => rename(listed!.index, x ?? '')},
+      ],
+      'plain-text',
+      listed?.name,
+    );
+
+  // An imported key goes from here, with every wallet it signs for; a phrase's is the phrase's.
+  const importedKey = listed?.imported ? (listed.signer ?? listed.owner) : null;
+
+  const lastOne = smart && eachWallet(vaults.filter((x) => !x.hidden)).length <= 1;
+  const onHide = () =>
+    Alert.alert(
+      t('mobile.walletdetail.hide_title', {name: (smart && listed?.name) || label}),
+      t(smart ? 'mobile.vaults.hide_body' : 'mobile.account.hide_wallet_body'),
+      [
+        {text: t('common.cancel'), style: 'cancel'},
+        {
+          text: t('mobile.walletdetail.hide'),
+          style: 'destructive',
+          onPress: () => {
+            if (smart) useVaults.getState().hide(listed!.index);
+            else hideWallet(address!, current);
+            nav.goBack();
+          },
+        },
+      ],
+    );
+
+  /** A watched wallet is taken off for good: there is nothing here to keep but its address. */
+  const onStop = () =>
+    Alert.alert(`${t('mobile.watch.remove')}: ${listed!.name || label}`, t('mobile.watch.remove_body'), [
+      {text: t('common.cancel'), style: 'cancel'},
+      {
+        text: t('mobile.watch.remove'),
+        style: 'destructive',
+        onPress: () => {
+          useVaults.getState().remove(listed!.index);
+          useWallet.getState().selectVault(useVaults.getState().activeIndex);
+          nav.goBack();
+        },
+      },
+    ]);
+
+  const addressRow = (title: string, value: React.ReactNode, copy: string | null, last?: boolean, sub?: string, warn?: boolean) => (
+    <View style={[styles.block, !last && styles.rowDivider]}>
+      <View style={styles.blockHead}>
+        <Text style={styles.key}>{title}</Text>
+        {copy ? <CopyButton address={copy} size={17} /> : null}
+      </View>
+      {value}
+      {sub ? <Text style={[styles.rowSub, warn && styles.warn]}>{sub}</Text> : null}
+    </View>
+  );
+  const full = (a: string) => (
+    <Text style={styles.addr} selectable>
+      {asShown(a)}
+    </Text>
+  );
+
+  const link = (title: string, onPress: () => void, last: boolean) => (
+    <Pressable style={({pressed}) => [styles.row, !last && styles.rowDivider, pressed && styles.pressed]} onPress={onPress} accessibilityRole="button">
+      <Text style={styles.key}>{title}</Text>
+      <Text style={styles.chev}>›</Text>
+    </Pressable>
+  );
+
+  // The wallet is its multisig's only until it moves on to another owner.
+  const ownedBySafe = !!safe && !(known && known.toLowerCase() !== safe.toLowerCase());
+  const ownKey = smart && !v.safe && !v.watch && !to;
+  /** Who owns the smart wallet, at the top of its owner's group. */
+  const ownerRow = (alone?: boolean) =>
+    addressRow(
+      t(v.safe ? 'mobile.walletdetail.owner_multisig' : 'mobile.walletdetail.owner'),
+      owner === 'reading' && address ? (
+        <ActivityIndicator color={c.subtext} style={styles.spin} />
+      ) : known ? (
+        full(known)
+      ) : (
+        <Text style={styles.rowSub}>{t('mobile.walletdetail.owner_failed')}</Text>
+      ),
+      known,
+      !!alone,
+      to ? t('mobile.vaults.transferred_to', {address: asShown(to)}) : undefined,
+      true,
+    );
+
+  // Changing it takes the key that owns it, on the network in front.
+  const canChangeOwner = ownKey && !!listed && network === current && !isTronNetwork(network) && isOwnKey(known, base);
+  /**
+   * Open the page that makes it a multisig. It acts on the wallet in front, so this one is put there
+   * first, asked before: handing over whichever other wallet was in front could not be undone.
+   */
+  const makeMultisig = () => {
+    if (useVaults.getState().activeIndex === listed!.index) return nav.navigate('MakeMultisig');
+    Alert.alert(t('mobile.walletdetail.switch_title', {name: listed!.name || label}), t('mobile.walletdetail.switch_body'), [
+      {text: t('common.cancel'), style: 'cancel'},
+      {
+        text: t('mobile.walletdetail.switch'),
+        onPress: () => {
+          useWallet.getState().selectVault(listed!.index);
+          // Not selected (no key address yet): never go on with another wallet in front.
+          if (useVaults.getState().activeIndex === listed!.index) nav.navigate('MakeMultisig');
+        },
+      },
+    ]);
+  };
+
+  /** An owner's own private key, on the page that shows it behind Face ID. */
+  const showKey = (o: Address) => {
+    const k = keyOnPhone(o);
+    if (!k) return;
+    nav.navigate('ExportPrivateKey', k.phrase === IMPORTED_SECTION ? {address: k.address, imported: k.address} : {address: k.address, phrase: k.phrase, account: k.index});
+  };
+
+  /** The multisig that owns it: its address, how many must sign, every owner, and the page that changes them. */
+  const multisigGroup = (at: Address) => {
+    const read = typeof multisig === 'string' ? null : multisig;
+    // That page works on the network in front.
+    const canManage = !!read && network === current;
+    const mine = read ? ownersOnPhone(read.owners).map((o) => o.toLowerCase()) : [];
+    const isMine = (o: Address) => mine.includes(o.toLowerCase());
+    // The ones this phone can sign as come first.
+    const owners = read ? [...read.owners.filter(isMine), ...read.owners.filter((o) => !isMine(o))] : [];
+    return (
+      <SettingsGroup>
+        {ownerRow()}
+        {read ? (
+          <View style={[styles.row, styles.rowDivider]} accessible accessibilityLabel={t('mobile.safe.threshold_of', {n: read.threshold, total: read.owners.length})}>
+            <Text style={styles.key}>{t('mobile.safemode.threshold_title')}</Text>
+            <Text style={[styles.value, styles.nameText]}>{`${read.threshold}/${read.owners.length}`}</Text>
+          </View>
+        ) : null}
+        {read
+          ? owners.map((o, i) => (
+              <Pressable
+                key={o}
+                style={({pressed}) => [styles.ownerRow, (canManage || i < owners.length - 1) && styles.rowDivider, pressed && styles.pressed]}
+                disabled={!isMine(o)}
+                onPress={() => showKey(o)}
+                accessibilityRole={isMine(o) ? 'button' : undefined}
+                accessibilityHint={isMine(o) ? t('mobile.phrases.show_key') : undefined}>
+                <View style={styles.ownerText}>
+                  {full(o)}
+                  {isMine(o) ? <Text style={styles.onPhone}>{t('mobile.safemode.on_phone')}</Text> : null}
+                </View>
+                <CopyButton address={o} size={17} />
+                {isMine(o) ? <Text style={styles.chev}>›</Text> : null}
+              </Pressable>
+            ))
+          : null}
+        {canManage ? link(t('mobile.walletdetail.manage_owners'), () => nav.navigate('ManageMultisig', {safe: at, payer: v.signer}), true) : null}
+        {multisig === 'reading' ? (
+          <View style={styles.block}>
+            <ActivityIndicator color={c.subtext} style={styles.spin} />
+          </View>
+        ) : null}
+        {multisig === 'missing' ? (
+          <View style={styles.block}>
+            <Text style={styles.rowSub}>{t('mobile.safemode.not_here', {network: networkLabel(network, t)})}</Text>
+          </View>
+        ) : null}
+        {multisig === 'failed' ? (
+          <Pressable style={({pressed}) => [styles.row, pressed && styles.pressed]} onPress={() => void readMultisig()} accessibilityRole="button">
+            <Text style={[styles.rowSub, styles.ownerText]}>{t('mobile.walletdetail.owner_failed')}</Text>
+            <Text style={styles.retry}>{t('vault.retry')}</Text>
+          </Pressable>
+        ) : null}
+      </SettingsGroup>
+    );
+  };
+
+  return (
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      alwaysBounceVertical
+      keyboardShouldPersistTaps="handled"
+      contentInsetAdjustmentBehavior="automatic"
+      style={styles.container}
+      contentContainerStyle={styles.body}>
+      <SettingsGroup>
+        {/* Its name, and the pencil right after it. A smart wallet's is the user's own, changed in a
+            dialog; cleared, it goes back to its number. Normal wallets go by their number. Android has
+            no such dialog: typed in the row. */}
+        <Pressable
+          style={({pressed}) => [styles.row, styles.nameRow, styles.rowDivider, pressed && styles.pressed]}
+          disabled={!editable || Platform.OS !== 'ios'}
+          onPress={editName}
+          accessibilityRole={editable ? 'button' : undefined}
+          accessibilityHint={editable ? t('mobile.payments.edit_name') : undefined}>
+          {editable && Platform.OS !== 'ios' ? (
+            <TextInput
+              style={styles.nameInput}
+              value={draft}
+              onChangeText={(x) => {
+                setDraft(x);
+                rename(listed!.index, x);
+              }}
+              placeholder={label}
+              placeholderTextColor={c.subtext}
+              returnKeyType="done"
+              maxLength={40}
+              accessibilityLabel={t('mobile.payments.edit_name')}
+            />
+          ) : (
+            <Text style={styles.name} numberOfLines={1}>
+              {given ?? (listed?.name && smart ? listed.name : label)}
+            </Text>
+          )}
+          {v.watch ? <WatchMark size={16} /> : null}
+          {editable ? <PencilIcon color={c.subtext} size={16} /> : null}
+        </Pressable>
+        {addressRow(
+          t('mobile.walletdetail.address'),
+          address ? full(address) : <Text style={styles.rowSub}>{t('mobile.settings.vault_unlock_first')}</Text>,
+          address,
+          true,
+          elsewhere ? networkLabel(network, t) : from ? t('mobile.vaults.transferred_from', {address: asShown(from)}) : undefined,
+        )}
+      </SettingsGroup>
+
+      {/* Its owner: a multisig with its owners; one it was transferred to, alone; or this phone's key,
+          with where that key comes from. */}
+      {ownedBySafe ? multisigGroup(safe!) : smart && !ownKey && !(v.watch && !known) ? <SettingsGroup>{ownerRow(true)}</SettingsGroup> : null}
+
+      {v.watch ? null : (
+      <SettingsGroup>
+        {ownKey ? ownerRow() : null}
+        {/* A phrase's opens every wallet of it; a key imported on its own has no others. */}
+        <Pressable
+          style={({pressed}) => [styles.row, (!!path || canChangeOwner) && styles.rowDivider, pressed && styles.pressed]}
+          disabled={!!v.imported}
+          onPress={() => nav.navigate('PhraseAddresses', {phrase: phraseOf(v), kind})}
+          accessibilityRole={v.imported ? undefined : 'button'}>
+          <Text style={styles.key}>{t('mobile.walletdetail.source')}</Text>
+          <View style={styles.right}>
+            <Text style={styles.value}>{t(v.imported ? 'mobile.walletdetail.from_key' : 'mobile.walletdetail.from_phrase')}</Text>
+            {phrase ? <Text style={styles.rowSub}>{phraseLabel(phrase, (n) => t('mobile.phrases.phrase_n', {n}))}</Text> : null}
+          </View>
+          {v.imported ? null : <Text style={styles.chev}>›</Text>}
+        </Pressable>
+        {path ? (
+          <View style={[styles.row, canChangeOwner && styles.rowDivider]}>
+            {/* A smart wallet has no path: this is its owner's key's. Transferred away, no longer the owner's. */}
+            <Text style={styles.key}>{t(smart && !to ? 'mobile.walletdetail.owner_path' : 'mobile.walletdetail.path')}</Text>
+            <Text style={styles.value}>{hdPathName(path, t)}</Text>
+          </View>
+        ) : null}
+        {canChangeOwner ? link(t('mobile.walletdetail.make_multisig'), makeMultisig, true) : null}
+      </SettingsGroup>
+      )}
+
+      {/* Each opens its own page, where nothing shows until Face ID passes. */}
+      {path || keyAddress ? (
+        <SettingsGroup>
+          {path ? link(t('mobile.walletdetail.backup_phrase'), () => nav.navigate('VaultRecoveryPhrase', {phrase: phraseOf(v)}), !keyAddress) : null}
+          {keyAddress
+            ? link(
+                t('mobile.walletdetail.backup_key'),
+                () =>
+                  nav.navigate(
+                    'ExportPrivateKey',
+                    v.imported ? {address: keyAddress, imported: keyAddress} : {address: keyAddress, phrase: phraseOf(v), account: keyIndexOf(v)},
+                  ),
+                true,
+              )
+            : null}
+        </SettingsGroup>
+      ) : null}
+
+      {listed && (smart || address) ? (
+        <SettingsGroup>
+          <View style={styles.row}>
+            <Text style={styles.key}>{t('mobile.walletdetail.pin')}</Text>
+            <Switch value={pinned} onValueChange={(on) => (smart ? pinVault(listed.index, on) : pinWallet(address!, on))} />
+          </View>
+        </SettingsGroup>
+      ) : null}
+      {importedKey ? (
+        <SettingsGroup>
+          <Pressable
+            style={({pressed}) => [styles.row, pressed && styles.pressed]}
+            onPress={() => void confirmDeleteKey(importedKey, t, () => nav.goBack())}
+            accessibilityRole="button">
+            <Text style={[styles.key, styles.danger]}>{t('mobile.phrases.key_delete')}</Text>
+          </Pressable>
+        </SettingsGroup>
+      ) : null}
+      {listed && (smart || address) ? (
+        <SettingsGroup>
+          {/* As swiping it off the list does. The last smart wallet stays. Always the page's last. */}
+          <Pressable
+            style={({pressed}) => [styles.row, lastOne && styles.off, pressed && styles.pressed]}
+            disabled={lastOne}
+            onPress={v.watch ? onStop : onHide}
+            accessibilityRole="button"
+            accessibilityState={{disabled: lastOne}}>
+            <Text style={[styles.key, styles.danger, styles.centered]}>{t(v.watch ? 'mobile.watch.remove' : 'mobile.walletdetail.hide')}</Text>
+          </Pressable>
+        </SettingsGroup>
+      ) : null}
+      <ReceiveDialog
+        visible={qr}
+        onClose={() => setQr(false)}
+        vault={address}
+        networkLabel={networkLabel(network, t)}
+        title={given ?? ((smart && listed?.name) || label)}
+        sub={t(smart ? 'mobile.home.your_vault_on' : 'mobile.home.your_wallet_on', {network: networkLabel(network, t)})}
+      />
+    </ScrollView>
+  );
+}
+
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+    ...makeSettingsStyles(c),
+    container: {flex: 1, backgroundColor: c.bg},
+    body: {padding: 16, gap: 20, paddingBottom: 32},
+    key: {color: c.text, fontSize: 15, fontWeight: '600', flexShrink: 1},
+    value: {color: c.subtext, fontSize: 15, textAlign: 'right', flexShrink: 1},
+    right: {flex: 1, alignItems: 'flex-end', gap: 3},
+    nameText: {flex: 1},
+    nameRow: {justifyContent: 'flex-start', gap: 8},
+    name: {color: c.text, fontSize: 17, fontWeight: '600', flexShrink: 1},
+    nameInput: {flexShrink: 1, color: c.text, fontSize: 17, fontWeight: '600', padding: 0},
+    block: {paddingVertical: 14, paddingHorizontal: 16, gap: 6},
+    blockHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
+    addr: {color: c.subtext, fontSize: 13, fontFamily: MONO, fontWeight: '700', lineHeight: 18},
+    ownerRow: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 16},
+    ownerText: {flex: 1, gap: 4},
+    onPhone: {color: c.success, fontSize: 12, fontWeight: '600'},
+    retry: {color: c.accent, fontSize: 15, fontWeight: '600'},
+    danger: {color: c.danger},
+    warn: {color: c.warning},
+    centered: {flex: 1, textAlign: 'center'},
+    off: {opacity: 0.4},
+    spin: {alignSelf: 'flex-start'},
+    pressed: {opacity: 0.6},
+  });

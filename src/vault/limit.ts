@@ -442,18 +442,26 @@ export async function fetchSettlements(vault: Address, network: Network): Promis
     const base = cowApiBase(network);
     const [tradesRes, orders] = await Promise.all([apiFetch(`${base}/trades?owner=${vault}`), fetchRecentOrders(vault, network)]);
     if (!tradesRes.ok) return out;
-    const trades = (await tradesRes.json()) as {orderUid: string; txHash?: string}[];
-    if (!Array.isArray(trades)) return out;
-    const appDataByUid = new Map(orders.map((o) => [o.uid.toLowerCase(), (o.appData ?? '').toLowerCase()]));
-    for (const tr of trades) {
-      if (!tr.txHash) continue;
-      const appData = appDataByUid.get(tr.orderUid.toLowerCase());
-      // A TWAP part carries a salted appData; anything else that is not the standard one is treated
-      // as a plain limit order.
-      out.set(tr.txHash.toLowerCase(), {orderUid: tr.orderUid, twap: !!appData && !LIMIT_APP_DATA_HASHES.has(appData)});
-    }
+    const trades = (await tradesRes.json()) as CowTrade[];
+    return Array.isArray(trades) ? settlementsFrom(trades, orders) : out;
   } catch {
     // Best effort: the history still shows the fill, just as a generic trade.
+  }
+  return out;
+}
+
+export type CowTrade = {orderUid: string; txHash?: string};
+
+/** CoW's fills and orders, once read, as what each settlement transaction was. */
+export function settlementsFrom(trades: CowTrade[], orders: CowOrder[]): Map<string, SettlementMeta> {
+  const out = new Map<string, SettlementMeta>();
+  const appDataByUid = new Map(orders.map((o) => [o.uid.toLowerCase(), (o.appData ?? '').toLowerCase()]));
+  for (const tr of trades) {
+    if (!tr.txHash) continue;
+    const appData = appDataByUid.get(tr.orderUid.toLowerCase());
+    // A TWAP part carries a salted appData; anything else that is not the standard one is treated
+    // as a plain limit order.
+    out.set(tr.txHash.toLowerCase(), {orderUid: tr.orderUid, twap: !!appData && !LIMIT_APP_DATA_HASHES.has(appData)});
   }
   return out;
 }

@@ -1,7 +1,6 @@
 import React from 'react';
 import {Pressable} from 'react-native';
 import Svg, {Path} from 'react-native-svg';
-import {useNetwork} from '@/core/network-store';
 import {useFavorites, useIsFavorite} from '@/core/favorites-store';
 import {useColors} from '@/theme';
 
@@ -15,8 +14,7 @@ const STAR = 'M11.5 3.3a.6.6 0 0 1 1 0l2.2 4.5 5 .7a.6.6 0 0 1 .3 1l-3.6 3.5.9 4
  */
 export function FavoriteStar({symbol, size = 22}: {symbol?: string; size?: number}) {
   const c = useColors();
-  const network = useNetwork((s) => s.network);
-  const on = useIsFavorite(network, symbol);
+  const on = useIsFavorite(symbol);
   const toggle = useFavorites((s) => s.toggle);
   if (!symbol) return null;
   return (
@@ -24,7 +22,7 @@ export function FavoriteStar({symbol, size = 22}: {symbol?: string; size?: numbe
       hitSlop={12}
       accessibilityRole="button"
       accessibilityState={{selected: on}}
-      onPress={() => toggle(network, symbol)}>
+      onPress={() => toggle(symbol)}>
       <Svg width={size} height={size} viewBox="0 0 24 24">
         <Path
           d={STAR}

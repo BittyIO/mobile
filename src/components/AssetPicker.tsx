@@ -65,6 +65,7 @@ export function PickerSheet({
   selected,
   onSelect,
   onClose,
+  onClosed,
 }: {
   visible: boolean;
   title: string;
@@ -72,10 +73,12 @@ export function PickerSheet({
   selected?: string;
   onSelect: (key: string) => void;
   onClose: () => void;
+  /** Once it is off the screen (see {Sheet}). */
+  onClosed?: () => void;
 }) {
   const styles = useStyles(makeStyles);
   return (
-    <Sheet visible={visible} title={title} onClose={onClose}>
+    <Sheet visible={visible} title={title} onClose={onClose} onClosed={onClosed}>
       <ScrollView showsVerticalScrollIndicator={false} style={styles.listWrap} bounces={false}>
         <PickerList
           items={items}

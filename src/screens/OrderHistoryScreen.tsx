@@ -1,16 +1,19 @@
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useState} from 'react';
 import {ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {formatUnits, type Address} from 'viem';
 import Svg, {Path} from 'react-native-svg';
 import {TokenIcon} from '@/components/TokenIcon';
 import {PickerList} from '@/components/AssetPicker';
 import {Sheet} from '@/components/Sheet';
+import {PositionPanel} from '@/components/PositionPanel';
+import {fetchPosition, type Position} from '@/vault/position';
+import {fmtValue} from '@/core/prices';
 import {OrderRow, OrderDetailLines, fmtPrice, type OrderValue} from '@/components/OrderRow';
 import {assetMeta, isKnownAsset, RECEIPT_TOKENS, underlyingOf} from '@/core/assets';
 import {susdsRate} from '@/vault/yielding';
 import {displaySymbol, fmtNum} from '@/core/format';
 import {useNetwork} from '@/core/network-store';
-import {useRoute, type RouteProp} from '@react-navigation/native';
+import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {RootStackParamList} from '@/App';
 import {fetchTrades, type MarketTrade} from '@/vault/market-trades';
 import {fetchRecentOrders, type CowOrder} from '@/vault/limit';
@@ -208,6 +211,51 @@ export function OrderHistoryScreen() {
     setAsset(draftAsset);
     setFilterOpen(false);
   };
+  /**
+   * The position in the asset the list is about, from the top right: what these orders came to. Not
+   * offered over every asset at once, nor for a stablecoin, which has no cost or P&L.
+   */
+  const nav = useNavigation();
+  const held = asset === 'all' ? undefined : catalog.find((a) => displaySymbol(a.symbol) === displaySymbol(asset));
+  const positionOf = vault && held && held.kind !== 'stable' ? held.symbol : null;
+  const [positionOpen, setPositionOpen] = useState(false);
+  /** `undefined` while it is read, null when it could not be. */
+  const [position, setPosition] = useState<Position | null | undefined>(undefined);
+  useEffect(() => {
+    if (!positionOpen || !vault || !positionOf) return;
+    let live = true;
+    setPosition(undefined);
+    fetchPosition(vault, network, positionOf).then((p) => live && setPosition(p));
+    return () => {
+      live = false;
+    };
+  }, [positionOpen, vault, network, positionOf]);
+  useLayoutEffect(() => {
+    nav.setOptions({
+      headerRight: positionOf
+        ? () => (
+            <Pressable
+              onPress={() => setPositionOpen(true)}
+              hitSlop={10}
+              style={styles.headerBtn}
+              accessibilityRole="button"
+              accessibilityLabel={`${displaySymbol(positionOf)} ${t('vault.positions')}`}>
+              {/* lucide ChartPie */}
+              <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+                <Path
+                  d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1zM21.21 15.89A10 10 0 1 1 8 2.83"
+                  stroke={c.accent}
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </Svg>
+            </Pressable>
+          )
+        : undefined,
+    });
+  }, [nav, positionOf, t, c, styles]);
+
   /** The TWAP whose terms are open, as the lines to draw — see {HistoryRow}'s `onDetails`. */
   const [details, setDetails] = useState<[string, OrderValue][] | null>(null);
 
@@ -746,6 +794,22 @@ export function OrderHistoryScreen() {
         ))
       )}
 
+      {/* The same card as Distribution › Positions, its market value at the top right. */}
+      <Sheet
+        visible={positionOpen}
+        title={`${displaySymbol(positionOf ?? '')} · ${t('vault.positions')}`}
+        onClose={() => setPositionOpen(false)}
+        height={260}
+        right={<Text style={styles.positionValue}>{position?.marketValue != null ? fmtValue(position.marketValue) : ''}</Text>}>
+        {position ? (
+          <PositionPanel position={position} bare noPercent />
+        ) : position === undefined ? (
+          <ActivityIndicator color={c.accent} style={styles.spinner} />
+        ) : (
+          <Text style={styles.empty}>{t('mobile.trade.position_failed')}</Text>
+        )}
+      </Sheet>
+
       {/* A schedule's terms, the way the Trade tab shows them: a tap away, not under every row. */}
       <Sheet visible={details != null} title={t('mobile.trade.details')} onClose={() => setDetails(null)} height={420}>
         <OrderDetailLines lines={details ?? []} />
@@ -802,6 +866,8 @@ const makeStyles = (c: Colors) =>
   StyleSheet.create({
     container: {flex: 1, backgroundColor: c.bg},
     body: {padding: 16, gap: 12, paddingBottom: 32},
+    headerBtn: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
+    positionValue: {color: c.text, fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums']},
     // The Market directory's own category metrics, so the two rows read as the same control.
     tabs: {flexDirection: 'row', alignItems: 'center', gap: 20, paddingHorizontal: 4, flexGrow: 1},
     catTab: {paddingVertical: 6},

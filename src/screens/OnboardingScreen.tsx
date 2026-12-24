@@ -44,10 +44,11 @@ function randomPositions(): number[] {
  * made to write down had nowhere to go.
  *
  * With `add`, the same two flows add ANOTHER phrase to a phone that already has one (Security ›
- * Seed phrases): it starts on the chosen flow, Back from there leaves, and the phrase is kept
- * beside the others, with its first vault put in front.
+ * Seed phrases): it starts on the chosen flow, and the phrase is kept
+ * beside the others, with its first vault put in front. It is then a page like any other: under the
+ * app's header, which has its title and Back, and laid out from the top rather than centred.
  */
-export function OnboardingScreen({add}: {add?: {mode: 'create' | 'import'; onDone: () => void}} = {}) {
+export function OnboardingScreen({add}: {add?: {mode: 'create' | 'import'; onDone: () => void; room: {top: number; bottom: number}}} = {}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const createWallet = useWallet((s) => s.createWallet);
@@ -63,11 +64,10 @@ export function OnboardingScreen({add}: {add?: {mode: 'create' | 'import'; onDon
     showToast('success', t(existing ? 'mobile.phrases.already_added' : 'mobile.phrases.added'));
     add.onDone();
   };
-  /** Back from the first step of a flow: to the choice, or out when adding. */
+  /** Back from the first step of a flow, to the choice. Adding has the header's Back instead. */
   const leave = (reset: () => void) => {
     reset();
-    if (add) add.onDone();
-    else setStep('choose');
+    setStep('choose');
   };
 
   // Adding goes straight to its flow (a new phrase's words are drawn on mount, below).
@@ -153,15 +153,17 @@ export function OnboardingScreen({add}: {add?: {mode: 'create' | 'import'; onDon
 
   const phraseHidden = reveal.captured && (step === 'reveal' || step === 'confirm' || step === 'import');
 
+  // Under a header, the page is padded clear of it (see useFormInsets).
+  const Frame = add ? View : SafeAreaView;
   return (
-    <SafeAreaView style={styles.container}>
+    <Frame style={styles.container}>
       <ScrollView
         showsVerticalScrollIndicator={false}
         alwaysBounceVertical
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior={add ? 'never' : 'automatic'}
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.body}>
+        contentContainerStyle={[styles.body, add && [styles.bodyPage, {paddingTop: 16 + add.room.top, paddingBottom: 16 + add.room.bottom}]]}>
         {step === 'choose' ? (
           <>
             <View style={styles.hero}>
@@ -177,8 +179,12 @@ export function OnboardingScreen({add}: {add?: {mode: 'create' | 'import'; onDon
           </>
         ) : step === 'import' ? (
           <>
-            <Text style={styles.h}>{t('mobile.payments.onboarding_import')}</Text>
-            <Text style={styles.p}>{t('mobile.payments.onboarding_import_desc')}</Text>
+            {add ? null : (
+              <>
+                <Text style={styles.h}>{t('mobile.payments.onboarding_import')}</Text>
+                <Text style={styles.p}>{t('mobile.payments.onboarding_import_desc')}</Text>
+              </>
+            )}
             {phraseHidden ? (
               <View style={styles.grid}>
                 <Text style={styles.fine}>
@@ -196,7 +202,7 @@ export function OnboardingScreen({add}: {add?: {mode: 'create' | 'import'; onDon
               loading={busy}
               disabled={phraseHidden || busy || !phraseValid}
             />
-            <Button title={t('common.back')} variant="secondary" onPress={() => leave(() => setImportWords(Array(24).fill('')))} disabled={busy} />
+            {add ? null : <Button title={t('common.back')} variant="secondary" onPress={() => leave(() => setImportWords(Array(24).fill('')))} disabled={busy} />}
           </>
         ) : step === 'reveal' ? (
           <>
@@ -220,7 +226,7 @@ export function OnboardingScreen({add}: {add?: {mode: 'create' | 'import'; onDon
               </View>
             )}
             <Button title={t('mobile.payments.onboarding_verify_phrase')} onPress={() => setStep('confirm')} disabled={phraseHidden} />
-            <Button title={t('common.back')} variant="secondary" onPress={() => leave(() => setMnemonic(''))} />
+            {add ? null : <Button title={t('common.back')} variant="secondary" onPress={() => leave(() => setMnemonic(''))} />}
           </>
         ) : (
           <>
@@ -277,13 +283,14 @@ export function OnboardingScreen({add}: {add?: {mode: 'create' | 'import'; onDon
           </>
         )}
       </ScrollView>
-    </SafeAreaView>
+    </Frame>
   );
 }
 
 const makeStyles = (c: Colors) => StyleSheet.create({
   container: {flex: 1, backgroundColor: c.bg},
   body: {padding: 24, gap: 16, flexGrow: 1, justifyContent: 'center'},
+  bodyPage: {padding: 16, justifyContent: 'flex-start'},
   hero: {alignItems: 'center', gap: 8, marginBottom: 12},
   logo: {width: 88, height: 88, borderRadius: 20, marginBottom: 8},
   title: {color: c.text, fontSize: 32, fontWeight: '800'},

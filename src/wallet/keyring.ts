@@ -21,6 +21,7 @@ import {
   type HDAccount,
   type PrivateKeyAccount,
 } from 'viem/accounts';
+import {hdPathOf} from './hd-path';
 import {mnemonicToSeedSync, validateMnemonic} from '@scure/bip39';
 import {wordlist} from '@scure/bip39/wordlists/english';
 import {translate} from '@/i18n';
@@ -323,6 +324,17 @@ export async function unlock(index = 0, phrase: string = MAIN_PHRASE): Promise<H
   return root ? accountAt(root, index) : null;
 }
 
+/** Face ID on whatever key this phone keeps, for a page that needs none of them: a watched wallet in front. */
+export async function unlockAny(): Promise<boolean> {
+  for (const p of listPhrases()) {
+    const service = phraseService(p.id);
+    const kept = await Promise.all([service, legacyOpenService(service)].map((s) => Keychain.hasGenericPassword({service: s}).catch(() => false)));
+    if (kept.some(Boolean)) return !!(await unlockRoot(p.id));
+  }
+  const [key] = importedKeys();
+  return !!key && !!(await unlockImported(key));
+}
+
 /**
  * The phrase's root key, behind the same Face ID prompt as {unlock}: for a caller that needs more
  * than one key of it at once — the vault's owner key and the fresh key it is handed to next (see
@@ -362,17 +374,20 @@ export function oneTimeKeys(root: HDKey, index: number): (k: number) => PrivateK
 export async function addressesUpTo(count: number, phrase: string = MAIN_PHRASE): Promise<`0x${string}`[] | null> {
   const m = await readSecret(tr('mobile.app.prompt_add_wallet'), phraseService(phrase));
   if (!m) return null;
-  return Array.from({length: count}, (_, i) => mnemonicToAccount(m, {accountIndex: i}).address);
+  // The seed is worked out once: it is the slow part (2048 rounds of hashing, in JS), and doing it for
+  // each account made adding a wallet slower with every wallet already there.
+  const root = HDKey.fromMasterSeed(mnemonicToSeedSync(m));
+  return Array.from({length: count}, (_, i) => accountAt(root, i).address);
 }
 
 /**
- * The private key of account `index` of `phrase` (m/44'/60'/index'/0/0), behind Face ID, for the
- * owner to take elsewhere. Null if cancelled. Never logged or sent anywhere.
+ * The private key of account `index` of `phrase` (m/44'/60'/index'/0/0), or of its one-time key `k`
+ * (m/44'/60'/index'/1/k), behind Face ID, for the owner to take elsewhere. Null if cancelled. Never logged or sent anywhere.
  */
-export async function exportAccountKey(index: number, phrase: string = MAIN_PHRASE): Promise<`0x${string}` | null> {
+export async function exportAccountKey(index: number, phrase: string = MAIN_PHRASE, k?: number): Promise<`0x${string}` | null> {
   const m = await readSecret(tr('mobile.app.prompt_show_key'), phraseService(phrase));
   if (!m) return null;
-  const key = HDKey.fromMasterSeed(mnemonicToSeedSync(m)).derive(`m/44'/60'/${index}'/0/0`).privateKey;
+  const key = HDKey.fromMasterSeed(mnemonicToSeedSync(m)).derive(hdPathOf(index, k).path).privateKey;
   return key ? toHex(key) : null;
 }
 

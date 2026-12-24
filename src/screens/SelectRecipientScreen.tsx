@@ -69,14 +69,14 @@ export function SelectRecipientScreen({manage = false, payees = false}: {manage?
   const vault = useActiveVaultAddress(network);
   // A vault removed from the list is not offered to pay to.
   const allVaults = useVaults((s) => s.vaults);
-  const vaults = useMemo(() => allVaults.filter((v) => !v.hidden), [allVaults]);
+  const vaults = useMemo(() => allVaults.filter((v) => !v.hidden && !v.watch), [allVaults]);
   const activeIndex = useVaults((s) => s.activeIndex);
   // A locked vault pays only book entries already payable, and adds or removes none.
   const sendGate = useCapability('send');
   const addGate = useCapability('addWhitelistedRecipient');
   const removeGate = useCapability('removeWhitelistedRecipient');
   const lockLevel = useLockLevel();
-  const lockedSends = !sendGate.allowed && sendGate.reason !== 'send_allowance_off';
+  const lockedSends = !sendGate.allowed && sendGate.reason !== 'send_allowance_off' && sendGate.reason !== 'watch_only';
 
   /**
    * The book as the vault reports it, each entry with its status. An entry whose removal is queued
@@ -531,7 +531,7 @@ export function SelectRecipientScreen({manage = false, payees = false}: {manage?
       {payees && risk?.read && !sendsToNewOff && !lockedSends ? (
         <View style={styles.anyone}>
           {/* The app's own button, alone: the limit is said on the page it opens (SendScreen). */}
-          <Button title={t('mobile.payments.send_anyone')} onPress={() => nav.navigate('Payments', {anyone: true})} />
+          <Button locked={false} title={t('mobile.payments.send_anyone')} onPress={() => nav.navigate('Payments', {anyone: true})} />
         </View>
       ) : null}
       {payees ? null : (

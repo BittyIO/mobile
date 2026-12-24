@@ -1,10 +1,12 @@
 import React, {useState} from 'react';
 import {Image, StyleSheet, Text, View} from 'react-native';
-import {useStyles} from '@/theme';
+import type {Network} from '@/core/chain';
+import {useStyles, type Colors} from '@/theme';
 import {displaySymbol} from '@/core/format';
 import {catalogIcon} from '@/core/assets';
 import {useCatalogVersion} from '@/core/asset-catalog';
 import {useNetwork} from '@/core/network-store';
+import {useNamesNetwork} from '@/core/network-view';
 
 /**
  * The bundled icons: ONE file per token, no per-theme variants.
@@ -102,21 +104,48 @@ const ICONS: Record<string, number> = {
  * catalog rows point at .svg (CRCL, SPY, GLD, HIMS), which drew nothing at all — an empty hole
  * where a logo goes, rather than the badge that is meant to stand in for a missing one.
  */
-export function TokenIcon({
-  symbol,
-  size = 28,
-  uri,
-  badgeOnly,
-}: {
+export function TokenIcon({network, ...icon}: IconProps & {
+  /**
+   * Marks the icon with this network's, bottom right: the same coin on two networks is two assets.
+   * Not drawn where it is the one network chosen (see {useNamesNetwork}).
+   */
+  network?: Network;
+}) {
+  const styles = useStyles(makeStyles);
+  const marked = useNamesNetwork(network);
+  if (!network || !marked) return <Mark {...icon} network={network} />;
+  const {NetworkIcon} = require('@/components/NetworkSwitcher') as typeof import('@/components/NetworkSwitcher');
+  const size = icon.size ?? 28;
+  const dot = Math.max(11, Math.round(size * 0.44));
+  return (
+    <View style={{width: size, height: size}}>
+      <Mark {...icon} network={network} />
+      <View style={[styles.badge, {width: dot + 3, height: dot + 3, borderRadius: (dot + 3) / 2, right: -Math.round(dot * 0.3), bottom: -Math.round(dot * 0.2)}]}>
+        <NetworkIcon network={network} size={dot} />
+      </View>
+    </View>
+  );
+}
+
+type IconProps = {
   symbol: string;
   size?: number;
   uri?: string;
   /** Always the lettered badge — for a token pasted in by address, which must not borrow the
    *  logo of a real token just by naming itself after it. */
   badgeOnly?: boolean;
-}) {
+};
+
+function Mark({
+  symbol,
+  size = 28,
+  uri,
+  badgeOnly,
+  network: on,
+}: IconProps & {network?: Network}) {
   const styles = useStyles(makeStyles);
-  const network = useNetwork((s) => s.network);
+  const front = useNetwork((s) => s.network);
+  const network = on ?? front;
   // Redraw when the rows land: the lookup below is a snapshot, and on a cold launch the first
   // paint happens before the catalog has answered.
   useCatalogVersion();
@@ -155,7 +184,8 @@ function badgeColor(symbol: string): string {
   return `hsl(${h % 360}, 55%, 45%)`;
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (c: Colors) => StyleSheet.create({
+  badge: {position: 'absolute', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: c.card},
   fallback: {alignItems: 'center', justifyContent: 'center'},
   text: {color: '#ffffff', fontWeight: '700'},
 });

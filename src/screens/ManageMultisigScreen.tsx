@@ -4,6 +4,7 @@ import {useRoute, type RouteProp} from '@react-navigation/native';
 import {formatUnits, getAddress, isAddress, type Address} from 'viem';
 import type {RootStackParamList} from '@/App';
 import {Button} from '@/components/Button';
+import {useFormInsets} from '@/components/header-inset';
 import {SecretKeyInput} from '@/components/SecretKeyInput';
 import {SettingsGroup, makeSettingsStyles} from '@/components/SettingsRow';
 import {showToast} from '@/components/Toast';
@@ -59,6 +60,7 @@ export function ManageMultisig({safe, payer}: {safe: Address; payer?: Address}) 
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
+  const room = useFormInsets();
   const network = useNetwork((s) => s.network);
   // The smart wallet this multisig owns here, which pays a change's network fee: the active one when
   // it is this multisig's, else the first on the list.
@@ -308,11 +310,12 @@ export function ManageMultisig({safe, payer}: {safe: Address; payer?: Address}) 
       automaticallyAdjustKeyboardInsets
       keyboardDismissMode="interactive"
       keyboardShouldPersistTaps="handled"
-      contentInsetAdjustmentBehavior="automatic"
+      contentInsetAdjustmentBehavior="never"
       style={styles.container}
-      contentContainerStyle={styles.body}
+      contentContainerStyle={[styles.body, {paddingTop: 16 + room.top, paddingBottom: 40 + room.bottom}]}
       refreshControl={
         <RefreshControl
+          progressViewOffset={room.top}
           refreshing={pulled}
           onRefresh={async () => {
             setPulled(true);
@@ -470,7 +473,6 @@ export function ManageMultisig({safe, payer}: {safe: Address; payer?: Address}) 
           </Pressable>
         )}
         {keyError ? <Text style={styles.err}>{keyError}</Text> : null}
-        <Text style={styles.hint}>{t('mobile.safe.step_key_footer')}</Text>
       </View>
       <QrScanner
         visible={scanning}

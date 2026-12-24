@@ -64,7 +64,12 @@ export async function fetchPositions(
   if (!res.ok) throw new Error(`positions ${res.status}`);
   const data = (await res.json()) as {positions?: PositionJson[]};
 
-  return (data.positions ?? [])
+  return positionsFrom(data.positions ?? [], network);
+}
+
+/** The server's rows as positions, the empty ones left out. */
+export function positionsFrom(rows: PositionJson[], network: Network): Position[] {
+  return rows
     .filter((p) => p.kind === 'staked' || p.kind === 'supplied')
     .map((p): Position => {
       const asset = assetMeta(network, p.asset);
@@ -136,8 +141,18 @@ export async function fetchHeldStethPosition(vault: Address, network: Network): 
       client.readContract({address: vault, abi: GET_CLONE_ABI, functionName: 'getClone', args: [protocol]}),
       client.readContract({address: steth, abi: erc20Abi, functionName: 'balanceOf', args: [vault]}),
     ]);
-    if (clone !== zeroAddress || raw === 0n) return null;
-    return {
+    return clone === zeroAddress ? looseStethPosition(raw, network) : null;
+  } catch {
+    return undefined;
+  }
+}
+
+/** That stETH, once read, as its Lido position. */
+export function looseStethPosition(raw: bigint, network: Network): Position | null {
+  const protocol = adapterByName(network, 'Lido');
+  const weth = ASSETS[network].find((a) => a.symbol === 'WETH');
+  if (!protocol || !weth || raw === 0n) return null;
+  return {
       protocol,
       protocolName: 'Lido',
       category: 'staking',
@@ -149,7 +164,4 @@ export async function fetchHeldStethPosition(vault: Address, network: Network): 
       formatted: formatUnits(raw, 18),
       noClone: true,
     };
-  } catch {
-    return undefined;
-  }
 }

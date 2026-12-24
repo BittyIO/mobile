@@ -1,8 +1,10 @@
 import {create} from 'zustand';
 import {MMKV} from 'react-native-mmkv';
 import {ASSETS} from '@/core/assets';
-import {useVaults} from '@/core/vault-store';
+import {sameWalletAs, useVaults, walletKeyOf} from '@/core/vault-store';
 import type {Network} from '@/core/chain';
+import {displaySymbol} from '@/core/format';
+import {eachOnce, shareLists, type NetworkLists, type Shared} from '@/core/shared-lists';
 
 /**
  * The watch lists the Overview shows, and what is on each.
@@ -11,15 +13,14 @@ import type {Network} from '@/core/chain';
  * a page of empty rows unless the user says which ones they care about. Browsing the full catalog
  * is the Trade tab's job; starring one there is what puts it on the list in front.
  *
- * There can be SEVERAL lists per network — "Stables", "Majors", whatever the user needs — with one
- * of them in front at a time. A star always acts on the list in front, so every hook here reads
- * through the active list and the screens that call them did not have to learn about the rest.
+ * There can be SEVERAL lists — "Stables", "Majors", whatever the user needs — with one of them in
+ * front at a time. A star always acts on the list in front, so every hook here reads through the
+ * active list and the screens that call them did not have to learn about the rest.
  *
- * Per network and PER VAULT. A vault is a separate portfolio with its own holdings and its own
- * reason to exist — a trading one and a savings one hold different things — so the rows someone
- * arranged for one said nothing about the other, and starring an asset on either edited both.
- * The scope is the vault's BIP-44 index, which is local, stable and needs no address derived to
- * read, and switching vault re-reads every list from disk ({State.reload}).
+ * One set for EVERY NETWORK, and per wallet. An asset is on a list, not an asset of one network:
+ * all of them show the same lists, each with what it offers of them. The wallet is told by its
+ * address and not by its entry in the vault list, since one wallet can have an entry per network (a
+ * key on one, a multisig on another) and its lists would change with the network again.
  *
  * Defaults are the assets any vault is expected to hold: the dollars it is funded in and the two
  * crypto majors. They are a DEFAULT and not a floor — a list the user has emptied stays empty.
@@ -50,7 +51,11 @@ export type WatchList = {
  * from them. Held, they show as always.
  */
 export const quietWhenEmpty = (symbol: string, walletOn: boolean): boolean =>
-  symbol === 'WBTC' || (!walletOn && symbol === 'WETH');
+  assetId(symbol) === 'WBTC' || (!walletOn && assetId(symbol) === 'ETH');
+
+/** Which asset a symbol is, whatever network it is written for: WETH and BNB Chain's ETH are one. */
+export const assetId = (symbol: string): string => displaySymbol(symbol).toUpperCase();
+const hasAsset = (symbols: string[] | undefined, symbol: string) => !!symbols?.some((s) => assetId(s) === assetId(symbol));
 
 /**
  * Whether `symbol` is on `list` as the owner sees it — ticked in the editor, a row when empty. A
@@ -58,13 +63,16 @@ export const quietWhenEmpty = (symbol: string, walletOn: boolean): boolean =>
  * the Overview leaves off.
  */
 export function listHas(list: WatchList | undefined, symbol: string, walletOn: boolean): boolean {
-  if (!list || !list.symbols.includes(symbol)) return false;
-  return !isAssetsList(list.id) || !quietWhenEmpty(symbol, walletOn) || !!list.picked?.includes(symbol);
+  if (!list || !hasAsset(list.symbols, symbol)) return false;
+  return !isAssetsList(list.id) || !quietWhenEmpty(symbol, walletOn) || hasAsset(list.picked, symbol);
 }
 
 const store = new MMKV({id: 'bitty.favorites'});
+const sharedKey = (wallet: string) => `all:${wallet}`;
+const sharedFrontKey = (wallet: string) => `all:active:${wallet}`;
+const sharedSeededKey = (n: Network, wallet: string) => `all:seeded:${n}:${wallet}`;
+// Each network's own lists, from before they were shared. Read once and left where they are.
 const listsKey = (n: Network, v: number) => `lists:${n}:v${v}`;
-const activeKey = (n: Network, v: number) => `active:${n}:v${v}`;
 const orderKey = (n: Network, v: number, id: string) => `order:${n}:${id}:v${v}`;
 /**
  * Storage from before the lists were per vault, read by VAULT 0 only.
@@ -73,12 +81,10 @@ const orderKey = (n: Network, v: number, id: string) => `order:${n}:${id}:v${v}`
  * already on the device: inheriting them there keeps an upgrading install exactly as it was,
  * while a second vault starts from the defaults rather than from someone else's arrangement.
  */
-const sharedListsKey = (n: Network) => `lists:${n}`;
-const sharedActiveKey = (n: Network) => `active:${n}`;
-const sharedOrderKey = (n: Network, id: string) => `order:${n}:${id}`;
+const beforeListsKey = (n: Network) => `lists:${n}`;
+const beforeOrderKey = (n: Network, id: string) => `order:${n}:${id}`;
 // Pre-multi-list storage, read once so an existing install keeps its stars and its arrangement.
 const legacyKey = (n: Network) => `fav:${n}`;
-const legacyOrderKey = (n: Network) => `order:${n}`;
 // Set once the Stocks list has been offered, so a list the owner deleted is never put back.
 const stocksSeededKey = (n: Network, v: number) => `seeded:stocks2:${n}:v${v}`;
 
@@ -102,242 +108,183 @@ const parseArray = (raw: string | undefined): string[] | null => {
   }
 };
 
-/**
- * What this device has WRITTEN DOWN for a vault, with no defaults filled in.
- *
- * The distinction matters for one caller: importing a list from another vault. Through
- * {loadLists} a vault nobody has ever opened answers with the default list, which would offer
- * "Vault 2 · Assets" for a vault that has no lists at all — six tickers this device invented,
- * presented as something the user put there.
- */
-export function storedLists(network: Network, vault: number): WatchList[] {
-  const raw =
-    store.getString(listsKey(network, vault)) ?? (vault === 0 ? store.getString(sharedListsKey(network)) : undefined);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) && parsed.length ? (parsed as WatchList[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-/** The stored lists, migrating a single pre-existing list, then falling back to the defaults. */
-function loadLists(network: Network, vault: number): WatchList[] {
-  const stored = storedLists(network, vault);
-  if (stored.length) return stored;
-  const have = new Set(ASSETS[network].map((a) => a.symbol));
-  const legacy = vault === 0 ? parseArray(store.getString(legacyKey(network))) : null;
-  return [{id: DEFAULT_LIST_ID, name: '', symbols: legacy ?? DEFAULTS.filter((s) => have.has(s))}];
-}
-
-function loadOrder(network: Network, vault: number, id: string): string[] {
-  const own = parseArray(store.getString(orderKey(network, vault, id)));
-  if (own) return own;
-  if (vault !== 0) return [];
-  const shared = parseArray(store.getString(sharedOrderKey(network, id)));
-  if (shared) return shared;
-  // The arrangement from before there were lists belongs to the one that inherited its symbols.
-  return id === DEFAULT_LIST_ID ? parseArray(store.getString(legacyOrderKey(network))) ?? [] : [];
-}
-
 const NETWORKS = Object.keys(ASSETS) as Network[];
-const okey = (network: Network, id: string) => `${network}:${id}`;
+
+/** What one network had saved for one entry of the vault list, or null. */
+function savedFor(network: Network, vault: number): NetworkLists<WatchList> | null {
+  let lists: WatchList[] = [];
+  try {
+    const raw = store.getString(listsKey(network, vault)) ?? (vault === 0 ? store.getString(beforeListsKey(network)) : undefined);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    if (Array.isArray(parsed)) lists = parsed as WatchList[];
+  } catch {
+    // Unreadable: as if nothing had been saved.
+  }
+  const legacy = !lists.length && vault === 0 ? parseArray(store.getString(legacyKey(network))) : null;
+  if (legacy) lists = [{id: DEFAULT_LIST_ID, name: '', symbols: legacy}];
+  if (!lists.length) return null;
+  const orderOf = (id: string) =>
+    parseArray(store.getString(orderKey(network, vault, id))) ??
+    (vault === 0 ? parseArray(store.getString(beforeOrderKey(network, id))) : null) ??
+    [];
+  return {lists, order: Object.fromEntries(lists.map((l) => [l.id, orderOf(l.id)])), have: ASSETS[network].map((a) => a.symbol)};
+}
+
+/** The entries of the vault list that are the same wallet as `index`, itself first. */
+const entriesOf = (index: number): number[] => [index, ...sameWalletAs(index).map((v) => v.index).filter((i) => i !== index)];
+
+/**
+ * What this device has WRITTEN DOWN for a wallet, with no defaults filled in, or null: importing a
+ * list from another wallet must not offer the app's own defaults as a list someone made there.
+ */
+function written(index: number): Shared<WatchList> | null {
+  // Under its number when its address was not known yet.
+  for (const key of [walletKeyOf(index), ...entriesOf(index).map((i) => `v${i}`)]) {
+    try {
+      const raw = store.getString(sharedKey(key));
+      const parsed = raw ? (JSON.parse(raw) as Partial<Shared<WatchList>>) : null;
+      if (parsed && Array.isArray(parsed.lists) && parsed.lists.length) return {lists: parsed.lists, order: parsed.order ?? {}};
+    } catch {
+      // Unreadable: on to the next.
+    }
+  }
+  const before = NETWORKS.flatMap((n) => entriesOf(index).map((i) => savedFor(n, i))).filter((x) => x != null);
+  return before.length ? shareLists(before, DEFAULTS, DEFAULT_LIST_ID, assetId) : null;
+}
+
+/** The lists saved for a wallet, for copying one from it. */
+export const storedLists = (index: number): WatchList[] => written(index)?.lists ?? [];
 
 type State = {
-  /** Per network, because the catalogs differ and a star on one says nothing about another. */
-  lists: Record<string, WatchList[]>;
-  /** Which list is in front, per network. */
-  active: Record<string, string>;
+  lists: WatchList[];
+  /** Which list is in front. */
+  active: string;
   /**
-   * The order the user dragged a list into, by symbol, keyed `${network}:${listId}`.
+   * The order the user dragged a list into, by asset ({assetId}), keyed by list.
    *
-   * Empty until they move something. A symbol missing from it — a newly starred asset, or one that
-   * arrived with the catalog — sorts after everything listed, so a new row appears at the bottom
-   * rather than somewhere arbitrary in the middle.
+   * Empty until they move something. An asset missing from it — a newly starred one, or one that
+   * arrived with the catalog — means the arrangement no longer covers the list.
    */
   order: Record<string, string[]>;
   /**
    * Star or unstar, on the list in front. `on`: whether it reads as starred now ({listHas}) — a
    * quiet default is in the list yet reads off, and a tap on it stars it rather than removing it.
    */
-  toggle: (network: Network, symbol: string, on?: boolean) => void;
-  setOrder: (network: Network, symbols: string[]) => void;
-  select: (network: Network, id: string) => void;
+  toggle: (symbol: string, on?: boolean) => void;
+  setOrder: (symbols: string[]) => void;
+  select: (id: string) => void;
   /** Append an empty list and put it in front. Returns its id. */
-  add: (network: Network, name: string) => string;
-  rename: (network: Network, id: string, name: string) => void;
+  add: (name: string) => string;
+  rename: (id: string, name: string) => void;
   /** Delete a list. The last one is never removed — there has to be something to star onto. */
-  remove: (network: Network, id: string) => void;
+  remove: (id: string) => void;
+  /** Re-read the lists from disk, for the wallet that is now in front. */
+  reload: () => void;
   /**
-   * Re-read every list from disk, for the vault that is now in front.
-   *
-   * Called when the active vault changes — see the subscription below the store. The maps stay
-   * keyed by NETWORK rather than by (network, vault): only one vault is ever on screen, so a
-   * screen asking "the lists for mainnet" means the vault it is showing, and keying by both would
-   * have put the vault into every signature in this file and every call site of them.
-   */
-  reload: (vault: number) => void;
-  /**
-   * Add a list of stocks, once per network and vault, behind the lists already there.
-   *
-   * A network that trades tokenized stocks says so nowhere on the Overview until someone opens the
-   * Trade tab's Stocks page, so the largest of them arrive as a list of their own. Once: deleted, it
-   * stays deleted, and the Assets list in front is left as it was.
+   * A list of stocks behind the lists already there, once per wallet, from the first network in
+   * front that trades them: nothing else on the Overview says it does. Deleted, it stays deleted. A
+   * network none of whose stocks are on it adds its own, once, so the list is not empty there.
    */
   seedStocks: (network: Network, symbols: string[]) => void;
-  /**
-   * Undo a Stocks list seeded with another network's tickers.
-   *
-   * The first build seeded during a network switch, before the Overview's catalog had caught up, so
-   * a network with no stocks (Arbitrum) got the last one's — none of which trade there, so the list
-   * read empty. Tickers this network does not have are dropped, and a list left with none is
-   * removed and may be seeded again once the network has stocks of its own.
-   */
-  repairStocks: (network: Network, have: Set<string>) => void;
 };
 
-/** Which vault's lists are loaded and written. Read at call time, never captured. */
-const vaultIndex = () => useVaults.getState().activeIndex;
+/** The wallet whose lists are loaded and written. */
+let wallet = '';
 
-const persist = (network: Network, lists: WatchList[]) =>
-  store.set(listsKey(network, vaultIndex()), JSON.stringify(lists));
-
-/** Every network's lists for ONE vault, as the store holds them. */
-function loadAll(vault: number): {
-  lists: Record<string, WatchList[]>;
-  active: Record<string, string>;
-  order: Record<string, string[]>;
-} {
-  const lists = Object.fromEntries(NETWORKS.map((n) => [n, loadLists(n, vault)]));
-  const active = Object.fromEntries(
-    NETWORKS.map((n) => {
-      const saved =
-        store.getString(activeKey(n, vault)) ?? (vault === 0 ? store.getString(sharedActiveKey(n)) : undefined);
-      const has = (lists[n] as WatchList[]).some((l) => l.id === saved);
-      return [n, has && saved ? saved : (lists[n] as WatchList[])[0].id];
-    }),
-  );
-  const order: Record<string, string[]> = {};
-  for (const n of NETWORKS)
-    for (const l of lists[n] as WatchList[]) order[okey(n, l.id)] = loadOrder(n, vault, l.id);
-  return {lists, active, order};
+function load(): Pick<State, 'lists' | 'active' | 'order'> {
+  const index = useVaults.getState().activeIndex;
+  wallet = walletKeyOf(index);
+  const saved = written(index);
+  if (saved && !store.contains(sharedKey(wallet))) store.set(sharedKey(wallet), JSON.stringify(saved));
+  const lists = saved?.lists ?? [{id: DEFAULT_LIST_ID, name: '', symbols: DEFAULTS}];
+  const front = store.getString(sharedFrontKey(wallet));
+  return {lists, order: saved?.order ?? {}, active: lists.find((l) => l.id === front)?.id ?? lists[0].id};
 }
 
-export const useFavorites = create<State>((set, get) => {
-  const {lists, active, order} = loadAll(vaultIndex());
+const seeded = (n: Network): boolean =>
+  !!store.getBoolean(sharedSeededKey(n, wallet)) ||
+  entriesOf(useVaults.getState().activeIndex).some((i) => !!store.getBoolean(sharedSeededKey(n, `v${i}`)) || !!store.getBoolean(stocksSeededKey(n, i)));
 
-  const activeList = (network: Network): WatchList => {
-    const all = get().lists[network] ?? [];
-    return all.find((l) => l.id === get().active[network]) ?? all[0];
+export const useFavorites = create<State>((set, get) => {
+  const keep = (next: Partial<Pick<State, 'lists' | 'order'>>) => {
+    set(next);
+    const {lists, order} = get();
+    store.set(sharedKey(wallet), JSON.stringify({lists, order}));
   };
+  const inFront = () => get().lists.find((l) => l.id === get().active) ?? get().lists[0];
 
   return {
-    lists,
-    active,
-    order,
+    ...load(),
 
-    toggle: (network, symbol, on) => {
-      const cur = activeList(network);
+    toggle: (symbol, on) => {
+      const cur = inFront();
       if (!cur) return;
-      const has = on ?? cur.symbols.includes(symbol);
-      const others = cur.symbols.filter((s) => s !== symbol);
+      const id = assetId(symbol);
+      const has = on ?? hasAsset(cur.symbols, symbol);
+      const others = cur.symbols.filter((s) => assetId(s) !== id);
       const symbols = has ? others : [...others, symbol];
-      const rest = (cur.picked ?? []).filter((s) => s !== symbol);
+      const rest = (cur.picked ?? []).filter((s) => assetId(s) !== id);
       const picked = has ? rest : [...rest, symbol];
-      const next = (get().lists[network] ?? []).map((l) =>
-        l.id === cur.id ? {...l, symbols, ...(picked.length ? {picked} : {picked: undefined})} : l,
-      );
-      persist(network, next);
-      set({lists: {...get().lists, [network]: next}});
+      keep({lists: get().lists.map((l) => (l.id === cur.id ? {...l, symbols, picked: picked.length ? picked : undefined} : l))});
     },
 
-    setOrder: (network, symbols) => {
-      const cur = activeList(network);
-      if (!cur) return;
-      store.set(orderKey(network, vaultIndex(), cur.id), JSON.stringify(symbols));
-      set({order: {...get().order, [okey(network, cur.id)]: symbols}});
+    setOrder: (symbols) => {
+      const cur = inFront();
+      if (cur) keep({order: {...get().order, [cur.id]: symbols.map(assetId)}});
     },
 
-    select: (network, id) => {
-      store.set(activeKey(network, vaultIndex()), id);
-      set({active: {...get().active, [network]: id}});
+    select: (id) => {
+      store.set(sharedFrontKey(wallet), id);
+      set({active: id});
     },
 
-    add: (network, name) => {
+    add: (name) => {
       const id = `l${Date.now().toString(36)}`;
-      const next = [...(get().lists[network] ?? []), {id, name: name.trim(), symbols: []}];
-      persist(network, next);
-      store.set(activeKey(network, vaultIndex()), id);
-      set({
-        lists: {...get().lists, [network]: next},
-        active: {...get().active, [network]: id},
-        order: {...get().order, [okey(network, id)]: []},
-      });
+      keep({lists: [...get().lists, {id, name: name.trim(), symbols: []}]});
+      get().select(id);
       return id;
     },
 
-    rename: (network, id, name) => {
+    rename: (id, name) => {
       // Enforced here, not only by hiding the control: "Assets" is a view of the vault, and a
       // renamed one would stop being recognisable as the list that cannot lose a balance.
       if (isAssetsList(id)) return;
-      const next = (get().lists[network] ?? []).map((l) => (l.id === id ? {...l, name: name.trim()} : l));
-      persist(network, next);
-      set({lists: {...get().lists, [network]: next}});
+      keep({lists: get().lists.map((l) => (l.id === id ? {...l, name: name.trim()} : l))});
     },
 
-    remove: (network, id) => {
-      const all = get().lists[network] ?? [];
+    remove: (id) => {
+      const all = get().lists;
       if (all.length <= 1 || isAssetsList(id)) return;
-      const next = all.filter((l) => l.id !== id);
-      persist(network, next);
-      store.delete(orderKey(network, vaultIndex(), id));
-      const nextActive = get().active[network] === id ? next[0].id : get().active[network];
-      store.set(activeKey(network, vaultIndex()), nextActive);
-      set({lists: {...get().lists, [network]: next}, active: {...get().active, [network]: nextActive}});
+      const lists = all.filter((l) => l.id !== id);
+      const {[id]: _gone, ...order} = get().order;
+      keep({lists, order});
+      if (get().active === id) get().select(lists[0].id);
     },
 
-    reload: (vault) => set(loadAll(vault)),
-
-    repairStocks: (network, have) => {
-      const all = get().lists[network] ?? [];
-      const bad = all.filter((l) => l.preset === 'stocks' && l.symbols.some((x) => !have.has(x)));
-      if (!bad.length) return;
-      let next = all.map((l) => (bad.includes(l) ? {...l, symbols: l.symbols.filter((x) => have.has(x))} : l));
-      const emptied = next.filter((l) => l.preset === 'stocks' && l.symbols.length === 0).map((l) => l.id);
-      if (emptied.length) {
-        next = next.filter((l) => !emptied.includes(l.id));
-        for (const id of emptied) store.delete(orderKey(network, vaultIndex(), id));
-        store.delete(stocksSeededKey(network, vaultIndex()));
-      }
-      persist(network, next);
-      const activeNow = get().active[network];
-      const nextActive = next.some((l) => l.id === activeNow) ? activeNow : next[0].id;
-      store.set(activeKey(network, vaultIndex()), nextActive);
-      set({lists: {...get().lists, [network]: next}, active: {...get().active, [network]: nextActive}});
-    },
+    reload: () => set(load()),
 
     seedStocks: (network, symbols) => {
-      const flag = stocksSeededKey(network, vaultIndex());
-      if (!symbols.length || store.getBoolean(flag)) return;
-      const id = `l${Date.now().toString(36)}`;
-      const next = [...(get().lists[network] ?? []), {id, name: '', symbols, preset: 'stocks' as const}];
-      persist(network, next);
-      store.set(flag, true);
-      set({lists: {...get().lists, [network]: next}, order: {...get().order, [okey(network, id)]: []}});
+      if (!symbols.length || seeded(network)) return;
+      const before = NETWORKS.some(seeded);
+      store.set(sharedSeededKey(network, wallet), true);
+      const list = get().lists.find((l) => l.preset === 'stocks');
+      if (list) {
+        if (symbols.some((s) => hasAsset(list.symbols, s))) return;
+        keep({lists: get().lists.map((l) => (l === list ? {...l, symbols: eachOnce([...l.symbols, ...symbols], assetId)} : l))});
+      } else if (!before) {
+        keep({lists: [...get().lists, {id: `l${Date.now().toString(36)}`, name: '', symbols, preset: 'stocks' as const}]});
+      }
     },
   };
 });
 
 /**
- * A vault switch is a different set of lists, so the store re-reads them.
- *
- * Here rather than in a screen, because the lists are read by three of them and the Overview is
- * not always the one on top when the vault changes. Synchronous, so the first render after the
- * switch already has the new vault's rows — nothing briefly shows the old vault's arrangement.
+ * Another wallet is another set of lists. Here rather than in a screen, because three of them read
+ * the lists and the Overview is not always on top when the wallet changes. Synchronous, so the first
+ * render after it already has the new wallet's. The same wallet's entry for another network is no change.
  */
-useVaults.subscribe((s, prev) => {
-  if (s.activeIndex !== prev.activeIndex) useFavorites.getState().reload(s.activeIndex);
+useVaults.subscribe((s) => {
+  if (walletKeyOf(s.activeIndex, s.vaults) !== wallet) useFavorites.getState().reload();
 });
 
 /** The label to show: what the user named it, or the generic one. */
@@ -363,10 +310,10 @@ export function unnamedListLabel(lists: WatchList[], l: WatchList | undefined, t
 export const watchListNumber = (lists: WatchList[], id: string): number =>
   lists.filter((l) => !isAssetsList(l.id)).findIndex((l) => l.id === id) + 1;
 
-/** Every list on this network, and the controls for them. */
-export function useWatchLists(network: Network) {
-  const lists = useFavorites((s) => s.lists[network]) ?? [];
-  const activeId = useFavorites((s) => s.active[network]);
+/** Every list, and the controls for them. */
+export function useWatchLists() {
+  const lists = useFavorites((s) => s.lists);
+  const activeId = useFavorites((s) => s.active);
   return {
     lists,
     activeId,
@@ -378,72 +325,19 @@ export function useWatchLists(network: Network) {
   };
 }
 
-/** The symbols on ONE list, as a set for filtering — defaults to the one in front. */
-export function useWatchListSet(network: Network, listId?: string): Set<string> {
-  const list = useFavorites((s) => {
-    const all = s.lists[network] ?? [];
-    return all.find((l) => l.id === (listId ?? s.active[network])) ?? all[0];
-  });
-  return new Set(list?.symbols ?? []);
-}
-
-/** The symbols on the list in front. */
-export const useFavoriteSet = (network: Network): Set<string> => useWatchListSet(network);
-
 /**
- * The symbols on the list in front — unless that list is the app's own Stocks preset.
+ * The assets ({assetId}) on the list in front — unless that list is the app's own Stocks preset.
  *
  * The seeded Stocks list is what the app chose to show, not something the owner picked, so a picker
  * asking "what does this user care about" must not read seven stocks they never touched as theirs.
  */
-export function useChosenSet(network: Network): Set<string> {
-  const list = useFavorites((s) => {
-    const all = s.lists[network] ?? [];
-    return all.find((l) => l.id === s.active[network]) ?? all[0];
-  });
-  return new Set(list && list.preset !== 'stocks' ? list.symbols : []);
-}
-
-/**
- * Sort by the user's order for one list; anything never moved keeps its place at the end.
- *
- * `listId` names the list when a caller renders more than one at a time (the Overview's pager);
- * omitted, it is the list in front.
- */
-export function useAssetOrder(
-  network: Network,
-  listId?: string,
-): {
-  sort: <T extends {symbol: string}>(items: T[]) => T[];
-  save: (symbols: string[]) => void;
-  /**
-   * The order as one string, for a memo to depend on.
-   *
-   * `sort` is a new function on every render and so cannot be a dependency, and the array behind
-   * it is a new reference too. Without something stable that CHANGES when the order does, a list
-   * memoised on its rows keeps the arrangement it was built with — which is why a drag appeared
-   * to do nothing until the next refresh rebuilt it.
-   */
-  key: string;
-} {
-  const id = useFavorites((s) => listId ?? s.active[network]);
-  const order = useFavorites((s) => s.order[okey(network, id)]);
-  const setOrder = useFavorites((s) => s.setOrder);
-  const rank = new Map((order ?? []).map((sym, i) => [sym, i]));
-  return {
-    sort: (items) =>
-      [...items].sort((a, b) => (rank.get(a.symbol) ?? Infinity) - (rank.get(b.symbol) ?? Infinity)),
-    save: (symbols) => setOrder(network, symbols),
-    key: (order ?? []).join(','),
-  };
+export function useChosenSet(): Set<string> {
+  const {active} = useWatchLists();
+  return new Set(active && active.preset !== 'stocks' ? active.symbols.map(assetId) : []);
 }
 
 /** Is this asset on the list in front? Subscribes, so a star toggles the Overview immediately. */
-export function useIsFavorite(network: Network, symbol: string | undefined): boolean {
-  return useFavorites((s) => {
-    if (!symbol) return false;
-    const all = s.lists[network] ?? [];
-    const cur = all.find((l) => l.id === s.active[network]) ?? all[0];
-    return (cur?.symbols ?? []).includes(symbol);
-  });
+export function useIsFavorite(symbol: string | undefined): boolean {
+  const {active} = useWatchLists();
+  return !!symbol && hasAsset(active?.symbols, symbol);
 }

@@ -15,10 +15,13 @@ import {WatchlistMenu} from '@/components/WatchlistMenu';
 import {ProtocolChip} from '@/components/ProtocolIcon';
 import {ammAdapters, intentAdapters, venueNames, isNamedProtocol} from '@/core/protocols';
 import {fetchVaultVersions, currentServices, type VaultVersionsCatalog} from '@/vault/versions';
-import {isAssetsList, listHas, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
+import {assetId, isAssetsList, listHas, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
 import {useWatchDraft} from '@/core/watch-draft';
+import {useMainNetworks, useShowsAll} from '@/core/network-view';
+import {useAllHoldings} from '@/vault/all-holdings';
 import {Amount} from '@/components/Amount';
 import {ConfirmButton} from '@/components/Button';
+import {useWatching} from '@/vault/watch-only';
 import {PercentSlider} from '@/components/PercentSlider';
 import {ClearBtn} from '@/components/ClearBtn';
 import {FundRow} from '@/components/FundRow';
@@ -89,7 +92,7 @@ import {fmtNum, fmtShort, displaySymbol, floor6, round6} from '@/core/format';
 import {formatUnits, parseUnits, type Address} from 'viem';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
-import {currentCatalog, useAssetCatalog} from '@/core/asset-catalog';
+import {currentCatalog, useAssetCatalog, useCatalogVersion} from '@/core/asset-catalog';
 import {useAssetPick} from '@/core/asset-pick';
 import {activeVaultAddress, useActiveVaultAddress} from '@/core/active-vault';
 import {FeeRate, PremiumIcon, usePremiumCheck} from '@/components/PremiumNudge';
@@ -203,11 +206,11 @@ function defaultBase(network: Network, assets: readonly {symbol: string; kind: s
   return (d && assets.some((a) => a.symbol === d) ? d : undefined) ?? assets.find((a) => a.kind !== 'stable')?.symbol;
 }
 
-function WatchlistTitle({network}: {network: Network}) {
+function WatchlistTitle() {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
-  const watch = useWatchLists(network);
+  const watch = useWatchLists();
   /**
    * A draft has no list to read a name off, and nothing to rename.
    *
@@ -229,7 +232,7 @@ function WatchlistTitle({network}: {network: Network}) {
     <TextInput
       style={styles.navTitleInput}
       value={drafting ? draftName : watch.active?.name ?? ''}
-      onChangeText={(v) => (drafting ? setDraftName(v) : watch.active && watch.rename(network, watch.active.id, v))}
+      onChangeText={(v) => (drafting ? setDraftName(v) : watch.active && watch.rename(watch.active.id, v))}
       placeholder={fallback}
       placeholderTextColor={c.subtext}
       maxLength={24}
@@ -397,12 +400,15 @@ export function TradeScreen() {
         return;
       }
     }
-    if (!assets.some((a) => a.symbol === baseSym)) setBaseSym(defaultBase(network, assets) ?? assets[0]?.symbol ?? 'WETH');
+    // Asked of this network's own list: `assets` is the previous one's for a render after a switch, and
+    // would throw out a pair picked for the network just arrived on.
+    const here = currentCatalog(network);
+    if (!here.some((a) => a.symbol === baseSym)) setBaseSym(defaultBase(network, here) ?? here[0]?.symbol ?? 'WETH');
     // Provisional: the new network's balances are not in yet, so `preferredQuote` cannot run here.
     // Clearing the flag is what lets it correct this once they are.
-    if (!assets.some((a) => a.symbol === quoteSym)) {
+    if (!here.some((a) => a.symbol === quoteSym)) {
       quoteChosen.current = false;
-      setQuoteSym(stables[0]?.symbol ?? 'USDC');
+      setQuoteSym(here.find((a) => a.kind === 'stable')?.symbol ?? 'USDC');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [network, assetKey, stableKey]);
@@ -430,6 +436,7 @@ export function TradeScreen() {
   const routeName = route.name;
   const isWatchlist = routeName === 'Watchlist';
   const isPair = !isWatchlist;
+  const isPushedPair = routeName === 'TradePair';
   const toggleFavorite = useFavorites((st) => st.toggle);
   /**
    * The watch list this page is editing — always the one the Overview has in front.
@@ -438,7 +445,7 @@ export function TradeScreen() {
    * never a question it has to ask. Renaming and deleting live here for the same reason: this is
    * the page about the list, where the Overview's row is only the way to choose one.
    */
-  const watch = useWatchLists(network);
+  const watch = useWatchLists();
   const builtIn = isAssetsList(watch.active?.id);
   const drafting = useWatchDraft((st) => st.drafting);
   const draftName = useWatchDraft((st) => st.name);
@@ -447,7 +454,25 @@ export function TradeScreen() {
   // quiet default on Assets (WBTC, the smart wallet's ETH) is ticked only once picked: the
   // Overview leaves it off until then, and a tick here has to mean a row there.
   const watchWallet = useWalletMode(network);
-  const onList = new Set(drafting ? [] : (watch.active?.symbols ?? []).filter((s) => listHas(watch.active, s, watchWallet)));
+  const onList = new Set(drafting ? [] : (watch.active?.symbols ?? []).filter((s) => listHas(watch.active, s, watchWallet)).map(assetId));
+  /**
+   * What there is to star: with every network on show, what any of them has, each asset once; else
+   * what the one in front has. A list is not one network's, so one opened from there holds them all.
+   */
+  const showsAll = useShowsAll();
+  const everywhere = isWatchlist && showsAll;
+  const mainNetworks = useMainNetworks().join(',');
+  const catalogVersion = useCatalogVersion();
+  const listable = useMemo(() => {
+    if (!everywhere) return assets;
+    const seen = new Set<string>();
+    return [...assets, ...(mainNetworks ? (mainNetworks.split(',') as Network[]) : []).flatMap(currentCatalog)].filter(
+      (a) => !seen.has(assetId(a.symbol)) && !!seen.add(assetId(a.symbol)),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the version stands for the catalogs
+  }, [everywhere, assets, mainNetworks, catalogVersion]);
+  // Read by the Overview this page is pushed from: only looked at here.
+  const {rows: allHeld} = useAllHoldings(false);
   /**
    * The first tick is what creates the list.
    *
@@ -457,10 +482,10 @@ export function TradeScreen() {
    */
   const star = (symbol: string) => {
     if (drafting) {
-      watch.add(network, draftName);
+      watch.add(draftName);
       endDraft();
     }
-    toggleFavorite(network, symbol, drafting ? false : onList.has(symbol));
+    toggleFavorite(symbol, drafting ? false : onList.has(assetId(symbol)));
   };
   /** What an unnamed list is called: "Assets" for the built-in one, "Watch list #2" for the rest. */
   const listFallback = unnamedListLabel(watch.lists, watch.active, t);
@@ -476,9 +501,9 @@ export function TradeScreen() {
    */
   useEffect(() => {
     if (!isWatchlist) return;
-    nav.setOptions({headerTitle: () => <WatchlistTitle network={network} />});
+    nav.setOptions({headerTitle: () => <WatchlistTitle />});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isWatchlist, network]);
+  }, [isWatchlist]);
   /**
    * The ⋯ menu, as the bar's right-hand item — the same shape the Trade screen uses.
    *
@@ -492,7 +517,7 @@ export function TradeScreen() {
   /**
    * Star a shared list's tickers onto the one in front, and report how many were recognised.
    *
-   * Matched against THIS network's catalog, by the symbol as stored and as displayed — a shared
+   * Matched against what this page offers, by the symbol as stored and as displayed — a shared
    * "ETH" has to find WETH, which is what the row is labelled. Already-starred tickers are
    * skipped rather than toggled off, so importing a list that overlaps the current one adds to
    * it instead of punching holes in it. Zero means nothing matched, and the sheet says so rather
@@ -502,18 +527,18 @@ export function TradeScreen() {
     const want = new Set(incoming.map((x) => x.toUpperCase()));
     // A draft holds nothing yet; the list in front belongs to whatever was open before it.
     const already = new Set(drafting ? [] : onList);
-    const hits = assets.filter(
+    const hits = listable.filter(
       (a) =>
-        !already.has(a.symbol) &&
+        !already.has(assetId(a.symbol)) &&
         (want.has(a.symbol.toUpperCase()) || want.has(displaySymbol(a.symbol).toUpperCase())),
     );
     if (hits.length === 0) return 0;
     // An import is a first tick like any other: it is what creates the list.
     if (drafting) {
-      watch.add(network, draftName);
+      watch.add(draftName);
       endDraft();
     }
-    hits.forEach((a) => toggleFavorite(network, a.symbol, false));
+    hits.forEach((a) => toggleFavorite(a.symbol, false));
     return hits.length;
   };
   useEffect(() => {
@@ -546,7 +571,7 @@ export function TradeScreen() {
               action: t('mobile.home.delete_list'),
               danger: true,
               run: () => {
-                if (watch.active) watch.remove(network, watch.active.id);
+                if (watch.active) watch.remove(watch.active.id);
                 nav.goBack();
               },
             })
@@ -674,6 +699,8 @@ export function TradeScreen() {
   const [mode, setMode] = useState<Mode>('Market');
   // Market trade slippage in 24 hours at $0: the owner turned market trading off (see `marketOk`).
   const tradeVault = useActiveVaultAddress(network);
+  // Watched only: the market is shown, its buttons are off.
+  const watching = useWatching(network);
   const allowances = useAllowancesOff(tradeVault, network);
   const allowanceMarketOff = allowances.marketTrades;
   const vaultGate = useVaultGate();
@@ -1360,9 +1387,15 @@ export function TradeScreen() {
   // The directory's assets: without crypto or stock assets switched off in Settings › Services —
   // but anything the account holds stays, so it can still be sold.
   const dirAssets = useMemo(
-    () => assets.filter((a) => assetShown(a) || Number((balances.balances && balanceOfSymbol(balances.balances, a.symbol)) || 0) > 0),
+    () =>
+      listable.filter(
+        (a) =>
+          assetShown(a) ||
+          Number((balances.balances && balanceOfSymbol(balances.balances, a.symbol)) || 0) > 0 ||
+          (everywhere && allHeld.some((r) => assetId(r.symbol) === assetId(a.symbol))),
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- assetShown changes with the switches
-    [assets, balances.balances, assetShown],
+    [listable, everywhere, allHeld, balances.balances, assetShown],
   );
   const categories = useMemo(
     () => ASSET_CATEGORIES.filter((k) => dirAssets.some((a) => assetCategory(a.category) === k)),
@@ -1386,15 +1419,19 @@ export function TradeScreen() {
   // a trade directory, so that is what is priced.
   const heldSet = useMemo(() => {
     const s = new Set<string>();
+    if (everywhere) {
+      for (const r of allHeld) if ((r.usd ?? 0) > 0.1) s.add(assetId(r.symbol));
+      return s;
+    }
     if (!balances.balances) return s;
     for (const a of assets) {
       const amt = Number(balanceOfSymbol(balances.balances, a.symbol) || 0);
       if (amt <= 0) continue;
       const v = usdValue(amt, a.symbol, prices);
-      if (v != null && v > 0.1) s.add(a.symbol);
+      if (v != null && v > 0.1) s.add(assetId(a.symbol));
     }
     return s;
-  }, [assets, balances.balances, prices]);
+  }, [assets, everywhere, allHeld, balances.balances, prices]);
   // The tab exists while anything is on the list, held over $0.10, OR has been shown on it this
   // session (so the row you just unticked keeps its place).
   const showSelected = isWatchlist && (onList.size > 0 || selSnapshot.size > 0 || heldSet.size > 0);
@@ -1419,7 +1456,8 @@ export function TradeScreen() {
      */
     // On "Assets", a funded row cannot be unticked: that list shows everything held whatever the
     // ticks say, so a tick there is a statement of fact (the muted mark), not a control.
-    const pinned = isWatchlist && builtIn && totalOf(a.symbol) > 0;
+    const pinned =
+      isWatchlist && builtIn && (everywhere ? allHeld.some((r) => assetId(r.symbol) === assetId(a.symbol) && (r.total ?? 0) > 0) : totalOf(a.symbol) > 0);
     // Editing the watch list, a check takes the price's place — the same blue tick every picker in
     // the app uses for "chosen"; only chosen rows carry a mark, so the list reads as what is on it.
     // On a pair directory the row shows the price instead, lined up at the right edge as a column.
@@ -1431,7 +1469,7 @@ export function TradeScreen() {
         query={query.trim()}
         disabled={pinned}
         value={isWatchlist ? undefined : fmtUsd(usdValue(1, a.symbol, prices))}
-        check={isWatchlist ? (onList.has(a.symbol) ? 'accent' : pinned ? 'muted' : 'none') : 'none'}
+        check={isWatchlist ? (onList.has(assetId(a.symbol)) ? 'accent' : pinned ? 'muted' : 'none') : 'none'}
         onPress={() => (isWatchlist ? star(a.symbol) : openPair(a.symbol))}
       />
     );
@@ -1587,7 +1625,7 @@ export function TradeScreen() {
 
   const inCategory = (k: DirCategory) =>
     k === 'selected'
-      ? dirAssets.filter((a) => selSnapshot.has(a.symbol) || onList.has(a.symbol) || heldSet.has(a.symbol))
+      ? dirAssets.filter((a) => [selSnapshot, onList, heldSet].some((s) => s.has(assetId(a.symbol))))
       : dirAssets
           .filter((a) => assetCategory(a.category) === k)
           .sort((x, y) => Number(y.kind === 'stable') - Number(x.kind === 'stable'));
@@ -1929,7 +1967,7 @@ export function TradeScreen() {
   const thinLiquidity = marketImpact != null && marketImpact > MAX_MARKET_IMPACT;
 
   const canConfirm =
-    !!sheetSide && unlocked && !!owner && !!base && !!quoteAsset &&
+    !watching && !!sheetSide && unlocked && !!owner && !!base && !!quoteAsset &&
     Number(amount) > 0 &&
     (mode === 'Market' ? !marketOff && !marketLocked && !thinLiquidity : Number(price) > 0 && intentGate.allowed) &&
     (mode !== 'TWAP' || Number(parts) >= 2) &&
@@ -3316,9 +3354,9 @@ export function TradeScreen() {
                         run: () => onCancelTwap(g),
                       })
                 }
-                disabled={cancellingTwap === g.appData}
+                disabled={watching || cancellingTwap === g.appData}
                 hitSlop={8}>
-                <Text style={[styles.cancelInline, !cancelGate.allowed && styles.cancelOff]}>
+                <Text style={[styles.cancelInline, (watching || !cancelGate.allowed) && styles.cancelOff]}>
                   {cancellingTwap === g.appData ? t('mobile.trade.cancelling') : t('vault.cancel')}
                 </Text>
               </Pressable>
@@ -3429,9 +3467,9 @@ export function TradeScreen() {
                     run: () => onCancel(o),
                   });
                 }}
-                disabled={cancelling === o.uid}
+                disabled={watching || cancelling === o.uid}
                 hitSlop={8}>
-                <Text style={[styles.cancelInline, !cancelGate.allowed && styles.cancelOff]}>{cancelling === o.uid ? t('mobile.trade.cancelling') : t('common.cancel')}</Text>
+                <Text style={[styles.cancelInline, (watching || !cancelGate.allowed) && styles.cancelOff]}>{cancelling === o.uid ? t('mobile.trade.cancelling') : t('common.cancel')}</Text>
               </Pressable>
             ) : null
           }
@@ -3571,12 +3609,19 @@ export function TradeScreen() {
           // pushed pair screen there is no tab bar (tabBarHeight 0) but the bar still floats above the
           // home indicator, so keying the padding to tabBarHeight left the last rows under the bar and
           // the scroll-hide misjudging the content height.
-          {paddingTop: 8, paddingBottom: barBottom + 16 + (isPair ? BAR_HEIGHT : 0)},
+          // The automatic inset below already leaves the home indicator's room.
+          {paddingTop: 8, paddingBottom: barBottom - (isPushedPair && Platform.OS === 'ios' ? insets.bottom : 0) + 16 + (isPair ? BAR_HEIGHT : 0)},
         ]}
-        contentInset={{top: headerHeight}}
-        contentOffset={{x: 0, y: -headerHeight}}
-        scrollIndicatorInsets={{top: headerHeight}}
-        automaticallyAdjustContentInsets={false}
+        // The pushed pair page leaves the header's room to iOS, as every pushed page does: the height
+        // known here is a guess for the first moments, and the page moved when the real one came.
+        {...(isPushedPair
+          ? {contentInsetAdjustmentBehavior: 'automatic' as const}
+          : {
+              contentInset: {top: headerHeight},
+              contentOffset: {x: 0, y: -headerHeight},
+              scrollIndicatorInsets: {top: headerHeight},
+              automaticallyAdjustContentInsets: false,
+            })}
         refreshControl={<RefreshControl refreshing={pulled} onRefresh={onPull} tintColor={c.text} colors={[c.accent]} />}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
@@ -3783,9 +3828,9 @@ export function TradeScreen() {
                   run: () => onCancelAll(openUids),
                 })
               }
-              disabled={cancellingAll}
+              disabled={watching || cancellingAll}
               hitSlop={6}>
-              <Text style={styles.cancelAllText}>{cancellingAll ? t('mobile.trade.cancelling_all') : `${t('vault.cancel_all')} (${openUids.length})`}</Text>
+              <Text style={[styles.cancelAllText, watching && styles.cancelOff]}>{cancellingAll ? t('mobile.trade.cancelling_all') : `${t('vault.cancel_all')} (${openUids.length})`}</Text>
             </Pressable>
           ) : null}
 
@@ -3881,10 +3926,10 @@ export function TradeScreen() {
         // BAR_HEIGHT / BAR_SLIDE / the content padding stay consistent (the bar grows down by
         // exactly the gap it used to float above). When hidden it slides its full height clear.
         style={[styles.bar, {bottom: 0, paddingBottom: 18 + barBottom, transform: [{translateY: barY}]}]}>
-        <Pressable style={[styles.barBtn, {backgroundColor: c.buy}, untradable && styles.dim]} onPress={() => (untradable ? explainUntradable() : openSheet('buy'))}>
+        <Pressable style={[styles.barBtn, {backgroundColor: c.buy}, (untradable || watching) && styles.dim]} disabled={watching} onPress={() => (untradable ? explainUntradable() : openSheet('buy'))}>
           <Text style={styles.barText}>{t('vault.buy')}</Text>
         </Pressable>
-        <Pressable style={[styles.barBtn, {backgroundColor: c.sell}, untradable && styles.dim]} onPress={() => (untradable ? explainUntradable() : openSheet('sell'))}>
+        <Pressable style={[styles.barBtn, {backgroundColor: c.sell}, (untradable || watching) && styles.dim]} disabled={watching} onPress={() => (untradable ? explainUntradable() : openSheet('sell'))}>
           <Text style={styles.barText}>{t('vault.sell')}</Text>
         </Pressable>
       </Animated.View>

@@ -12,6 +12,7 @@ import {gasReserveAmount, setGasReserveAmount} from '@/core/prefs';
 import {useWallet} from '@/wallet/store';
 import {useSyncFeeReserve} from '@/vault/stableCoinAsGas';
 import {useActiveVaultAddress} from '@/core/active-vault';
+import {useWatching} from '@/vault/watch-only';
 import {useVaultBalances} from '@/vault/useVaultBalances';
 import {useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
@@ -57,6 +58,7 @@ export function VaultFeeSettings({onDragging}: {onDragging: (active: boolean) =>
   // else — no RPC, so the right setting is on screen from the first frame rather than after a read.
   const owner = useWallet((s) => s.address);
   const vault = useActiveVaultAddress(network);
+  const watching = useWatching(network);
   const key = `${network}:${vault ?? ''}`;
 
   const [amount, setAmount] = useState(() => gasReserveAmount(network, vault));
@@ -89,7 +91,7 @@ export function VaultFeeSettings({onDragging}: {onDragging: (active: boolean) =>
           trailing={{
             title: t('mobile.settings.gas_reserve_amount'),
             value: Number(amount) > 0 ? `$${amount}` : t('vault.none'),
-            onPress: () => setPicking(true),
+            onPress: watching ? undefined : () => setPicking(true),
           }}
         />
       </View>

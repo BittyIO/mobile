@@ -4,7 +4,7 @@ import type {Address} from 'viem';
 import type {Network} from '@/core/chain';
 import {useNetwork} from '@/core/network-store';
 import {keyIndexOf, phraseOf, useVaults, vaultNumber, type VaultRef} from '@/core/vault-store';
-import {vaultAddressOf} from '@/core/active-vault';
+import {vaultAddressOf, activeEntryOn} from '@/core/active-vault';
 
 /**
  * Which of an entry's two accounts is in front: its VAULT (the contract, which the relayer pays
@@ -93,7 +93,7 @@ export const useAccountModes = create<State>((set, get) => ({
 
 /**
  * Wallets taken off this phone's Choose wallet list (by address, lowercase). Only the list: the key,
- * its money and its vault are untouched, and a hidden wallet comes back from ⋯ › Hidden wallets. A
+ * its money and its vault are untouched, and a hidden wallet comes back from Manage wallets › Hidden wallets. A
  * hidden wallet is not offered by the vault / wallet switch either — it is not on the phone's list.
  */
 const hiddenStore = new MMKV({id: 'bitty.hidden-wallets'});
@@ -125,6 +125,26 @@ export const useHiddenWallets = create<{
   },
 }));
 
+/** Normal wallets kept at the top of Choose wallet (by address, lowercase). A smart wallet's pin is on its own entry. */
+const PINNED = 'pinned';
+function loadPinned(): string[] {
+  try {
+    return JSON.parse(hiddenStore.getString(PINNED) ?? '[]') as string[];
+  } catch {
+    return [];
+  }
+}
+
+export const usePinnedWallets = create<{pinned: string[]; set: (wallet: Address, on: boolean) => void}>((set, get) => ({
+  pinned: loadPinned(),
+  set: (wallet, on) => {
+    const at = wallet.toLowerCase();
+    const pinned = [...get().pinned.filter((a) => a !== at), ...(on ? [at] : [])];
+    hiddenStore.set(PINNED, JSON.stringify(pinned));
+    set({pinned});
+  },
+}));
+
 /**
  * The entry's wallet: the key that signs for it, as an ordinary address — or null when there is
  * none of its own to be one.
@@ -137,7 +157,7 @@ export const useHiddenWallets = create<{
  *    the received entry stores may be a one-time key of it (wallet/rotation), which is not a wallet.
  */
 export function walletAddressOf(v: VaultRef | undefined, vaults: VaultRef[] = useVaults.getState().vaults): Address | null {
-  if (!v || v.safe) return null;
+  if (!v || v.safe || v.watch) return null;
   if (v.imported) return v.signer ?? v.owner ?? null;
   if (!v.vault) return v.owner ?? null;
   const own = vaults.find((x) => !x.safe && !x.vault && !x.imported && phraseOf(x) === phraseOf(v) && keyIndexOf(x) === keyIndexOf(v) && x.owner);
@@ -159,12 +179,14 @@ const activeRef = (s: ReturnType<typeof useVaults.getState>) => s.vaults.find((v
  * Settings › Services › General wallet: whether the general wallet is offered at all. Off by
  * default; with it off the app is the smart wallet alone — no switch
  * on the Overview, and a phone left on the general wallet opens on the smart one. Turned on, the
- * switch is back and each wallet opens on the kind last chosen ({useDefaultAccount}).
+ * switch is back and the app stays on the smart wallet: going to the general one is the user's tap.
  */
 const GENERAL_KEY = 'generalWallet';
 export const useGeneralWallet = create<{enabled: boolean; set: (on: boolean) => void}>((set) => ({
   enabled: defaultStore.getBoolean(GENERAL_KEY) ?? false,
   set: (enabled) => {
+    // Before it is offered: whatever was in front when it was last switched off must not come back.
+    if (enabled) useDefaultAccount.getState().set('vault');
     defaultStore.set(GENERAL_KEY, enabled);
     set({enabled});
   },
@@ -218,6 +240,46 @@ export function activeAccount(network: Network = useNetwork.getState().network):
   );
 }
 
+/** The same account on a network that is not in front: its address there, under whichever entry has it. */
+export function accountOn(network: Network): ActiveAccount {
+  if (network === useNetwork.getState().network) return activeAccount(network);
+  const s = useVaults.getState();
+  // The kind is kept per network, so it is the one in front that counts: never this network's general
+  // wallet added to another's smart one. A wallet is one key on every network; a smart wallet is one
+  // address, and another entry may hold it there.
+  const {kind} = activeAccount();
+  return accountOf(
+    (kind === 'vault' ? activeEntryOn(network) : undefined) ?? activeRef(s),
+    s.vaults,
+    network,
+    {},
+    useHiddenWallets.getState().hidden,
+    kind,
+    useGeneralWallet.getState().enabled,
+  );
+}
+
+/**
+ * Where to READ the account in front on `network`: its own address there or, for a wallet this phone
+ * has on another network only (a multisig added on one, a wallet received on one), the same address.
+ * It may hold money there under an owner who is not on this phone, so it is read, never acted on.
+ */
+export function readAddressOn(network: Network): Address | null {
+  const {address, kind} = accountOn(network);
+  if (address || kind !== 'vault') return address;
+  return activeRef(useVaults.getState())?.vault ?? null;
+}
+
+/** Before the app itself moves to `network`: the same kind of account is in front there too. */
+export function keepKindOn(network: Network): void {
+  if (!useGeneralWallet.getState().enabled) return;
+  const s = useVaults.getState();
+  const {kind} = activeAccount();
+  const wallet = walletAddressOf(activeEntryOn(network) ?? activeRef(s), s.vaults);
+  const {modes, set} = useAccountModes.getState();
+  if (wallet && kindFor(wallet, network, modes, useDefaultAccount.getState().kind) !== kind) set(network, wallet, kind);
+}
+
 /** The account in front on `network`, as a subscription. */
 export function useActiveAccount(network: Network): ActiveAccount {
   const v = useVaults(activeRef);
@@ -255,5 +317,6 @@ export function isWalletAddress(address: string | null | undefined): boolean {
   if (!address) return false;
   const a = address.toLowerCase();
   const vaults = useVaults.getState().vaults;
-  return vaults.some((v) => walletAddressOf(v, vaults)?.toLowerCase() === a);
+  // Or a plain address being watched: what it holds is read the same way.
+  return vaults.some((v) => (v.watch ? (v.plain ? v.vault : null) : walletAddressOf(v, vaults))?.toLowerCase() === a);
 }
