@@ -35,6 +35,3 @@ export async function getTestCoins(vault: Address): Promise<{ok: boolean; reason
   // Behind a timeout or an error page the body is not JSON.
   return (await res.json().catch(() => null)) ?? {ok: false, reason: 'failed'};
 }
-
-/** Whole hours until `nextAt`, never less than one. */
-export const hoursUntil = (nextAt: number, now = Date.now() / 1000): number => Math.max(1, Math.ceil((nextAt - now) / 3600));

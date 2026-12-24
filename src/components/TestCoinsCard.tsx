@@ -7,7 +7,7 @@ import {useToasts} from '@/components/Toast';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {isActivated} from '@/vault/activate';
-import {getTestCoins, hoursUntil, testCoinsFor, type TestCoins} from '@/vault/test-coins';
+import {getTestCoins, testCoinsFor, type TestCoins} from '@/vault/test-coins';
 
 /** Sepolia's Overview: some test dollars for an activated smart wallet, once a day. */
 export function TestCoinsCard({vault, onGot}: {vault: Address; onGot: () => void}) {
@@ -31,7 +31,8 @@ export function TestCoinsCard({vault, onGot}: {vault: Address; onGot: () => void
     }, [read]),
   );
   const coins = state?.vault === vault ? state.coins : null;
-  if (!coins?.on) return null;
+  // Had today's already, or none left today: nothing to offer until there are some again.
+  if (!coins?.on || !coins.ok) return null;
 
   const get = async () => {
     setBusy(vault);
@@ -53,7 +54,7 @@ export function TestCoinsCard({vault, onGot}: {vault: Address; onGot: () => void
   };
   const waiting = busy === vault;
   return (
-    <Pressable style={styles.card} onPress={get} disabled={waiting || !coins.ok} accessibilityRole="button">
+    <Pressable style={styles.card} onPress={get} disabled={waiting} accessibilityRole="button">
       <View style={styles.icons}>
         <TokenIcon symbol="tUSDC" size={24} />
         <View style={styles.second}>
@@ -63,13 +64,7 @@ export function TestCoinsCard({vault, onGot}: {vault: Address; onGot: () => void
       <View style={styles.text}>
         <Text style={styles.title}>{t('mobile.testcoins.title')}</Text>
         <Text style={styles.body}>{t('mobile.testcoins.body', {usd: coins.usd ?? 10})}</Text>
-        {coins.ok ? (
-          <Text style={styles.link}>{t('mobile.testcoins.get')}</Text>
-        ) : coins.nextAt ? (
-          <Text style={styles.body}>
-            {t(coins.reason === 'day-limit' ? 'mobile.testcoins.none_left' : 'mobile.testcoins.again', {h: hoursUntil(coins.nextAt)})}
-          </Text>
-        ) : null}
+        <Text style={styles.link}>{t('mobile.testcoins.get')}</Text>
       </View>
       {waiting ? <ActivityIndicator size="small" color={c.accent} /> : null}
     </Pressable>

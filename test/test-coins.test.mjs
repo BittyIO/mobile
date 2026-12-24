@@ -13,14 +13,6 @@ function load(path, deps = {}) {
 }
 const with_ = (answer) => load('../src/vault/test-coins.ts', {'@/core/chain': {apiUrl: (p) => p, apiFetch: async () => answer}});
 
-test('the wait is told in whole hours, never as none', () => {
-  const {hoursUntil} = with_();
-  assert.equal(hoursUntil(1000 + 5 * 3600, 1000), 5);
-  assert.equal(hoursUntil(1000 + 5 * 3600 + 1, 1000), 6);
-  assert.equal(hoursUntil(1000, 1000), 1);
-  assert.equal(hoursUntil(500, 1000), 1);
-});
-
 test('a server without the route offers nothing, and an error page is a failure', async () => {
   assert.equal((await with_({ok: false}).testCoinsFor('0x1')).on, false);
   const page = {ok: false, json: async () => JSON.parse('<html>')};
