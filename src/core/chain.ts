@@ -205,6 +205,19 @@ export const EXPLORER_TX: Record<Network, string> = {
   'tron-nile': 'https://nile.tronscan.org/#/transaction/',
 };
 
+/** What each network's explorer above is called: the title of its page in the app. */
+export const EXPLORER_NAME: Record<Network, string> = {
+  mainnet: 'Etherscan',
+  base: 'BaseScan',
+  sepolia: 'Etherscan',
+  'base-sepolia': 'BaseScan',
+  robinhood: 'Blockscout',
+  arbitrum: 'Arbiscan',
+  bsc: 'BscScan',
+  tron: 'Tronscan',
+  'tron-nile': 'Tronscan',
+};
+
 /** A transaction's page. Tronscan names a transaction by its id without the `0x`. */
 export const explorerTxUrl = (network: Network, hash: string): string =>
   EXPLORER_TX[network] + (isTronNetwork(network) ? hash.replace(/^0x/, '') : hash);

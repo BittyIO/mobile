@@ -17,6 +17,7 @@ import {useT} from '@/i18n';
 import {isTronNetwork} from '@/core/chain';
 import {useNetwork} from '@/core/network-store';
 import {LockIcon, useLockLevel} from '@/components/LockNotice';
+import {useWatching} from '@/vault/watch-only';
 import {RentalToggle, type RentalToggleProps} from '@/components/EnergyRental';
 
 type Props = {
@@ -35,14 +36,18 @@ type Props = {
 /**
  * A screen that passes `locked` (even `false`) is one inside the navigator: only then is the lock
  * read, since reading it needs navigation, and the lock and onboarding screens draw buttons before
- * there is any. Split into two components so the hooks each one calls never change between renders.
+ * there is any. It is also one that acts for the wallet in front, so a wallet this phone only watches
+ * disables it, and it reads "Watch only". Split into two components so the hooks each one calls never change between renders.
  */
 export function Button(props: Props) {
   return props.locked === undefined ? <PlainButton {...props} /> : <LockAwareButton {...props} />;
 }
 
 function LockAwareButton({locked, ...props}: Props) {
+  const {t} = useT();
   const level = useLockLevel();
+  const watching = useWatching(useNetwork((s) => s.network));
+  if (watching) return <PlainButton {...props} title={t('mobile.watch.label')} disabled loading={false} />;
   return <PlainButton {...props} lockLevel={locked ? level : 0} />;
 }
 
@@ -99,7 +104,8 @@ function PlainButton({
 /**
  * The one confirm button for every action that signs with Face ID: the Face ID mark and "Confirm".
  * `color` overrides the fill (Buy / Sell keep their green and red); the label never changes, so the
- * user learns one control for every signature in the app.
+ * user learns one control for every signature in the app. The one exception: a wallet this phone only
+ * watches, where it is disabled and reads "Watch only", with no fee over it.
  */
 export function ConfirmButton(props: ConfirmProps) {
   return props.locked === undefined ? <PlainConfirmButton {...props} /> : <LockAwareConfirmButton {...props} />;
@@ -145,6 +151,8 @@ type ConfirmProps = {
    * ways itself, so it takes the place of the network fee line.
    */
   rental?: RentalToggleProps;
+  /** What it signs is not the wallet in front's (accepting another one): that one being watched does not disable it. */
+  otherWallet?: boolean;
 };
 
 function PlainConfirmButton({
@@ -161,26 +169,28 @@ function PlainConfirmButton({
   networkFeeUsd,
   pricing,
   rental,
+  otherWallet,
   lockLevel = 0,
 }: ConfirmProps & {lockLevel?: 0 | 1 | 2}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const c = useColors();
-  const isDisabled = disabled || loading || lockLevel > 0;
+  const network = useNetwork((st) => st.network);
+  const watching = useWatching(network) && !otherWallet;
+  const isDisabled = disabled || loading || lockLevel > 0 || watching;
   const due = useActivationDue();
   const activation = activationFee ?? (due ? undefined : null);
-  // Read on every render: a hook behind the `&&` ran only once `due` turned true, and React crashed
-  // on the changed hook count (the Guard level page, as its activation check came back).
-  const network = useNetwork((st) => st.network);
   const splitActivation = due && activationFee == null && isTronNetwork(network);
   const button = (
     <Pressable
       onPress={onPress}
       disabled={isDisabled}
       accessibilityRole="button"
-      accessibilityLabel={t('vault.confirm')}
+      accessibilityLabel={t(watching ? 'mobile.watch.label' : 'vault.confirm')}
       style={({pressed}) => [styles.base, {backgroundColor: color ?? c.accent, opacity: isDisabled ? 0.5 : pressed ? 0.85 : 1}, style]}>
-      {loading ? (
+      {watching ? (
+        <Text style={[styles.label, {color: c.onAccent}]}>{t('mobile.watch.label')}</Text>
+      ) : loading ? (
         <ActivityIndicator color={c.onAccent} />
       ) : (
         <View style={styles.confirmRow}>
@@ -190,6 +200,7 @@ function PlainConfirmButton({
       )}
     </Pressable>
   );
+  if (watching) return button;
   if (rental) {
     return (
       <View style={styles.confirmWrap}>

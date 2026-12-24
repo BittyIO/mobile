@@ -137,6 +137,7 @@ export function VaultLockActionScreen() {
         onPress={confirm}
         loading={busy === 'go'}
         disabled={!canConfirm}
+        locked={false}
       />
       {sheet}
     </ScrollView>

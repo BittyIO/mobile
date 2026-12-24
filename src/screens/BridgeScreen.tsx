@@ -14,6 +14,7 @@ import {TokenIcon} from '@/components/TokenIcon';
 import {SettingsGroup} from '@/components/SettingsRow';
 import {Sheet} from '@/components/Sheet';
 import {ConfirmButton} from '@/components/Button';
+import {useWatching} from '@/vault/watch-only';
 import {ClearBtn} from '@/components/ClearBtn';
 import {FundRow} from '@/components/FundRow';
 import {AvailableLine} from '@/components/AvailableLine';
@@ -114,6 +115,7 @@ export function BridgeScreen() {
    * network (wallet/bridge) — no vault, so none of its switch, release, positions or fee float.
    */
   const active = useActiveAccount(network);
+  const watching = useWatching(network);
   const walletOn = active.kind === 'wallet';
   const activeVault = useActiveVaultAddress(network);
   const vault = walletOn ? null : activeVault;
@@ -638,7 +640,7 @@ export function BridgeScreen() {
   const vaultIdx = useVaults((st) => st.activeIndex);
   const otherVaults = useMemo(() => {
     if (walletOn || !to || !ownOk || !addrOk) return [];
-    const shown = vaultRefs.filter((v) => !v.hidden);
+    const shown = vaultRefs.filter((v) => !v.hidden && !v.watch);
     const here = (vault ?? '').toLowerCase();
     const mine = (ownRecipient ?? '').toLowerCase();
     return shown
@@ -871,7 +873,9 @@ export function BridgeScreen() {
       })
     : null;
   // Off as the vault reads now, but an upgrade rides in front: the build it lands on decides, and it has the bridge on.
-  const on = walletOn || !!settings?.enabled || upgradeRides || askUpgrade || stuck;
+  // Only what was read as off is off: with no wallet of this phone's here, nothing was. And a watched
+  // one is not this phone's to turn on: the form shows, its Confirm disabled.
+  const on = walletOn || watching || settings?.enabled !== false || upgradeRides || askUpgrade || stuck;
   // The daily loss limit at $0 refuses a bridge (its cost counts against the limit): say so in the
   // bridge's words, not the market trade's the shared reason is named for.
   // The vault's guard rules the vault's bridge; a wallet answers to no guard.
@@ -948,7 +952,7 @@ export function BridgeScreen() {
             {shownSym ? <AvailableLine amount={Number(fmtCap(availRaw))} symbol={shownSym} onPress={maxAll} /> : null}
             <View style={styles.field}>
               <Pressable style={styles.assetPill} onPress={() => setPicker('source')} accessibilityRole="button">
-                {shownSym ? <TokenIcon symbol={shownSym} size={20} /> : null}
+                {shownSym ? <TokenIcon symbol={shownSym} size={20} network={network} /> : null}
                 <Text style={styles.assetSym}>{shownSym ?? '—'}</Text>
               </Pressable>
               <TextInput
@@ -1110,7 +1114,7 @@ export function BridgeScreen() {
         {/* Never a note about upgrading: the upgrade goes in front of the bridge, in its transaction
             (Auto upgrade) or after one question on Confirm. Until the release on offer is read,
             Confirm waits. */}
-        {lossOff ? lossOffLine() : blocked ? <Text style={styles.err}>{blocked}</Text> : null}
+        {watching ? null : lossOff ? lossOffLine() : blocked ? <Text style={styles.err}>{blocked}</Text> : null}
 
         {!on && !stuck ? (
           // Off: what the bridge is, and the switch — or when a turn-on already asked for applies.
@@ -1163,11 +1167,11 @@ export function BridgeScreen() {
             </View>
             {walletOn ? (
               // The wallet's own gas, in its coin: the fee transfer, the approval or unwrap, the deposit.
-              <ConfirmButton onPress={confirm} disabled={!quote || over || !recipient} fee={walletFeeUsd != null} networkFeeUsd={walletFeeUsd ?? undefined} />
+              <ConfirmButton onPress={confirm} disabled={watching || !quote || over || !recipient} fee={walletFeeUsd != null} networkFeeUsd={walletFeeUsd ?? undefined} />
             ) : (
               <ConfirmButton
                 onPress={confirm}
-                disabled={!quote || over || !!blocked || stuck || !recipient || assetBad}
+                disabled={watching || !quote || over || !!blocked || stuck || !recipient || assetBad}
                 gas={bridgeGas}
                 locked={!gate.allowed && gate.reason !== 'market_trade_off' && gate.reason !== 'send_allowance_off'}
               />
@@ -1319,7 +1323,7 @@ export function BridgeScreen() {
                           setAssetAddr(routeId(r));
                           setPicker(null);
                         }}>
-                        <TokenIcon symbol={symOf(r)} size={30} />
+                        <TokenIcon symbol={symOf(r)} size={30} network={network} />
                         <Text style={styles.pickLabel}>{symOf(r)}</Text>
                         <Text style={styles.pickSub}>{balanceReadFailed(bal.balances, r.asset.symbol) ? '—' : fmtNum(totalOf(r))}</Text>
                       </Pressable>

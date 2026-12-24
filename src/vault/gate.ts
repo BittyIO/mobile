@@ -8,6 +8,7 @@ import {useNetwork} from '@/core/network-store';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {usePending} from '@/vault/pending';
 import {runningVaultVersion} from './vault-abi';
+import {useWatching} from './watch-only';
 import {
   capability,
   type Gate,
@@ -101,10 +102,16 @@ export function useVaultGate(): VaultGateState {
   return state ?? UNKNOWN;
 }
 
-/** Whether the vault in front accepts `action` right now, and if not, why. */
-export function useCapability(action: VaultAction, opts?: GateOptions): Gate {
-  return capability(action, useVaultGate(), opts);
+/** The vault's own answer, or this phone's: a wallet it only watches takes nothing from it. */
+export type AppGate = Gate | {allowed: false; reason: 'watch_only'};
+const WATCH_ONLY: AppGate = {allowed: false, reason: 'watch_only'};
+
+/** Whether the vault in front accepts `action` from this phone right now, and if not, why. */
+export function useCapability(action: VaultAction, opts?: GateOptions): AppGate {
+  const gate = capability(action, useVaultGate(), opts);
+  return useWatching(useNetwork((s) => s.network)) ? WATCH_ONLY : gate;
 }
 
 /** The sentence for a refusal, as a translation key. */
-export const gateReasonKey = (gate: Gate): string | null => (gate.allowed ? null : `vault.gate.${gate.reason}`);
+export const gateReasonKey = (gate: AppGate): string | null =>
+  gate.allowed ? null : gate.reason === 'watch_only' ? 'mobile.watch.label' : `vault.gate.${gate.reason}`;

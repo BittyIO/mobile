@@ -1,8 +1,8 @@
 import {useEffect, useMemo} from 'react';
 import {create} from 'zustand';
 import type {Network} from '@/core/chain';
-import {activeAccount} from '@/core/account-mode';
-import {useNetwork, useNetworks} from '@/core/network-store';
+import {readAddressOn} from '@/core/account-mode';
+import {TESTNETS, useNetwork, useNetworks} from '@/core/network-store';
 import type {PieSlice} from '@/components/PortfolioPie';
 import {mergeHoldings, readNetworkHoldings, type Holdings} from './network-holdings';
 
@@ -40,6 +40,11 @@ export function openDistribution(network: Network, vault: string | null, held: P
   useDistribution.setState({pick: network, frontVault: vault, slots: {[network]: {held, total}}});
 }
 
+/** Start them on every network, holding what the Overview has read; the rest is read by the page. */
+export function openAllDistribution(vault: string | null, slots: State['slots']) {
+  useDistribution.setState({pick: 'all', frontVault: vault, slots});
+}
+
 /** The networks on offer: the one in front first, then the rest in the picker's order. */
 export function useChoiceNetworks(): Network[] {
   const current = useNetwork((s) => s.network);
@@ -55,7 +60,9 @@ const done = (s: Slot | undefined): Holdings | null => (s && s !== 'loading' && 
  * are opened again.
  */
 export function useDistributionData() {
-  const networks = useChoiceNetworks();
+  const choices = useChoiceNetworks();
+  // A testnet's coins are worth nothing: looked at alone, never part of All networks.
+  const networks = useMemo(() => choices.filter((n) => !TESTNETS.has(n)), [choices]);
   const pick = useDistribution((s) => s.pick);
   const slots = useDistribution((s) => s.slots);
   const frontVault = useDistribution((s) => s.frontVault);
@@ -69,7 +76,7 @@ export function useDistributionData() {
     const patch = (n: Network, v: Slot) => useDistribution.setState((s) => ({slots: {...s.slots, [n]: v}}));
     for (const n of todo) {
       patch(n, 'loading');
-      const address = activeAccount(n).address;
+      const address = readAddressOn(n);
       // No account of this entry's on that network: it holds nothing there.
       const read = address ? readNetworkHoldings(address, n) : Promise.resolve({held: [], total: 0});
       read.then(
@@ -95,7 +102,7 @@ export function useDistributionData() {
   const parts: Part[] = (pick === 'all' ? (loadingAny ? [] : networks) : [pick]).flatMap((n) => {
     const h = done(slots[n]);
     if (!h || h.held.length === 0) return [];
-    return [{network: n, vault: n === current ? frontVault : activeAccount(n).address, held: h.held}];
+    return [{network: n, vault: n === current ? frontVault : readAddressOn(n), held: h.held}];
   });
 
   return {pick, networks, slots, done: (n: Network) => done(slots[n]), loadingAny, holdings, parts};

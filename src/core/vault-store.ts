@@ -2,6 +2,8 @@ import {create} from 'zustand';
 import {MMKV} from 'react-native-mmkv';
 import {translate} from '@/i18n';
 import {useLanguage} from '@/core/language-store';
+import {predictVaultAddressOn} from '@/core/predict-vault';
+import {dropWatched, mainEntry, oneWallet, sameWallet} from '@/core/one-wallet';
 
 /**
  * The vaults this device can open, and which one is in front.
@@ -81,14 +83,51 @@ export type VaultRef = {
    * not listed, not offered as a payee, and never the vault in front.
    */
   hidden?: boolean;
+  /** Kept at the top of the choose-wallet list by the user (its details page). */
+  pinned?: boolean;
+  /**
+   * Watched only: added by its address alone, with no key here to sign for it. `vault` and `owner` are
+   * both that address, which is the same on every EVM chain, and `network` means nothing.
+   */
+  watch?: boolean;
+  /** For a watched one: a plain address, no contract at it on any network when it was added. */
+  plain?: boolean;
 };
+
+/** The address an entry stands for: a received vault's own, else the one derived from its owner, the same on every EVM chain. */
+const derivedAt = new Map<string, string>();
+function addressOf(v: VaultRef): string | null {
+  if (v.vault) return v.vault;
+  if (!v.owner) return null;
+  let at = derivedAt.get(v.owner);
+  if (!at) derivedAt.set(v.owner, (at = predictVaultAddressOn('mainnet', v.owner)));
+  return at;
+}
+
+/** The list as it is kept: one name for each address, and nothing watched that a key here can move. */
+const tidy = (vaults: VaultRef[]): VaultRef[] => dropWatched(oneWallet(vaults, addressOf), addressOf);
+
+/** Every entry of the wallet entry `index` is, itself included: one address, one wallet, whoever owns it on each network. */
+export function sameWalletAs(index: number, vaults: VaultRef[] = useVaults.getState().vaults): VaultRef[] {
+  const it = vaults.find((v) => v.index === index);
+  return it ? sameWallet(vaults, it, addressOf) : [];
+}
+
+/** One name for the wallet entry `index` is, the same on every network; its number until its address is known. */
+export function walletKeyOf(index: number, vaults: VaultRef[] = useVaults.getState().vaults): string {
+  const it = vaults.find((v) => v.index === index);
+  return (it && addressOf(it)?.toLowerCase()) || `v${index}`;
+}
+
+/** `vaults` with one entry for each wallet, the one that speaks for it. */
+export const eachWallet = (vaults: VaultRef[]): VaultRef[] => vaults.filter((v) => mainEntry(sameWallet(vaults, v, addressOf))?.index === v.index);
 
 function load(): VaultRef[] {
   const raw = store.getString(KEY);
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as unknown;
-      if (Array.isArray(parsed) && parsed.length) return parsed as VaultRef[];
+      if (Array.isArray(parsed) && parsed.length) return oneWallet(parsed as VaultRef[], addressOf);
     } catch {
       /* corrupt entry: fall through to the single default */
     }
@@ -102,6 +141,8 @@ type State = {
   /** Record the owner address for an index, the first time it is derived. */
   setOwner: (index: number, owner: `0x${string}`) => void;
   rename: (index: number, name: string) => void;
+  /** Keep a smart wallet at the top of the list, or let it go back to its place. */
+  pin: (index: number, on: boolean) => void;
   select: (index: number) => void;
   /**
    * Append the next index. The caller supplies the owner it just derived, and for a phrase other
@@ -113,6 +154,8 @@ type State = {
    * in front; one already listed for that key is just put in front. Returns its index.
    */
   addImported: (key: `0x${string}`) => number;
+  /** Append an address to watch, with no key; one already here is given back instead, its name as it was, on the list again if hidden. */
+  addWatch: (address: `0x${string}`, plain: boolean, name: string) => {index: number; existing: boolean};
   /**
    * Take every vault an imported key signs for off the list (the key is being deleted): the vault it
    * owns, ones it received, Safe vaults it is the co-owner for. The last one stays.
@@ -145,18 +188,39 @@ type State = {
   reset: () => void;
 };
 
+/** The wallet in front after a change of the list: a watched entry that made way for a key's hands it the front. */
+function inFront(before: {vaults: VaultRef[]; activeIndex: number}, vaults: VaultRef[]): {activeIndex: number} {
+  const {activeIndex} = before;
+  const was = before.vaults.find((v) => v.index === activeIndex);
+  if (!was || vaults.some((v) => v.index === activeIndex)) return {activeIndex};
+  const at = addressOf(was)?.toLowerCase();
+  const next = (vaults.find((v) => addressOf(v)?.toLowerCase() === at) ?? vaults[0]).index;
+  store.set(ACTIVE, next);
+  return {activeIndex: next};
+}
+
 export const useVaults = create<State>((set, get) => ({
   vaults: load(),
   activeIndex: store.getNumber(ACTIVE) ?? 0,
 
   setOwner: (index, owner) => {
-    const vaults = get().vaults.map((v) => (v.index === index ? {...v, owner} : v));
+    const vaults = tidy(get().vaults.map((v) => (v.index === index ? {...v, owner} : v)));
+    store.set(KEY, JSON.stringify(vaults));
+    set({vaults, ...inFront(get(), vaults)});
+  },
+
+  rename: (index, name) => {
+    // The address's name: every entry of it takes it.
+    const same = sameWalletAs(index, get().vaults);
+    const vaults = get().vaults.map((v) => (same.includes(v) ? {...v, name: name.trim()} : v));
     store.set(KEY, JSON.stringify(vaults));
     set({vaults});
   },
 
-  rename: (index, name) => {
-    const vaults = get().vaults.map((v) => (v.index === index ? {...v, name: name.trim()} : v));
+  pin: (index, on) => {
+    // The wallet's pin, on every network: each entry of its address takes it.
+    const same = sameWalletAs(index, get().vaults);
+    const vaults = get().vaults.map((v) => (same.includes(v) ? {...v, pinned: on || undefined} : v));
     store.set(KEY, JSON.stringify(vaults));
     set({vaults});
   },
@@ -171,7 +235,7 @@ export const useVaults = create<State>((set, get) => ({
     // A main-phrase vault's account is its list index, unless it says otherwise (its first account,
     // added back after it was taken off the list).
     const extra = !key ? {} : key.phrase !== MAIN ? {phrase: key.phrase, account: key.account} : key.account !== next ? {account: key.account} : {};
-    const vaults = [...get().vaults, {index: next, name: '', owner, ...extra}];
+    const vaults = tidy([...get().vaults, {index: next, name: '', owner, ...extra}]);
     store.set(KEY, JSON.stringify(vaults));
     store.set(ACTIVE, next);
     set({vaults, activeIndex: next});
@@ -185,9 +249,10 @@ export const useVaults = create<State>((set, get) => ({
       signer.index === undefined
         ? {signer: signer.address, imported: true, signerIndex: undefined, phrase: undefined}
         : {signer: signer.address, signerIndex: signer.index, imported: undefined, phrase: signer.phrase && signer.phrase !== MAIN ? signer.phrase : undefined};
-    const vaults = existing
+    const listed = existing
       ? get().vaults.map((v) => (v.index === index ? {...v, ...key, ...at, hidden: undefined} : v))
       : [...get().vaults, {index, name: '', owner: safe, safe, ...key, ...at}];
+    const vaults = tidy(listed);
     store.set(KEY, JSON.stringify(vaults));
     store.set(ACTIVE, index);
     set({vaults, activeIndex: index});
@@ -205,24 +270,40 @@ export const useVaults = create<State>((set, get) => ({
     const same = (v: VaultRef) => v.vault?.toLowerCase() === vault.toLowerCase() && v.network === network;
     const existing = get().vaults.find(same);
     const index = existing?.index ?? Math.max(...get().vaults.map((v) => v.index)) + 1;
-    const vaults = existing
+    const listed = existing
       ? get().vaults.map((v) => (v.index === index ? {...v, signerIndex, signer: owner, owner, ...ph, hidden: undefined} : v))
       : [...get().vaults, {index, name: '', owner, vault, network, signerIndex, signer: owner, ...ph}];
+    const vaults = tidy(listed);
     store.set(KEY, JSON.stringify(vaults));
-    set({vaults});
+    set({vaults, ...inFront(get(), vaults)});
     return index;
   },
 
   addImported: (key) => {
     const existing = get().vaults.find((v) => v.imported && !v.safe && !v.vault && v.owner?.toLowerCase() === key.toLowerCase());
     const index = existing?.index ?? Math.max(...get().vaults.map((v) => v.index)) + 1;
-    const vaults = existing
+    const listed = existing
       ? get().vaults.map((v) => (v.index === index ? {...v, hidden: undefined} : v))
       : [...get().vaults, {index, name: '', owner: key, signer: key, imported: true}];
+    const vaults = tidy(listed);
     store.set(KEY, JSON.stringify(vaults));
     store.set(ACTIVE, index);
     set({vaults, activeIndex: index});
     return index;
+  },
+
+  addWatch: (address, plain, name) => {
+    const same = get().vaults.filter((v) => addressOf(v)?.toLowerCase() === address.toLowerCase());
+    const here = mainEntry(same);
+    if (here) {
+      if (same.every((v) => v.hidden)) get().restore(here.index);
+      return {index: here.index, existing: true};
+    }
+    const index = Math.max(...get().vaults.map((v) => v.index)) + 1;
+    const vaults = [...get().vaults, {index, name: name.trim(), owner: address, vault: address, watch: true, ...(plain ? {plain} : {})}];
+    store.set(KEY, JSON.stringify(vaults));
+    set({vaults});
+    return {index, existing: false};
   },
 
   removeKey: (key) => {
@@ -251,17 +332,20 @@ export const useVaults = create<State>((set, get) => ({
   },
 
   hide: (index) => {
-    const shown = get().vaults.filter((v) => !v.hidden);
-    if (!shown.some((v) => v.index === index) || shown.length <= 1) return;
-    const vaults = get().vaults.map((v) => (v.index === index ? {...v, hidden: true} : v));
+    // The wallet, on every network: each entry of its address goes.
+    const same = sameWalletAs(index, get().vaults);
+    const left = get().vaults.filter((v) => !v.hidden && !same.includes(v));
+    if (!same.some((v) => !v.hidden) || !left.length) return;
+    const vaults = get().vaults.map((v) => (same.includes(v) ? {...v, hidden: true} : v));
     store.set(KEY, JSON.stringify(vaults));
-    const activeIndex = get().activeIndex === index ? shown.find((v) => v.index !== index)!.index : get().activeIndex;
+    const activeIndex = same.some((v) => v.index === get().activeIndex) ? left[0].index : get().activeIndex;
     store.set(ACTIVE, activeIndex);
     set({vaults, activeIndex});
   },
 
   restore: (index) => {
-    const vaults = get().vaults.map((v) => (v.index === index ? {...v, hidden: undefined} : v));
+    const same = sameWalletAs(index, get().vaults);
+    const vaults = get().vaults.map((v) => (same.includes(v) ? {...v, hidden: undefined} : v));
     store.set(KEY, JSON.stringify(vaults));
     set({vaults});
   },
@@ -270,7 +354,7 @@ export const useVaults = create<State>((set, get) => ({
     const vaults = get().vaults.filter((v) => v.index !== index);
     if (vaults.length === 0) return;
     store.set(KEY, JSON.stringify(vaults));
-    const activeIndex = get().activeIndex === index ? vaults[0].index : get().activeIndex;
+    const activeIndex = get().activeIndex === index ? (vaults.find((v) => !v.hidden) ?? vaults[0]).index : get().activeIndex;
     store.set(ACTIVE, activeIndex);
     set({vaults, activeIndex});
   },
@@ -286,7 +370,9 @@ export const keyIndexOf = (v: VaultRef): number => (v.safe || v.vault ? (v.signe
 const MAIN = 'main';
 
 /** The recovery phrase a vault's key comes from. */
-export const phraseOf = (v: VaultRef): string => v.phrase ?? MAIN;
+export const phraseOf = (v: VaultRef): string => (v.watch ? WATCH_SECTION : (v.phrase ?? MAIN));
+/** The section of watched wallets: no phrase's, and no key's. */
+export const WATCH_SECTION = 'watch';
 
 /** The next unused account of `phrase`: one past the highest any of its vaults uses. */
 export function nextAccountOf(vaults: VaultRef[], phrase: string): number {
@@ -336,14 +422,13 @@ export function nextNumberOf(vaults: VaultRef[], section: string, ahead = 0): nu
  */
 export function vaultLabel(v: VaultRef, fallback: (n: number) => string, vaults?: VaultRef[]): string {
   if (v.name) return v.name;
-  // A key's smart wallet handed to a multisig (Security › Multisig) is the same wallet: it keeps the
-  // name it had, "Smart wallet 2", rather than becoming "Multisig smart wallet 1".
-  if (v.safe && v.vault) {
-    const all = vaults ?? useVaults.getState().vaults;
-    // The entry of the key that handed it over: the Safe entry's signer, which owned it till then.
-    const was = all.find((x) => !x.safe && !x.vault && !!x.owner && x.owner.toLowerCase() === v.signer?.toLowerCase());
-    if (was) return vaultLabel(was, fallback, all);
-  }
+  // One address, one name: a smart wallet another owner has on some network (a multisig, say) is still
+  // the wallet it was, "Smart wallet 2", on all of them.
+  const all = vaults ?? useVaults.getState().vaults;
+  // Among every entry, hidden ones too, so each page that lists only some says the same.
+  const main = mainEntry(sameWallet(useVaults.getState().vaults, v, addressOf));
+  if (main && main.index !== v.index) return vaultLabel({...main, name: ''}, fallback, all);
+  if (v.watch) return translate(useLanguage.getState().language, 'mobile.watch.n', {n: vaultNumber(v)});
   if (v.safe) {
     const safes = (vaults ?? useVaults.getState().vaults).filter((x) => x.safe);
     const n = safes.findIndex((x) => x.index === v.index) + 1 || safes.length + 1;

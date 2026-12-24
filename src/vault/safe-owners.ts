@@ -14,8 +14,10 @@
  * the Safe's own call alone and an owner key on this phone sends it and pays, as before.
  */
 import {decodeFunctionData, encodeFunctionData, encodePacked, getAddress, hashTypedData, keccak256, parseAbi, size, toHex, zeroAddress, type Address, type Hex, type LocalAccount} from 'viem';
-import {apiUrl, publicClientFor, type Network} from '@/core/chain';
-import {IMPORTED_SECTION, useVaults} from '@/core/vault-store';
+import {apiUrl, isTronNetwork, publicClientFor, type Network} from '@/core/chain';
+import {NETWORKS} from '@/core/network-store';
+import {IMPORTED_SECTION, useVaults, type VaultRef} from '@/core/vault-store';
+import {ownerAnswer} from './owner-answer';
 import {importedKeys, unlockImported} from '@/wallet/keyring';
 import {unlockOwnKey} from '@/wallet/rotation';
 import {deviceKeys, type DeviceKey} from './owned-vaults';
@@ -159,6 +161,37 @@ function keysOnPhone(): Map<string, DeviceKey> {
   for (const a of importedKeys()) out.set(a.toLowerCase(), {index: 0, address: a, phrase: IMPORTED_SECTION});
   return out;
 }
+
+/**
+ * The multisigs on this phone (hidden ones too) that `key` is an owner of, on any network. The list
+ * alone does not say: it knows only the one owner this phone signs with first, so a second owner's
+ * key looked unused though a multisig needed it. `unknown` when one could not be read: never take
+ * that as "not an owner".
+ */
+export async function multisigsOwnedBy(key: Address): Promise<{owned: VaultRef[]; unknown: boolean}> {
+  const refs = useVaults.getState().vaults.filter((v) => v.safe);
+  const answers = await Promise.all(
+    refs.map(async (v) =>
+      ownerAnswer(
+        await Promise.all(
+          NETWORKS.filter((n) => !isTronNetwork(n)).map(async (n) => {
+            try {
+              const code = await publicClientFor(n).getCode({address: v.safe!});
+              return !code || code === '0x' ? null : (await readSafeState(n, v.safe!)).owners;
+            } catch {
+              return 'failed' as const;
+            }
+          }),
+        ),
+        key,
+      ),
+    ),
+  );
+  return {owned: refs.filter((_, i) => answers[i] === 'owner'), unknown: answers.includes('unknown')};
+}
+
+/** This phone's key at `address`, and where it comes from. Undefined if it is not on this phone. */
+export const keyOnPhone = (address: Address): DeviceKey | undefined => keysOnPhone().get(address.toLowerCase());
 
 /** The owners whose keys are on this phone, in the Safe's own order. */
 export function ownersOnPhone(owners: Address[]): Address[] {

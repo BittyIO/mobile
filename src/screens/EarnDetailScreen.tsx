@@ -12,6 +12,7 @@ import {PendingSwitch} from '@/components/PendingSwitch';
 import {useConfirmAction} from '@/components/ConfirmAction';
 import {showTx} from '@/components/Toast';
 import {useWallet} from '@/wallet/store';
+import {useWatching} from '@/vault/watch-only';
 import {useNetwork} from '@/core/network-store';
 import {isTronNetwork, publicClientFor} from '@/core/chain';
 import {ADAPTER_ABI} from '@/core/abi';
@@ -75,6 +76,8 @@ export function EarnDetailScreen() {
 
   const network = useNetwork((s) => s.network);
   const getSigner = useWallet((s) => s.signer);
+  // Watched only: the position is shown, its buttons are off.
+  const watching = useWatching(useNetwork((s) => s.network));
   const c = useColors();
   const bal = useVaultBalances(network);
   // In wallet mode (core/account-mode) the wallet's own positions and queue; the vault's ledgers,
@@ -421,7 +424,7 @@ export function EarnDetailScreen() {
       }>
       {/* Who and what, with the rate it pays. */}
       <View style={styles.head}>
-        <TokenIcon symbol={symbol} size={40} />
+        <TokenIcon symbol={symbol} size={40} network={network} />
         <View style={styles.headText}>
           <Text style={styles.sym}>{sym}</Text>
           {/* The versioned name, as the Earn list's chip and the services list already show it.
@@ -528,8 +531,8 @@ export function EarnDetailScreen() {
                 <Amount v={`${fmtEth(unstake.claimable)} ${queueSym}`} size={15} color={unstake.claimable > 0n ? c.success : undefined} />
               </Text>
               <Pressable
-                style={({pressed}) => [styles.claimBtn, ((!walletOn && !claim.ready) || unstake.claimableIds.length === 0) && styles.btnFaded, pressed && styles.pressed]}
-                disabled={(!walletOn && !claim.ready) || unstake.claimableIds.length === 0}
+                style={({pressed}) => [styles.claimBtn, (watching || (!walletOn && !claim.ready) || unstake.claimableIds.length === 0) && styles.btnFaded, pressed && styles.pressed]}
+                disabled={watching || (!walletOn && !claim.ready) || unstake.claimableIds.length === 0}
                 hitSlop={6}
                 onPress={() =>
                   walletOn
@@ -552,7 +555,7 @@ export function EarnDetailScreen() {
           <PendingSwitch
             value={autoOn}
             pending={autoBusy || autoConfirming}
-            disabled={(ownerPays && !autoOn) || !autoGate.allowed || autoConfirming}
+            disabled={watching || (ownerPays && !autoOn) || !autoGate.allowed || autoConfirming}
             onValueChange={() =>
               ask({
                 title: autoLabel,
@@ -583,9 +586,9 @@ export function EarnDetailScreen() {
             into one full-width button, and the page changed shape depending on the balance. */}
         <Pressable
           style={[styles.btn, styles.wdBtn]}
-          disabled={held <= 0}
+          disabled={watching || held <= 0}
           onPress={() => go('withdraw')}>
-          <Text style={[styles.secText, held <= 0 && styles.secTextOff]} numberOfLines={1}>
+          <Text style={[styles.secText, (watching || held <= 0) && styles.secTextOff]} numberOfLines={1}>
             {t(isTronStake ? 'vault.unstake' : 'vault.withdraw')}
           </Text>
         </Pressable>
@@ -595,8 +598,8 @@ export function EarnDetailScreen() {
         {/* A lock refuses a deposit (a withdrawal still goes through): the button keeps its words,
             disabled behind the lock's icon, as every refused confirm does. */}
         <Pressable
-          style={[styles.btn, styles.depBtn, !canDeposit && styles.btnFaded]}
-          disabled={!canDeposit}
+          style={[styles.btn, styles.depBtn, (watching || !canDeposit) && styles.btnFaded]}
+          disabled={watching || !canDeposit}
           onPress={() => go('deposit')}>
           <View style={styles.btnRow}>
             {depositLocked ? <LockIcon level={lockLevel as 1 | 2} /> : null}

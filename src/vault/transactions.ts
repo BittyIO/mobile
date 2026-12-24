@@ -7,9 +7,10 @@ import {apiFetch, apiUrl, isTronNetwork, publicClientFor, type Network} from '@/
 import {knownAssets} from '@/core/assets';
 import {TRON_API, type TronChain} from '@/tron/config';
 import {evmToTron, tronToEvm} from '@/tron/address';
-import {fetchSettlements, type SettlementMeta} from './limit';
+import {fetchSettlements, settlementsFrom, type SettlementMeta} from './limit';
 import {vaultActionsFor} from './decode-actions';
-import {bridgeHistory, bridgeTxKey} from './bridge';
+import {bridgeHistory, bridgesFrom, bridgeTxKey, noBridges, type BridgeRecord} from './bridge';
+import type {ServedActivity} from './served-activity';
 
 export type TransferRow = {
   txHash: string;
@@ -86,17 +87,33 @@ export async function fetchTransactions(
   const [res, settlements, arrivals] = await Promise.all([
     fetch(apiUrl(`/api/ethereum/vaults/transfers/${vault}`, network)),
     withDeadline(fetchSettlements(vault as `0x${string}`, network), LABEL_DEADLINE_MS, new Map()),
-    withDeadline(bridgeHistory(vault, network), LABEL_DEADLINE_MS, {arrivals: new Map(), departures: new Map(), arrivalRows: [], departureRows: []}),
+    withDeadline(bridgeHistory(vault, network), LABEL_DEADLINE_MS, noBridges()),
   ]);
   if (!res.ok) throw new Error(`transfers ${res.status}`);
-  const json = (await res.json()) as {
-    data?: TransferRow[];
-    actions?: Record<string, VaultAction[]>;
-    /** The vault's transactions that moved no token — a settings change the owner paid for. */
-    txs?: {txHash: string; blockNum: number; timestamp: string | null}[];
-    ownerFees?: Record<string, string>;
-    signers?: Record<string, string>;
-  };
+  return operationsFrom((await res.json()) as TransferFeed, settlements, arrivals, network);
+}
+
+/** The same history from the server's all-networks answer (see ./served-activity). */
+export function servedOperations(s: ServedActivity, vault: string, network: Network): Operation[] {
+  return operationsFrom(
+    s.feed,
+    s.cow ? settlementsFrom(s.cow.trades, s.cow.orders) : new Map(),
+    s.across ? bridgesFrom(s.across, vault, network) : noBridges(),
+    network,
+  );
+}
+
+/** One network's transfers, as the server's index answers them. */
+export type TransferFeed = {
+  data?: TransferRow[];
+  actions?: Record<string, VaultAction[]>;
+  /** The vault's transactions that moved no token — a settings change the owner paid for. */
+  txs?: {txHash: string; blockNum: number; timestamp: string | null}[];
+  ownerFees?: Record<string, string>;
+  signers?: Record<string, string>;
+};
+
+function operationsFrom(json: TransferFeed, settlements: Map<string, SettlementMeta>, arrivals: BridgeRecord, network: Network): Operation[] {
   const rows = json.data ?? [];
   const actions = json.actions ?? {};
   const ownerFees = json.ownerFees ?? {};

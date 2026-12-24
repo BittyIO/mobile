@@ -10,6 +10,21 @@ export type MarketStat = {
 };
 export type MarketStatMap = Map<string, MarketStat>;
 
+/** The same figures, asked for once; null when the server did not answer. `symbols` comma-separated. */
+export async function fetchMarketStats(network: Network, symbols: string): Promise<MarketStatMap | null> {
+  const res = await apiFetch(`${API_BASE}/api/prices/stats?network=${network}&symbols=${encodeURIComponent(symbols)}`);
+  if (!res.ok) return null;
+  const j = (await res.json()) as {stats?: Record<string, {change24h?: number | null; marketCap?: number | null}>};
+  const m: MarketStatMap = new Map();
+  for (const [sym, v] of Object.entries(j?.stats ?? {})) {
+    m.set(sym, {
+      change24h: typeof v?.change24h === 'number' ? v.change24h : null,
+      marketCap: typeof v?.marketCap === 'number' ? v.marketCap : null,
+    });
+  }
+  return m;
+}
+
 /**
  * Day change and market cap for a screen's assets, from the app's own /api/prices/stats.
  *
@@ -33,19 +48,8 @@ export function useMarketStats(network: Network, symbols: string[], nonce = 0): 
     let live = true;
     (async () => {
       try {
-        const url = `${API_BASE}/api/prices/stats?network=${network}&symbols=${encodeURIComponent(key)}`;
-        const res = await apiFetch(url);
-        if (!res.ok) return;
-        const j = (await res.json()) as {stats?: Record<string, {change24h?: number | null; marketCap?: number | null}>};
-        if (!live) return;
-        const m: MarketStatMap = new Map();
-        for (const [sym, v] of Object.entries(j?.stats ?? {})) {
-          m.set(sym, {
-            change24h: typeof v?.change24h === 'number' ? v.change24h : null,
-            marketCap: typeof v?.marketCap === 'number' ? v.marketCap : null,
-          });
-        }
-        setStats(m);
+        const m = await fetchMarketStats(network, key);
+        if (live && m) setStats(m);
       } catch {
         // Keep whatever was already on screen.
       }

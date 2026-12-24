@@ -14,6 +14,8 @@ import {GuardShield} from './GuardShield';
 import {vaultAddressOf} from '@/core/active-vault';
 import {useGuardLevel} from '@/vault/guard';
 import {useSafeQuorum} from '@/vault/useSafeQuorum';
+import {useMainNetworks, useShowsAll} from '@/core/network-view';
+import {useWatchOnly} from '@/vault/watch-only';
 
 /**
  * The vault in front, in every tab's left-hand corner: its name, opening the Vaults page. In wallet
@@ -23,7 +25,7 @@ import {useSafeQuorum} from '@/vault/useSafeQuorum';
  * whose money the page is showing: which vault, on which chain. The address is not here: it sits
  * under the total on the Overview, beside the vault / wallet switch, and is copied from there.
  */
-export function VaultSwitcher({stack = false}: {stack?: boolean} = {}) {
+export function VaultSwitcher({stack = false, home = false}: {stack?: boolean; home?: boolean} = {}) {
   const {t} = useT();
   const c = useColors();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -34,6 +36,10 @@ export function VaultSwitcher({stack = false}: {stack?: boolean} = {}) {
   const level = useGuardLevel(wallet ? null : vaultAddressOf(current, network), network);
   // A multisig's "2/3" after its name: how many owners must sign, of how many.
   const quorum = useSafeQuorum(wallet ? null : current?.safe, network);
+  // This phone can only watch it: on every network the Overview shows, elsewhere on the one in front.
+  const showsAll = useShowsAll() && home;
+  const every = useMainNetworks();
+  const watched = useWatchOnly(current && !wallet ? [current] : [], showsAll ? every : [network]);
   if (!current) return null;
   // The general wallet is "Wallet N", the smart one "Smart wallet N" (or the name it was given).
   const label = wallet ? t('mobile.account.wallet_n', {n: walletNumber(current)}) : vaultLabel(current, (n) => t('mobile.app.vault_n', {n}));
@@ -44,7 +50,7 @@ export function VaultSwitcher({stack = false}: {stack?: boolean} = {}) {
         style={[styles.row, styles.nameBtn]}
         hitSlop={{top: 12, bottom: 12, left: 12, right: 12}}
         accessibilityRole="button"
-        accessibilityLabel={`${t(wallet ? 'mobile.account.choose_wallet' : 'mobile.settings.choose_vault')}: ${label}${quorum ? ` ${quorum.threshold}/${quorum.owners}` : ''}`}>
+        accessibilityLabel={`${t(wallet ? 'mobile.account.choose_wallet' : 'mobile.settings.choose_vault')}: ${label}${quorum ? ` ${quorum.threshold}/${quorum.owners}` : ''}${watched.has(current.index) ? `, ${t('mobile.watch.label')}` : ''}`}>
         {/* The mark says which kind is in front; it is part of the name's button (the list), not a
             way to Guard — Overview's Guard is that. */}
         {wallet ? (
@@ -57,6 +63,11 @@ export function VaultSwitcher({stack = false}: {stack?: boolean} = {}) {
         <Text style={[styles.name, {color: c.text}]} numberOfLines={1} maxFontSizeMultiplier={CHROME_SCALE}>
           {label}
         </Text>
+        {watched.has(current.index) ? (
+          <Text style={[styles.watch, {color: c.subtext, borderColor: c.border}]} numberOfLines={1} maxFontSizeMultiplier={CHROME_SCALE}>
+            {t('mobile.watch.label')}
+          </Text>
+        ) : null}
         {quorum ? (
           <Text style={[styles.quorum, {color: c.subtext}]} maxFontSizeMultiplier={CHROME_SCALE}>
             {`${quorum.threshold}/${quorum.owners}`}
@@ -75,5 +86,7 @@ const styles = StyleSheet.create({
   stack: {maxWidth: 300},
   nameBtn: {flexShrink: 1},
   name: {flexShrink: 1, fontSize: 17, fontWeight: '700'},
+  // Never cut: a long name gives way to it.
+  watch: {flexShrink: 0, fontSize: 12, fontWeight: '600', borderWidth: StyleSheet.hairlineWidth, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden'},
   quorum: {fontSize: 15, fontWeight: '600', marginLeft: -2},
 });

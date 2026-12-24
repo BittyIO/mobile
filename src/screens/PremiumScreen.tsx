@@ -167,6 +167,7 @@ export function PremiumScreen() {
             onPress={() => setChoosing(true)}
             loading={busy === 'buy'}
             disabled={!canBuy}
+            locked={false}
           />
         </>
       )}

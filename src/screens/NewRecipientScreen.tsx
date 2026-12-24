@@ -99,7 +99,7 @@ export function NewRecipientScreen({manage = false}: {manage?: boolean}) {
   const sendGate = useCapability('send');
   const addGate = useCapability('addWhitelistedRecipient');
   const lockLevel = useLockLevel();
-  const lockedSends = !manage && !sendGate.allowed && sendGate.reason !== 'send_allowance_off';
+  const lockedSends = !manage && !sendGate.allowed && sendGate.reason !== 'send_allowance_off' && sendGate.reason !== 'watch_only';
   const bookOnly = sendsOff || lockedSends;
   // The lock refuses what this page does: adding to the book, or paying a new address.
   const lockedHere = lockLevel > 0 && (manage ? !addGate.allowed : lockedSends);
@@ -120,7 +120,7 @@ export function NewRecipientScreen({manage = false}: {manage?: boolean}) {
   useEffect(() => {
     let live = true;
     const others = vaults.flatMap((v) => {
-      const address = v.hidden ? null : vaultAddressOf(v, network);
+      const address = v.hidden || v.watch ? null : vaultAddressOf(v, network);
       return address && address.toLowerCase() !== vault?.toLowerCase() ? [{v, address}] : [];
     });
     Promise.all(
@@ -212,7 +212,7 @@ export function NewRecipientScreen({manage = false}: {manage?: boolean}) {
     if (nav.getState().routes.some((r) => r.name === 'Payments')) nav.pop(2);
     else nav.replace('Payments');
   };
-  const canConfirm = valid && (!addsOnChain || (write.ready && addGate.allowed));
+  const canConfirm = !write.watching && valid && (!addsOnChain || (write.ready && addGate.allowed));
 
   // No timelock: a new payee is payable at once, so the Payee after row is left out.
   const noWait = risk?.timelock === 0n;
@@ -328,7 +328,7 @@ export function NewRecipientScreen({manage = false}: {manage?: boolean}) {
           onPress={confirm}>
           <View style={styles.useRow}>
             {lockedHere ? <LockIcon level={lockLevel as 1 | 2} /> : null}
-            <Text style={[styles.useText, (!canConfirm || lockedHere) && styles.useTextOff]}>{t('vault.confirm')}</Text>
+            <Text style={[styles.useText, (!canConfirm || lockedHere) && styles.useTextOff]}>{t(write.watching ? 'mobile.watch.label' : 'vault.confirm')}</Text>
           </View>
         </Pressable>
         {addsOnChain && !lockedHere ? <GateHint gate={addGate} style={styles.gap} /> : null}

@@ -26,6 +26,7 @@ import {
   setAutoUpgradeVault,
   useAutoUpgradeVersion,
 } from '@/core/auto-upgrade-store';
+import {useWatching} from '@/vault/watch-only';
 import {formatVersion, upgradeAll} from '@/vault/upgrade-adapter';
 
 /**
@@ -44,6 +45,7 @@ export function UpgradeScreen() {
   const styles = useStyles(makeStyles);
   const network = useNetwork((s) => s.network);
   const vault = useActiveVaultAddress(network);
+  const watching = useWatching(network);
   const version = useVaultVersionRow();
   const adapters = useAdapterVersions();
   const guardList = useGuardProtocols(network);
@@ -134,8 +136,9 @@ export function UpgradeScreen() {
           <SettingsRow
             icon="upgrade"
             title={t('mobile.settings.upgrade_all')}
-            sub={allWorking ? t('vault.confirming') : t(items.length === 1 ? 'mobile.settings.upgrade_all_sub_one' : 'mobile.settings.upgrade_all_sub', {n: items.length})}
-            onPress={allWorking ? undefined : onAll}
+            sub={watching ? t('mobile.watch.label') : allWorking ? t('vault.confirming') : t(items.length === 1 ? 'mobile.settings.upgrade_all_sub_one' : 'mobile.settings.upgrade_all_sub', {n: items.length})}
+            onPress={allWorking || watching ? undefined : onAll}
+            chevron={!watching}
             last
           />
         </SettingsGroup>
@@ -150,8 +153,9 @@ export function UpgradeScreen() {
           title={t('mobile.settings.upgrade_vault_name')}
           sub={version.checking ? checking : vaultNote ? `${version.value ?? ''} · ${vaultNote}` : version.value}
           busy={version.confirming || version.checking}
-          onPress={version.confirming ? undefined : version.onPress}
+          onPress={version.confirming || watching ? undefined : version.onPress}
           on={vault ? autoUpgradeVault(network, vault) : true}
+          locked={watching}
           onToggle={(v) => vault && setAutoUpgradeVault(network, vault, v)}
         />
         {adapters.statuses == null ? (
@@ -169,8 +173,9 @@ export function UpgradeScreen() {
                 title={t('mobile.settings.upgrade_adapter', {name: p.name})}
                 sub={mine ? checking : up ? up.value : formatVersion(p.version)}
                 busy={mine || !!up?.confirming}
-                onPress={up ? (up.confirming ? undefined : up.onPress) : () => adapters.recheck(p.lineage)}
+                onPress={watching ? undefined : up ? (up.confirming ? undefined : up.onPress) : () => adapters.recheck(p.lineage)}
                 on={vault ? autoUpgradeProtocol(network, vault, p.lineage) : true}
+                locked={watching}
                 onToggle={(v) => vault && setAutoUpgradeProtocol(network, vault, p.lineage, v)}
               />
             );
@@ -198,6 +203,7 @@ function UpgradeRow({
   busy,
   onPress,
   on,
+  locked,
   onToggle,
 }: {
   leading: React.ReactNode;
@@ -206,6 +212,8 @@ function UpgradeRow({
   busy?: boolean;
   onPress?: () => void;
   on?: boolean;
+  /** The switch shows and does not move: a wallet only watched. */
+  locked?: boolean;
   onToggle?: (v: boolean) => void;
 }) {
   const styles = useStyles(makeStyles);
@@ -222,7 +230,7 @@ function UpgradeRow({
           {sub ? <Text style={styles.sub}>{sub}</Text> : null}
         </View>
       </Pressable>
-      <View style={styles.autoCol}>{onToggle ? <Switch value={!!on} onValueChange={onToggle} /> : null}</View>
+      <View style={styles.autoCol}>{onToggle ? <Switch value={!!on} disabled={locked} onValueChange={onToggle} /> : null}</View>
     </View>
   );
 }

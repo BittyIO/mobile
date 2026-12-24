@@ -677,63 +677,67 @@ export type BridgeArrival = {txHash: string; from: Network; token: string; amoun
 /** One Across deposit the vault made, as Across reports it: what was sent, where, and to whom. */
 export type BridgeDeparture = {txHash: string; to: Network; token: string; amount: string; recipient: string | null; blockNum: number; timestamp: string | null};
 
-export async function bridgeHistory(
-  vault: string,
-  network: Network,
-): Promise<{arrivals: Map<string, Network>; departures: Map<string, Network>; arrivalRows: BridgeArrival[]; departureRows: BridgeDeparture[]}> {
-  const arrivals = new Map<string, Network>();
-  const departures = new Map<string, Network>();
-  const arrivalRows: BridgeArrival[] = [];
-  const departureRows: BridgeDeparture[] = [];
-  if (!acrossServes(network)) return {arrivals, departures, arrivalRows, departureRows};
+/** One of Across's deposits, as it answers them. */
+export type AcrossDeposit = {
+  depositor?: string;
+  recipient?: string;
+  destinationChainId?: number;
+  originChainId?: number;
+  depositTxHash?: string | null;
+  fillTx?: string | null;
+  outputToken?: string;
+  outputAmount?: string;
+  fillBlockNumber?: number | null;
+  fillBlockTimestamp?: string | null;
+  inputToken?: string;
+  inputAmount?: string;
+  depositBlockNumber?: number | null;
+  depositBlockTimestamp?: string | null;
+};
+
+export type BridgeRecord = {arrivals: Map<string, Network>; departures: Map<string, Network>; arrivalRows: BridgeArrival[]; departureRows: BridgeDeparture[]};
+export const noBridges = (): BridgeRecord => ({arrivals: new Map(), departures: new Map(), arrivalRows: [], departureRows: []});
+
+export async function bridgeHistory(vault: string, network: Network): Promise<BridgeRecord> {
+  if (!acrossServes(network)) return noBridges();
   try {
     // Across finds a Tron account only by its base58 form.
     const who = isTronNetwork(network) ? evmToTron(vault) : vault;
     const res = await fetch(`${acrossApi(network)}/deposits?address=${who}&limit=100`);
-    if (!res.ok) return {arrivals, departures, arrivalRows, departureRows};
-    const rows = (await res.json()) as {
-      depositor?: string;
-      recipient?: string;
-      destinationChainId?: number;
-      originChainId?: number;
-      depositTxHash?: string | null;
-      fillTx?: string | null;
-      outputToken?: string;
-      outputAmount?: string;
-      fillBlockNumber?: number | null;
-      fillBlockTimestamp?: string | null;
-      inputToken?: string;
-      inputAmount?: string;
-      depositBlockNumber?: number | null;
-      depositBlockTimestamp?: string | null;
-    }[];
-    const byChain = new Map((Object.keys(CHAIN_ID) as Network[]).map((n) => [CHAIN_ID[n], n] as const));
-    const me = vault.toLowerCase();
-    const here = CHAIN_ID[network];
-    for (const r of rows) {
-      const from = byChain.get(Number(r.originChainId));
-      const to = byChain.get(Number(r.destinationChainId));
-      if (r.fillTx && r.destinationChainId === here && sameAddress(r.recipient) === me && from) {
-        arrivals.set(bridgeTxKey(r.fillTx), from);
-        if (r.outputToken && r.outputAmount && r.fillBlockNumber)
-          arrivalRows.push({txHash: r.fillTx, from, token: sameAddress(r.outputToken) ?? r.outputToken, amount: r.outputAmount, blockNum: Number(r.fillBlockNumber), timestamp: r.fillBlockTimestamp ?? null});
-      }
-      if (r.depositTxHash && r.originChainId === here && sameAddress(r.depositor) === me && to) {
-        departures.set(bridgeTxKey(r.depositTxHash), to);
-        if (r.inputToken && r.inputAmount && r.depositBlockNumber)
-          departureRows.push({
-            txHash: r.depositTxHash,
-            to,
-            token: sameAddress(r.inputToken) ?? r.inputToken,
-            amount: r.inputAmount,
-            recipient: sameAddress(r.recipient),
-            blockNum: Number(r.depositBlockNumber),
-            timestamp: r.depositBlockTimestamp ?? null,
-          });
-      }
-    }
+    return res.ok ? bridgesFrom((await res.json()) as AcrossDeposit[], vault, network) : noBridges();
   } catch {
     // As above.
+    return noBridges();
+  }
+}
+
+/** Across's deposits, once read, as `vault`'s bridges on `network` (see {bridgeHistory}). */
+export function bridgesFrom(rows: AcrossDeposit[], vault: string, network: Network): BridgeRecord {
+  const {arrivals, departures, arrivalRows, departureRows} = noBridges();
+  const byChain = new Map((Object.keys(CHAIN_ID) as Network[]).map((n) => [CHAIN_ID[n], n] as const));
+  const me = vault.toLowerCase();
+  const here = CHAIN_ID[network];
+  for (const r of rows) {
+    const from = byChain.get(Number(r.originChainId));
+    const to = byChain.get(Number(r.destinationChainId));
+    if (r.fillTx && r.destinationChainId === here && sameAddress(r.recipient) === me && from) {
+      arrivals.set(bridgeTxKey(r.fillTx), from);
+      if (r.outputToken && r.outputAmount && r.fillBlockNumber)
+        arrivalRows.push({txHash: r.fillTx, from, token: sameAddress(r.outputToken) ?? r.outputToken, amount: r.outputAmount, blockNum: Number(r.fillBlockNumber), timestamp: r.fillBlockTimestamp ?? null});
+    }
+    if (r.depositTxHash && r.originChainId === here && sameAddress(r.depositor) === me && to) {
+      departures.set(bridgeTxKey(r.depositTxHash), to);
+      if (r.inputToken && r.inputAmount && r.depositBlockNumber)
+        departureRows.push({
+          txHash: r.depositTxHash,
+          to,
+          token: sameAddress(r.inputToken) ?? r.inputToken,
+          amount: r.inputAmount,
+          recipient: sameAddress(r.recipient),
+          blockNum: Number(r.depositBlockNumber),
+          timestamp: r.depositBlockTimestamp ?? null,
+        });
+    }
   }
   return {arrivals, departures, arrivalRows, departureRows};
 }

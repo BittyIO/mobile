@@ -7,7 +7,7 @@ import {AssetCategoryList} from '@/components/AssetCategoryList';
 import {AssetPickRow} from '@/components/AssetPickRow';
 import {useAssetCatalog} from '@/core/asset-catalog';
 import {useAssetPick} from '@/core/asset-pick';
-import {useChosenSet} from '@/core/favorites-store';
+import {assetId, useChosenSet} from '@/core/favorites-store';
 import {displaySymbol, fmtShort} from '@/core/format';
 import {usdValue} from '@/core/prices';
 import {useNetwork} from '@/core/network-store';
@@ -49,7 +49,7 @@ export function SelectAssetScreen() {
   const prices = usePrices(network);
   // The active watch list, for the "Selected" first tab — the same tab, and the same default, as
   // the Trade directory. The app's own Stocks list does not count: see {useChosenSet}.
-  const favorites = useChosenSet(network);
+  const favorites = useChosenSet();
 
   /**
    * Either side is the whole catalog, with the other leg left out so a pair cannot be set to the
@@ -84,8 +84,9 @@ export function SelectAssetScreen() {
    * a dust leftover does not earn a place.
    */
   const selectedSet = useMemo(() => {
-    const s = new Set<string>(favorites);
+    const s = new Set<string>();
     for (const a of assets) {
+      if (favorites.has(assetId(a.symbol))) s.add(a.symbol);
       const held = totalOf(a.symbol);
       if (held <= 0) continue;
       const v = usdValue(held, a.symbol, prices);

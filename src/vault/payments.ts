@@ -160,6 +160,9 @@ export type PayeeChain = 'here' | 'evm' | number;
 /** The vault's `ANY_EVM_CHAIN`: an entry on every EVM chain. */
 export const ANY_EVM_CHAIN = maxUint256;
 
+/** An entry's `chainId`, as the vault keeps it. */
+export const payeeChainOf = (id: bigint): PayeeChain => (id === 0n ? 'here' : id === ANY_EVM_CHAIN ? 'evm' : Number(id));
+
 /** Whether a send on this chain may pay the entry (one here, or on every EVM chain). */
 export const paidHere = (b: WhitelistedRecipient): boolean => b.chain === 'here' || b.chain === 'evm';
 
@@ -319,7 +322,7 @@ const whitelistOut = (entry: readonly {name: string; type: string}[]) =>
  * added two words to every entry, and an entry decoded with the wrong width is not an error but
  * garbage. Five words an entry is the old layout, seven the new; an empty book is either.
  */
-async function readWhitelist(vault: Address, network: Network): Promise<WhitelistedRecipient[]> {
+export async function readWhitelist(vault: Address, network: Network): Promise<WhitelistedRecipient[]> {
   const data = encodeFunctionData({abi: VAULT_PAYMENTS_ABI, functionName: 'getWhitelist', args: [1n, maxUint256]});
   const res = await publicClientFor(network).call({to: vault, data});
   const out = res.data;
@@ -340,7 +343,7 @@ async function readWhitelist(vault: Address, network: Network): Promise<Whitelis
       status: e.status,
       effectiveAt: Number(e.effectiveAt),
       removeAt: Number(e.removeAt),
-      chain: e.chainId === 0n ? 'here' : e.chainId === ANY_EVM_CHAIN ? 'evm' : Number(e.chainId),
+      chain: payeeChainOf(e.chainId),
     }));
   }
   if (width !== 5) throw new Error(`getWhitelist: unexpected entry width ${width}`);

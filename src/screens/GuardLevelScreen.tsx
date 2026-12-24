@@ -14,7 +14,8 @@ import {isOpenRiskVersion} from '@/vault/risk';
 import {isLoosening, valuesInForce} from '@/core/safety-levels';
 import {fmtDuration} from '@/components/riskFormat';
 import {useActiveVaultAddress} from '@/core/active-vault';
-import {useNetwork} from '@/core/network-store';
+import {networkLabel, useNetwork} from '@/core/network-store';
+import {useShowsAll} from '@/core/network-view';
 import {getRiskConfig, needsLimits, updateRiskSettings} from '@/vault/risk';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
@@ -41,6 +42,7 @@ export function GuardLevelScreen() {
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const network = useNetwork((s) => s.network);
+  const showsAll = useShowsAll();
   const vault = useActiveVaultAddress(network);
   const [now, setNow] = useState<GuardValues | null>(null);
   const [choice, setChoice] = useState<GuardChoice | null>(null);
@@ -90,7 +92,7 @@ export function GuardLevelScreen() {
     };
   }, [sending, load]);
   useFocusEffect(load);
-  const {busy, ready, runConfirmed, sheet} = useVaultWrite(load);
+  const {busy, ready, watching, runConfirmed, sheet} = useVaultWrite(load);
 
   // Custom's row shows the values in force, or the ones on their way from the Custom page.
   const customValues = sending === 'custom' && sent.current ? sent.current.values : now ?? GUARD_LEVELS[0];
@@ -116,13 +118,14 @@ export function GuardLevelScreen() {
   return (
     <View style={styles.fill}>
       <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical contentInsetAdjustmentBehavior="automatic" style={styles.container} contentContainerStyle={styles.body}>
-        <SettingsGroup>
+        {/* Reached from a list of every network: which one this is. */}
+        <SettingsGroup label={showsAll ? networkLabel(network, t) : undefined}>
           <GuardLevelRows
             selected={choice}
             onSelect={setChoice}
             onCustom={() => nav.navigate('GuardCustom')}
             custom={customValues}
-            disabled={!now || busy != null || sending != null}
+            disabled={watching || !now || busy != null || sending != null}
             loading={busy === 'level' ? choice : sending}
           />
         </SettingsGroup>

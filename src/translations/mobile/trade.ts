@@ -4,6 +4,7 @@ import type {MobileTable} from './index';
 // cancel alerts). Everything else on the screen reuses the web "vault.*" keys.
 export const trade: MobileTable = {
   en: {
+    position_failed: "Couldn't load the position. Close this and try again.",
     swap_sides: "Swap pay and receive",
     market_off_title: 'Market trading is off',
     market_off: 'Market trade slippage in 24 hours is $0, so the smart wallet refuses every market trade. Limit orders still work. To trade at market again, raise it; raising waits out the security delay.',
@@ -99,6 +100,7 @@ export const trade: MobileTable = {
     cannot_cancel: 'Cannot cancel',
   },
   zh: {
+    position_failed: "无法加载持仓。请关闭后重试。",
     swap_sides: "交换支付和接收",
     bitty_fee: 'Bitty 费用',
     market_off_title: '市价交易已关闭',
@@ -194,6 +196,7 @@ export const trade: MobileTable = {
     cannot_cancel: '无法撤销',
   },
   'zh-TW': {
+    position_failed: "無法載入持倉。請關閉後重試。",
     swap_sides: "交換支付和接收",
     bitty_fee: 'Bitty 費用',
     market_off_title: '市價交易已關閉',
@@ -289,6 +292,7 @@ export const trade: MobileTable = {
     cannot_cancel: '無法撤銷',
   },
   ja: {
+    position_failed: "ポジションを読み込めませんでした。閉じてもう一度お試しください。",
     swap_sides: "支払いと受け取りを入れ替え",
     bitty_fee: 'Bitty 手数料',
     market_off_title: '成行取引はオフです',
@@ -384,6 +388,7 @@ export const trade: MobileTable = {
     cannot_cancel: 'キャンセルできません',
   },
   ko: {
+    position_failed: "포지션을 불러오지 못했습니다. 닫고 다시 시도하세요.",
     swap_sides: "지불과 수령 바꾸기",
     bitty_fee: 'Bitty 수수료',
     market_off_title: '시장가 거래가 꺼져 있습니다',
@@ -479,6 +484,7 @@ export const trade: MobileTable = {
     cannot_cancel: '취소할 수 없음',
   },
   fr: {
+    position_failed: "Impossible de charger la position. Fermez et réessayez.",
     swap_sides: "Inverser payer et recevoir",
     bitty_fee: 'Frais Bitty',
     market_off_title: 'Les trades au marché sont désactivés',
@@ -574,6 +580,7 @@ export const trade: MobileTable = {
     cannot_cancel: 'Annulation impossible',
   },
   es: {
+    position_failed: "No se pudo cargar la posición. Cierra e inténtalo de nuevo.",
     swap_sides: "Intercambiar pagar y recibir",
     bitty_fee: 'Comisión de Bitty',
     market_off_title: 'Las operaciones de mercado están desactivadas',
@@ -669,6 +676,7 @@ export const trade: MobileTable = {
     cannot_cancel: 'No se puede cancelar',
   },
   de: {
+    position_failed: "Position konnte nicht geladen werden. Schließen und erneut versuchen.",
     swap_sides: "Zahlen und Erhalten tauschen",
     bitty_fee: 'Bitty-Gebühr',
     market_off_title: 'Markthandel ist ausgeschaltet',
@@ -764,6 +772,7 @@ export const trade: MobileTable = {
     cannot_cancel: 'Stornieren nicht möglich',
   },
   'pt-BR': {
+    position_failed: "Não foi possível carregar a posição. Feche e tente novamente.",
     swap_sides: "Trocar pagar e receber",
     bitty_fee: 'Taxa da Bitty',
     market_off_title: 'Negociação a mercado desativada',
@@ -859,6 +868,7 @@ export const trade: MobileTable = {
     cannot_cancel: 'Não é possível cancelar',
   },
   hi: {
+    position_failed: "पोज़िशन लोड नहीं हो सकी। बंद करके फिर कोशिश करें।",
     swap_sides: "भुगतान और प्राप्ति बदलें",
     bitty_fee: 'Bitty शुल्क',
     market_off_title: 'मार्केट ट्रेडिंग बंद है',
@@ -954,6 +964,7 @@ export const trade: MobileTable = {
     cannot_cancel: 'रद्द नहीं कर सकते',
   },
   tr: {
+    position_failed: "Pozisyon yüklenemedi. Kapatıp tekrar deneyin.",
     swap_sides: "Ödenen ve alınanı değiştir",
     bitty_fee: 'Bitty ücreti',
     market_off_title: 'Piyasa işlemleri kapalı',
@@ -1049,6 +1060,7 @@ export const trade: MobileTable = {
     cannot_cancel: 'İptal edilemiyor',
   },
   ru: {
+    position_failed: "Не удалось загрузить позицию. Закройте и попробуйте ещё раз.",
     swap_sides: "Поменять отдачу и получение",
     bitty_fee: 'Комиссия Bitty',
     market_off_title: 'Рыночная торговля отключена',
@@ -1144,6 +1156,7 @@ export const trade: MobileTable = {
     cannot_cancel: 'Нельзя отменить',
   },
   id: {
+    position_failed: "Posisi tidak dapat dimuat. Tutup lalu coba lagi.",
     swap_sides: "Tukar bayar dan terima",
     bitty_fee: 'Biaya Bitty',
     market_off_title: 'Perdagangan pasar dimatikan',
@@ -1239,6 +1252,7 @@ export const trade: MobileTable = {
     cannot_cancel: 'Tidak bisa dibatalkan',
   },
   vi: {
+    position_failed: "Không tải được vị thế. Hãy đóng và thử lại.",
     swap_sides: "Đổi bên trả và nhận",
     bitty_fee: 'Phí Bitty',
     market_off_title: 'Giao dịch thị trường đang tắt',
@@ -1334,6 +1348,7 @@ export const trade: MobileTable = {
     cannot_cancel: 'Không thể hủy',
   },
   th: {
+    position_failed: "โหลดสถานะไม่สำเร็จ ปิดแล้วลองอีกครั้ง",
     swap_sides: "สลับฝั่งจ่ายและรับ",
     bitty_fee: 'ค่าธรรมเนียม Bitty',
     market_off_title: 'ปิดการซื้อขายแบบตลาดอยู่',

@@ -42,12 +42,15 @@ export function QrScanner<A extends string = `0x${string}`>({
   onScan,
   onClose,
   parse,
+  hint,
 }: {
   visible: boolean;
   onScan: (address: A) => void;
   onClose: () => void;
   /** What counts as an address in a code; an EVM address unless told otherwise. */
   parse?: (text: string) => A | null;
+  /** What to point the camera at, when it is not an address. */
+  hint?: string;
 }) {
   const read = parse ?? (addressInQr as unknown as (text: string) => A | null);
   const {t} = useT();
@@ -88,7 +91,7 @@ export function QrScanner<A extends string = `0x${string}`>({
         )}
         {/* Where to hold the code: a square in the middle of the view. */}
         {hasPermission && device ? <View pointerEvents="none" style={styles.frame} /> : null}
-        <Text style={styles.hint}>{t('mobile.scan.hint')}</Text>
+        <Text style={styles.hint}>{hint ?? t('mobile.scan.hint')}</Text>
         <Pressable style={styles.close} onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('common.close')}>
           <Text style={styles.closeText}>{t('common.close')}</Text>
         </Pressable>

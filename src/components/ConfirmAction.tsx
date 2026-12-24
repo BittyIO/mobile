@@ -16,6 +16,8 @@ export type ConfirmRequest = {
   gas?: bigint;
   /** Tints the button red for something destructive. */
   danger?: boolean;
+  /** Not the wallet in front's to sign (see ConfirmButton). */
+  otherWallet?: boolean;
   run: () => Promise<void> | void;
 };
 
@@ -79,7 +81,7 @@ export function useConfirmAction(): {ask: (r: ConfirmRequest) => void; sheet: Re
           empty instead. */}
       <View style={styles.body}>
         {req?.message ? <Text style={styles.message}>{req.message}</Text> : null}
-        <ConfirmButton onPress={confirm} gas={req?.gas ?? TYPICAL_RELAY_GAS} style={styles.submit} />
+        <ConfirmButton onPress={confirm} gas={req?.gas ?? TYPICAL_RELAY_GAS} otherWallet={req?.otherWallet} style={styles.submit} />
       </View>
     </Sheet>
   );

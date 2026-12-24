@@ -40,7 +40,15 @@ export type SettingsIconName =
   | 'upgrade'
   | 'referral'
   | 'friend'
-  | 'rate';
+  | 'rate'
+  | 'keys'
+  | 'phrases'
+  | 'importKey'
+  | 'importPhrase'
+  | 'importMultisig'
+  | 'hidden'
+  | 'watch'
+  | 'bluetooth';
 
 // iOS Settings row icons: a white glyph on a small rounded square, one tint per row. Glyphs follow
 // the lucide set the web uses (Globe, Coins, Wrench, Shield, Key, Lock, Zap, Users, Fuel, CalendarClock, Receipt), drawn on a
@@ -95,6 +103,15 @@ export const TINT: Record<SettingsIconName, string> = {
   friend: '#32ADE6',
   // Rate the app in its store: a star.
   rate: '#FF9F0A',
+  // Choose wallet › Manage wallets: a colour each.
+  keys: '#FF2D55',
+  phrases: '#FF9500',
+  importKey: '#0E85FF',
+  importPhrase: '#AF52DE',
+  importMultisig: '#34C759',
+  watch: '#5856D6',
+  bluetooth: '#0A84FF',
+  hidden: '#5856D6',
 };
 
 /** `round` draws it in a circle rather than the rounded square of a Settings row (the header's lock). */
@@ -261,6 +278,58 @@ export function SettingsIcon({name, size = 29, round = false}: {name: SettingsIc
             <Rect x={3} y={7} width={18} height={13} rx={2.5} {...c} />
             <Path d="M17 7V5.5a1.5 1.5 0 0 0-1.9-1.45L6 6.5" {...c} />
             <Path d="M21 11h-4a2 2 0 0 0 0 4h4" {...c} />
+          </>
+        ) : name === 'keys' ? (
+          <>
+            {/* lucide KeySquare: the private keys on this phone. */}
+            <Path d="M12.4 2.7a2.5 2.5 0 0 1 3.4 0l5.5 5.5a2.5 2.5 0 0 1 0 3.4l-3.7 3.7a2.5 2.5 0 0 1-3.4 0L8.7 9.8a2.5 2.5 0 0 1 0-3.4z" {...c} />
+            <Path d="m14 7 3 3" {...c} />
+            <Path d="m9.4 10.6-6.814 6.814A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814" {...c} />
+          </>
+        ) : name === 'phrases' ? (
+          <>
+            {/* A seed phrase: its words, two to a line. */}
+            <Rect x={2.5} y={2.5} width={8} height={4.5} rx={1.5} {...c} />
+            <Rect x={13.5} y={2.5} width={8} height={4.5} rx={1.5} {...c} />
+            <Rect x={2.5} y={9.75} width={8} height={4.5} rx={1.5} {...c} />
+            <Rect x={13.5} y={9.75} width={8} height={4.5} rx={1.5} {...c} />
+            <Rect x={2.5} y={17} width={8} height={4.5} rx={1.5} {...c} />
+            <Rect x={13.5} y={17} width={8} height={4.5} rx={1.5} {...c} />
+          </>
+        ) : name === 'importKey' ? (
+          <>
+            {/* lucide KeyRound: one private key. */}
+            <Path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" {...c} />
+            <Circle cx={16.5} cy={7.5} r={0.7} {...c} fill="#fff" />
+          </>
+        ) : name === 'importPhrase' ? (
+          <>
+            {/* lucide Download: a phrase brought onto this phone. */}
+            <Path d="M12 3v12M7 10l5 5 5-5" {...c} />
+            <Path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" {...c} />
+          </>
+        ) : name === 'importMultisig' ? (
+          <>
+            {/* lucide UserPlus: a multisig this phone joins as one of its owners. */}
+            <Path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" {...c} />
+            <Circle cx={9} cy={7} r={4} {...c} />
+            <Path d="M19 8v6M22 11h-6" {...c} />
+          </>
+        ) : name === 'bluetooth' ? (
+          <Path d="m7 7 10 10-5 5V2l5 5L7 17" {...c} />
+        ) : name === 'watch' ? (
+          <>
+            {/* lucide Eye: looked at, never moved. */}
+            <Path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0" {...c} />
+            <Circle cx={12} cy={12} r={3} {...c} />
+          </>
+        ) : name === 'hidden' ? (
+          <>
+            {/* lucide EyeOff: hidden from the list, and can be brought back. */}
+            <Path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" {...c} />
+            <Path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" {...c} />
+            <Path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" {...c} />
+            <Path d="m2 2 20 20" {...c} />
           </>
         ) : name === 'newKey' ? (
           <>

@@ -27,15 +27,22 @@ export function Sheet({
   visible,
   title,
   onClose,
+  onClosed,
   children,
   height,
   done,
   right,
   titleNode,
+  bare = false,
 }: {
   visible: boolean;
   title: string;
   onClose: () => void;
+  /**
+   * Once the sheet is off the screen, however it was closed. A page pushed any sooner slides in under
+   * a sheet still leaving, so this is where a choice that opens one does it.
+   */
+  onClosed?: () => void;
   children: React.ReactNode;
   /** Overrides the shared height, in points. */
   height?: number;
@@ -54,11 +61,24 @@ export function Sheet({
   right?: React.ReactNode;
   /** In place of the title text — the distribution sheet's two tabs, which ARE its title. */
   titleNode?: React.ReactNode;
+  /** No title row at all, for a sheet whose rows say what it is. Swiped down, or closed from the backdrop. */
+  bare?: boolean;
 }) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const {height: screenHeight} = useWindowDimensions();
   const {mounted, sheetStyle, backdropStyle, panHandlers, requestClose} = useSheetAnim(visible, onClose);
+  const wasMounted = useRef(mounted);
+  const closed = useRef(onClosed);
+  closed.current = onClosed;
+  useEffect(() => {
+    const left = wasMounted.current && !mounted;
+    wasMounted.current = mounted;
+    if (!left) return;
+    // A frame for the modal itself to go.
+    const frame = requestAnimationFrame(() => closed.current?.());
+    return () => cancelAnimationFrame(frame);
+  }, [mounted]);
 
   /**
    * Get out of the keyboard's way.
@@ -132,14 +152,16 @@ export function Sheet({
         <Animated.View style={{marginBottom: lift}}>
           <Animated.View style={[{height: sheetHeight}, sheetStyle]} {...panHandlers}>
             <Pressable style={styles.sheet} onPress={() => {}}>
-              <View style={styles.head}>
-                {titleNode ?? <Text style={styles.title}>{title}</Text>}
-                {right ?? (
-                  <Pressable onPress={requestClose} hitSlop={10}>
-                    <Text style={done ? styles.done : styles.close}>{done ? t('vault.done') : '✕'}</Text>
-                  </Pressable>
-                )}
-              </View>
+              {bare ? null : (
+                <View style={styles.head}>
+                  {titleNode ?? <Text style={styles.title}>{title}</Text>}
+                  {right ?? (
+                    <Pressable onPress={requestClose} hitSlop={10}>
+                      <Text style={done ? styles.done : styles.close}>{done ? t('vault.done') : '✕'}</Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
               {children}
             </Pressable>
           </Animated.View>

@@ -88,7 +88,7 @@ export function QuantumSafeScreen() {
   const usedHere = useRotationStore((s) => s.used);
   const keys = useRotationStore((s) => s.keys);
 
-  const {vault, network, busy, ready, run, sheet} = useVaultWrite(() => load());
+  const {vault, network, busy, ready, watching, run, sheet} = useVaultWrite(() => load());
   const on = useRotationOn(network, vault);
 
   const load = useCallback(async () => {
@@ -181,7 +181,7 @@ export function QuantumSafeScreen() {
       contentContainerStyle={styles.body}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onPull} tintColor={c.text} colors={[c.accent]} />}>
       <SettingsGroup footer={t('mobile.quantum.about')}>
-        <SettingsRow icon="newKey" title={t('mobile.quantum.title')} toggle={{value: on, onValueChange: toggle}} chevron={false} last />
+        <SettingsRow icon="newKey" title={t('mobile.quantum.title')} toggle={{value: on, onValueChange: toggle, disabled: watching}} chevron={false} last />
       </SettingsGroup>
 
       {on && status ? (

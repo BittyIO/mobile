@@ -13,6 +13,7 @@ import {useVaults} from '@/core/vault-store';
 import {useRotationOn} from '@/wallet/rotation-store';
 import {setFeePayer, type FeePayer} from '@/core/fee-payer-store';
 import {ownerEthBalance} from '@/vault/direct';
+import {useWatching} from '@/vault/watch-only';
 import {useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
 
@@ -36,6 +37,7 @@ export function NetworkFeeScreen() {
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const network = useNetwork((s) => s.network);
   const {payer, canChoose, vault, owner} = useActiveFeePayer(network);
+  const watching = useWatching(network);
   const isSafe = useVaults((s) => !!s.vaults.find((v) => v.index === s.activeIndex)?.safe);
   const rotating = useRotationOn(network, vault);
   const ownerOff = canChoose ? undefined : isSafe ? t('mobile.fees.owner_off_safe') : rotating ? t('mobile.fees.owner_off_quantum') : undefined;
@@ -76,13 +78,13 @@ export function NetworkFeeScreen() {
   const way = (p: FeePayer, title: string, route: 'NetworkFeeVault' | 'NetworkFeeOwner', last?: boolean, off?: boolean) => (
     <View style={[styles.wayRow, !last && styles.rowDivider, off && styles.off]}>
       <Pressable
-        disabled={off}
+        disabled={off || watching}
         // No pressed dimming: the check moving is the feedback, and dimming the title read as it
         // being highlighted.
         style={styles.wayPick}
         onPress={() => void choose(p)}
         accessibilityRole="radio"
-        accessibilityState={{checked: payer === p, disabled: off}}>
+        accessibilityState={{checked: payer === p, disabled: off || watching}}>
         <View style={styles.titleLine}>
           {payerIcon(p)}
           <Text style={styles.rowTitle}>{title}</Text>

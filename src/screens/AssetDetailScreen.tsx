@@ -93,7 +93,7 @@ export function AssetDetailScreen() {
       contentContainerStyle={styles.body}>
       {/* The asset itself: what it is, and what one of it costs. */}
       <View style={styles.hero}>
-        <TokenIcon symbol={asset.symbol} uri={asset.icon} size={56} />
+        <TokenIcon symbol={asset.symbol} uri={asset.icon} size={56} network={network} />
         <Text style={styles.sym}>{sym}</Text>
         {company(asset.symbol, asset.tokenName) ? (
           <Text style={styles.company}>{company(asset.symbol, asset.tokenName)}</Text>
