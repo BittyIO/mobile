@@ -56,3 +56,17 @@ test('no multisig there is nothing waiting; a failed read says nothing at all', 
   assert.deepEqual(plain(r.put), {mainnet: []});
   assert.deepEqual(r.failed, [{network: 'bsc', error: 'HTTP 502'}]);
 });
+
+test('the dot is for what this phone has to do, not for what waits on another owner', () => {
+  const [me, other] = ['0xAa', '0xBb'];
+  const row = {ready: false, signers: [], refusers: []};
+  assert.equal(mod.needsThisPhone({...row, signers: [other]}, [me]), true);
+  assert.equal(mod.needsThisPhone({...row, signers: ['0xaa']}, [me]), false);
+  assert.equal(mod.needsThisPhone({...row, refusers: [me]}, [me]), false);
+  // Both keys here, one still to sign.
+  assert.equal(mod.needsThisPhone({...row, signers: [me]}, [me, other]), true);
+  // Signed by enough: it only needs sending, whoever does.
+  assert.equal(mod.needsThisPhone({...row, signers: [me, other], ready: true}, [me]), true);
+  // No owner's key here.
+  assert.equal(mod.needsThisPhone(row, []), false);
+});

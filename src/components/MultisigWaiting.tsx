@@ -22,7 +22,7 @@ import {describeOwnerChange, ownersOnPhone} from '@/vault/safe-owners';
 import {pickOwner} from '@/vault/owner-pick';
 import {describeActions} from '@/vault/tx-actions';
 import {usePending} from '@/vault/pending';
-import {readWaiting} from '@/vault/waiting';
+import {needsThisPhone, readWaiting} from '@/vault/waiting';
 import {safeDeviceKey} from '@/wallet/store';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
@@ -170,7 +170,15 @@ async function liveness(network: Network, s: SafeMessageStatus): Promise<'live' 
 const finished = new MMKV({id: 'bitty.multisig-finished'});
 const isFinished = (s: SafeMessageStatus) => !!finished.getBoolean(s.messageHash.toLowerCase());
 
-type Row = SafeMessageStatus;
+/** A request, with the multisig's owners on its network: whom it can still wait for. */
+type Row = SafeMessageStatus & {owners: Address[]};
+
+/** Fails where the owners cannot be read: whether it waits on this phone is then not known. */
+async function withOwners(network: Network, safe: Address, rows: SafeMessageStatus[]): Promise<Row[]> {
+  if (!rows.length) return [];
+  const {owners} = await fetchSafe(network, safe);
+  return rows.map((r) => ({...r, owners}));
+}
 
 type WaitingRow = Row & {network: Network};
 
@@ -179,25 +187,36 @@ async function liveRequests(network: Network, safe: Address): Promise<Row[]> {
   // A request its owners refused is cancelled (the API leaves it out too, from when it has refusals).
   const msgs = (await listSafeMessages(network, safe)).filter((m) => !m.refused);
   const live = await Promise.all(msgs.map((m) => liveness(network, m)));
-  return msgs.filter((_, i) => live[i] === 'live');
+  return withOwners(network, safe, msgs.filter((_, i) => live[i] === 'live'));
 }
 
 /** Whether one of this phone's keys is among `who`: those that signed the request, or refused it. */
 const anyHere = (here: Address[], who: Address[] = []) => here.some((a) => who.some((x) => x.toLowerCase() === a.toLowerCase()));
 
-/** How many waited when last read, by multisig and network: the badge is there as soon as the app is. */
+/** How many waited on this phone when last read, by multisig and network: the badge is there as soon as the app is. */
 const counted = new MMKV({id: 'bitty.multisig-waiting'});
 const keyOf = (safe: Address, network: Network) => `${safe.toLowerCase()}:${network}`;
 
 /** What waits, by multisig and network, as last read: the badge and the list are both of this. */
 const useWaitingStore = create<{rows: Record<string, Row[]>}>(() => ({rows: {}}));
+const onThisPhone = (rows: Row[]) => rows.filter((r) => needsThisPhone(r, ownersOnPhone(r.owners))).length;
 const setWaiting = (key: string, rows: Row[]) => {
-  counted.set(key, rows.length);
+  counted.set(key, onThisPhone(rows));
   useWaitingStore.setState((s) => ({rows: {...s.rows, [key]: rows}}));
 };
 /** The newest read of each: an older one still out must not put back what has gone since. */
 const newest = new Map<string, number>();
 let reads = 0;
+
+/** One request for them all; a network whose owners cannot be read is left out, to be asked alone. */
+async function askAll(safe: Address, networks: Network[]) {
+  const answer = await listSafeWaiting(networks, safe);
+  if (!answer) return null;
+  const got = await Promise.all(
+    answer.networks.map(({network, messages}) => withOwners(network, safe, messages).then((rows) => ({network, messages: rows}), () => null)),
+  );
+  return {networks: got.filter((x) => x !== null)};
+}
 
 /** Read what waits for `safe` on `networks`; the ones that could not be read, which keep what they had. */
 function refreshWaiting(safe: Address, networks: Network[]) {
@@ -205,7 +224,7 @@ function refreshWaiting(safe: Address, networks: Network[]) {
   networks.forEach((n) => newest.set(keyOf(safe, n), read));
   return readWaiting<Row>(
     networks,
-    {all: () => listSafeWaiting(networks, safe), one: (network) => liveRequests(network, safe)},
+    {all: () => askAll(safe, networks), one: (network) => liveRequests(network, safe)},
     (network, rows) => {
       const key = keyOf(safe, network);
       if (newest.get(key) === read) setWaiting(key, rows.filter((r) => !isFinished(r)));
@@ -253,10 +272,10 @@ function useWaitingRefresh(safe: Address | undefined, networks: Network[], nonce
 }
 
 /**
- * How many of a multisig vault's requests are still waiting on `networks` (those the Overview shows),
- * for the badge on its Transactions: every one its Waiting to sign list shows, so the badge and the
- * list agree. Counting only those waiting on this phone left a request this phone proposed — waiting
- * on the other owners — listed there with no badge here. 0 for a vault that is not a multisig.
+ * How many of a multisig vault's requests wait on this phone, on `networks` (those the Overview shows),
+ * for the badge on its Transactions: to sign, or signed by enough owners and to be sent. One signed here
+ * and waiting on another owner is in the Waiting to sign list, where it can be refused, but is no badge:
+ * there is nothing to do about it. 0 for a vault that is not a multisig.
  */
 export function useMultisigToSign(vault: VaultRef | undefined, networks: Network[], nonce = 0): number {
   const safe = vault?.safe;
@@ -265,7 +284,7 @@ export function useMultisigToSign(vault: VaultRef | undefined, networks: Network
   if (!safe) return 0;
   return networks.reduce((n, network) => {
     const key = keyOf(safe, network);
-    return n + (rows[key]?.length ?? counted.getNumber(key) ?? 0);
+    return n + ((rows[key] && onThisPhone(rows[key])) ?? counted.getNumber(key) ?? 0);
   }, 0);
 }
 
@@ -297,24 +316,9 @@ export function MultisigWaiting({vault, networks, reload}: {vault: VaultRef; net
       : networks.length === 1
         ? failed[0].error
         : t('mobile.home.activity_incomplete', {networks: failed.map((f) => networkLabel(f.network, t)).join(', ')});
-  /** The multisig's owners, which can differ from one network to another. */
-  const [ownersOf, setOwnersOf] = useState<Partial<Record<Network, Address[]>>>({});
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = () => refreshWaiting(safe, networks);
-  // Read again with every change to what waits: they can change on chain at any time.
-  const waitingOn = networks.filter((n) => known[keyOf(safe, n)]?.length).join(',');
-  useEffect(() => {
-    let live = true;
-    for (const network of waitingOn ? (waitingOn.split(',') as Network[]) : []) {
-      fetchSafe(network, safe)
-        .then((info) => live && setOwnersOf((had) => ({...had, [network]: info.owners})))
-        .catch(() => {});
-    }
-    return () => {
-      live = false;
-    };
-  }, [safe, waitingOn, reload]);
 
   const title = (s: SafeMessageStatus) =>
     s.primaryType === 'SafeTx' ? t('mobile.safemode.owners_row') : t(`mobile.safe.kind_${s.primaryType === 'VaultOrder' ? 'Order' : s.primaryType}`);
@@ -324,7 +328,7 @@ export function MultisigWaiting({vault, networks, reload}: {vault: VaultRef; net
     setBusy(s.messageHash);
     const tx = showTx(`${t('mobile.safe.signing')}: ${title(s)}`, network, {broadcast: false});
     try {
-      const device = await safeDeviceKey(vault, ownersOf[network] ?? [], s.signers);
+      const device = await safeDeviceKey(vault, s.owners, s.signers);
       if (!device) return tx.done();
       await cosign({network, device, status: s});
       tx.success();
@@ -355,7 +359,7 @@ export function MultisigWaiting({vault, networks, reload}: {vault: VaultRef; net
           setBusy(s.messageHash);
           const tx = showTx(`${t('mobile.safe.refusing')}: ${title(s)}`, network, {broadcast: false});
           try {
-            const device = await safeDeviceKey(vault, ownersOf[network] ?? [], s.refusers);
+            const device = await safeDeviceKey(vault, s.owners, s.refusers);
             if (!device) return tx.done();
             await refuseSafeMessage({network, device, status: s});
             tx.success();
@@ -399,7 +403,7 @@ export function MultisigWaiting({vault, networks, reload}: {vault: VaultRef; net
       ) : (
         rows.map((s) => {
           const {network} = s;
-          const here = ownersOnPhone(ownersOf[network] ?? []);
+          const here = ownersOnPhone(s.owners);
           const mine = anyHere(here, s.signers);
           // Another owner's key may be here as well, still to sign.
           const canSign = !!pickOwner(here, vault.signer, s.signers);

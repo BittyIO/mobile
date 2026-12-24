@@ -38,3 +38,13 @@ export async function readWaiting<R>(
   );
   return failed;
 }
+
+/**
+ * Whether a request waits on THIS phone: enough owners have signed and it only needs sending, or one of
+ * the owner keys `here` has neither signed nor refused it. Signed here and waiting on another owner, there
+ * is nothing to do but wait.
+ */
+export function needsThisPhone(r: {ready: boolean; signers: readonly string[]; refusers?: readonly string[]}, here: readonly string[]): boolean {
+  const answered = new Set([...r.signers, ...(r.refusers ?? [])].map((a) => a.toLowerCase()));
+  return r.ready || here.some((a) => !answered.has(a.toLowerCase()));
+}
