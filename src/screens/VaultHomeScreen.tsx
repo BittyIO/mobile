@@ -1,6 +1,7 @@
 import {useAssetShown, useService} from '@/core/services-store';
 import {isTronNetwork, NATIVE, NETWORK_FEATURES, type Network} from '@/core/chain';
 import {ReceiveDialog} from '@/components/ReceiveDialog';
+import {TestCoinsCard} from '@/components/TestCoinsCard';
 import {acrossServes} from '@/vault/bridge';
 import {FIT} from '@/core/text-scale';
 import {useTransparentHeaderInset} from '@/components/header-inset';
@@ -702,6 +703,8 @@ export function VaultHomeScreen() {
       const held = (sym: string) => (there.find((r) => r.symbol === sym)?.free ?? 0) > 0;
       const options = (on === network ? catalog : currentCatalog(on)).filter((a) => a.kind === 'stable').map((a) => a.symbol).filter((s) => s !== row.symbol);
       const quote =
+        // Sepolia's: the one whose pools keep the market's price.
+        options.find((s) => s === 'tUSDC' && held(s)) ??
         options.find((s) => s === 'USDT' && held(s)) ??
         options.find((s) => s === 'USDC' && held(s)) ??
         options.find(held) ??
@@ -1317,6 +1320,9 @@ export function VaultHomeScreen() {
             </Svg>
           </Pressable>
         </Pressable>
+      ) : null}
+      {network === 'sepolia' && !showsAll && !walletOn && !watching && bal.vault ? (
+        <TestCoinsCard vault={bal.vault} onGot={bal.refresh} />
       ) : null}
       {showFeeTip ? (
         <View style={styles.feeTip} accessibilityRole="summary">

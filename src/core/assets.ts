@@ -132,6 +132,9 @@ export const ASSETS: Record<Network, Asset[]> = {
     {symbol: 'WBTC', address: '0x29f2D40B0605204364af54EC677bD022dA425d03', decimals: 8, kind: 'crypto'},
     {symbol: 'USDC', address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', decimals: 6, kind: 'stable'},
     {symbol: 'USDT', address: '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0', decimals: 6, kind: 'stable'},
+    // Bitty's own test dollars (vault/test-coins): the ones whose pools keep the market's price.
+    {symbol: 'tUSDC', tokenName: 'Test USDC by Bitty', address: '0xEDa57f3871A2B416dcd2fCF1aE165B5216B715f7', decimals: 6, kind: 'stable'},
+    {symbol: 'tUSDT', tokenName: 'Test USDT by Bitty', address: '0x7ddbc19aBF92078322eBEc304F470fe150436558', decimals: 6, kind: 'stable'},
   ],
   // Base Sepolia: what its guard registers (contracts guard/deployments/base-sepolia.toml). The
   // bridge is the only protocol there so far.
