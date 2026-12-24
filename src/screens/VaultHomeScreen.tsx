@@ -704,8 +704,6 @@ export function VaultHomeScreen() {
       const held = (sym: string) => (there.find((r) => r.symbol === sym)?.free ?? 0) > 0;
       const options = (on === network ? catalog : currentCatalog(on)).filter((a) => a.kind === 'stable').map((a) => a.symbol).filter((s) => s !== row.symbol);
       const quote =
-        // Sepolia's: the one whose pools keep the market's price.
-        options.find((s) => s === 'tUSDC' && held(s)) ??
         options.find((s) => s === 'USDT' && held(s)) ??
         options.find((s) => s === 'USDC' && held(s)) ??
         options.find(held) ??

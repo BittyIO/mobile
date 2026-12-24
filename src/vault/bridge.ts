@@ -1,5 +1,5 @@
 import {encodeAbiParameters, keccak256, pad, parseAbi, toBytes, zeroAddress, type Address, type Hex} from 'viem';
-import {CHAIN_ID, isTestnet, isTronNetwork, NATIVE, publicClientFor, type Network} from '@/core/chain';
+import {API_BASE, CHAIN_ID, isTestnet, isTronNetwork, NATIVE, publicClientFor, type Network} from '@/core/chain';
 import {NETWORKS} from '@/core/network-store';
 import {vaultGuard} from '@/core/vault-contracts';
 import type {Asset} from '@/core/assets';
@@ -361,7 +361,8 @@ export class BridgeQuoteError extends Error {
   }
 }
 
-const acrossApi = (network: Network) => (isTestnet(network) ? 'https://testnet.across.to/api' : 'https://app.across.to/api');
+/** Between the testnets the bridge is Bitty's own, and the server answers as Across does (web lib/testnet-bridge). */
+const acrossApi = (network: Network) => (isTestnet(network) ? `${API_BASE}/api/testnet/bridge` : 'https://app.across.to/api');
 
 /**
  * Across's quote for sending `amount` (input asset units, fee included) along `route` to

@@ -56,9 +56,9 @@ export function TestCoinsCard({vault, onGot}: {vault: Address; onGot: () => void
   return (
     <Pressable style={styles.card} onPress={get} disabled={waiting} accessibilityRole="button">
       <View style={styles.icons}>
-        <TokenIcon symbol="tUSDC" size={24} />
+        <TokenIcon symbol="USDC" size={24} />
         <View style={styles.second}>
-          <TokenIcon symbol="tUSDT" size={24} />
+          <TokenIcon symbol="USDT" size={24} />
         </View>
       </View>
       <View style={styles.text}>

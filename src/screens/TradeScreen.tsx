@@ -182,8 +182,7 @@ const fmtFee = (n: number): string =>
  * otherwise decide. Elsewhere the catalog's first asset against its preferred stablecoin.
  */
 const DEFAULT_PAIR: Partial<Record<Network, readonly [base: string, quote: string]>> = {
-  // The test dollars whose pools keep the market's price; the public ones there do not.
-  sepolia: ['WETH', 'tUSDC'],
+  sepolia: ['WETH', 'USDC'],
   tron: ['WTRX', 'USDT'],
   'tron-nile': ['WTRX', 'USDT'],
 };
