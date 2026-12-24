@@ -18,6 +18,8 @@ import {activeVaultAddress} from '@/core/active-vault';
 import {walletAddressOf} from '@/core/account-mode';
 import {networkLabel, useNetwork} from '@/core/network-store';
 import {fetchSafe, safeSigner} from '@/vault/safe';
+import {ownersOnPhone, unlockOwner} from '@/vault/safe-owners';
+import {pickOwner} from '@/vault/owner-pick';
 import {translate} from '@/i18n';
 import {useLanguage} from '@/core/language-store';
 import {forgetPhraseVerified, markPhraseVerified} from './phrase-backup';
@@ -144,10 +146,14 @@ function learnPhrase(mnemonic: string, id: string) {
 }
 
 /**
- * This phone's key among a Safe vault's owners, behind Face ID: the key imported for it, or the
- * phrase's account at its `signerIndex`. Null if cancelled.
+ * This phone's key among a Safe vault's `owners` on the network at hand, behind Face ID: the one the
+ * wallet was added with where it is an owner there, else another owner's key on this phone ({pickOwner}).
+ * `done`: owners that have signed already. With none of them here, the key it was added with, for the
+ * caller to say it is no owner. Null if cancelled.
  */
-export async function safeDeviceKey(v: VaultRef): Promise<LocalAccount | null> {
+export async function safeDeviceKey(v: VaultRef, owners: `0x${string}`[], done: string[] = []): Promise<LocalAccount | null> {
+  const pick = pickOwner(ownersOnPhone(owners), v.signer, done);
+  if (pick) return unlockOwner(pick);
   if (v.imported && v.signer) return keyring.unlockImported(v.signer);
   return v.signer ? unlockOwnKey(v.signerIndex ?? 0, phraseOf(v), v.signer) : keyring.unlock(v.signerIndex ?? 0, phraseOf(v));
 }
@@ -260,13 +266,13 @@ export const useWallet = create<WalletState>((set) => ({
         ? vaultSigner({root, index: active(), network, vault, phrase: rotationPhrase(phrase)})
         : keyring.accountAt(root, active());
     }
-    const account = await safeDeviceKey(ref);
-    if (!account) throw new Error('Unlock cancelled');
     // A Safe vault signs as the Safe. Its owners and threshold are read now, for this operation:
     // they can change on chain at any time, and a key that has been removed must not sign.
     const info = await fetchSafe(network, safe);
     const t = (key: string, params?: Record<string, string | number>) => translate(useLanguage.getState().language, key, params);
     if (!info.supported) throw new Error(t('mobile.safe.unsupported', {problems: info.problems.join(', ')}));
+    const account = await safeDeviceKey(ref, info.owners);
+    if (!account) throw new Error('Unlock cancelled');
     if (!info.owners.some((o) => o.toLowerCase() === account.address.toLowerCase())) {
       throw new Error(t('mobile.safe.not_owner', {address: account.address}));
     }
