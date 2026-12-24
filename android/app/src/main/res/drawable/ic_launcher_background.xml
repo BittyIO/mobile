@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app icon's grey ground, filling the whole icon whatever shape the launcher cuts it to. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient android:angle="270" android:startColor="#D8DDE2" android:centerColor="#B9C0C8" android:endColor="#9AA4AE" android:type="linear"/>
+</shape>
