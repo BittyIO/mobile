@@ -40,8 +40,8 @@ export function AddWalletScreen() {
       {multisig ? card('importMultisig', t('mobile.safemode.import'), () => nav.navigate('AddSafeVault', {existing: true})) : null}
       {/* Smart wallets' list only: it is listed there. */}
       {kind === 'vault' && !isTronNetwork(network) ? card('watch', t('mobile.watch.title'), () => nav.navigate('WatchWallet')) : null}
-      {/* By cable, on Android only: Bluetooth, all an iPhone has, is not supported yet. */}
-      {Platform.OS === 'android' ? card('wallet', t('mobile.hardware.title'), () => nav.navigate('HardwareWallets'), 'USB') : null}
+      {/* Not finished: in a debug build on Android only, by cable. */}
+      {__DEV__ && Platform.OS === 'android' ? card('wallet', t('mobile.hardware.title'), () => nav.navigate('HardwareWallets'), 'USB') : null}
     </ScrollView>
   );
 }

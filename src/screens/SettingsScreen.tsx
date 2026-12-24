@@ -148,8 +148,8 @@ export function SettingsScreen() {
         {/* Which parts of the app show at all — the general wallet, Bridge, Earn, Trade, and crypto
             and stock assets. All on by default; see {ServicesScreen}. */}
         <Row icon="services" title={t('mobile.services.title')} onPress={() => nav.navigate('Services')} />
-        {/* Android only while it is being tried out, over the USB cable. */}
-        {Platform.OS === 'android' ? <Row icon="wallet" title={t('mobile.hardware.title')} onPress={() => nav.navigate('HardwareWallets')} /> : null}
+        {/* Not finished: in a debug build on Android only, where it is tried over the USB cable. */}
+        {__DEV__ && Platform.OS === 'android' ? <Row icon="wallet" title={t('mobile.hardware.title')} onPress={() => nav.navigate('HardwareWallets')} /> : null}
         {/* Which build this is — the first thing asked when something looks wrong — and a tap to ask
             whether a newer one is out (see {fetchUpdateInfo}). */}
         <Row icon="settings" title={t('mobile.settings.app_version')} value={APP_VERSION} onPress={checkForUpdate} last />
