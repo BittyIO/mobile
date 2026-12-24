@@ -31,6 +31,7 @@ import {hardware} from './hardware';
 import {walletdetail} from './walletdetail';
 import {premium} from './premium';
 import {watch} from './watch';
+import {testcoins} from './testcoins';
 
 export const MOBILE_STRINGS: Record<string, MobileTable> = {
   settings,
@@ -58,5 +59,6 @@ export const MOBILE_STRINGS: Record<string, MobileTable> = {
   hardware,
   walletdetail,
   premium,
+  testcoins,
   watch,
 };
