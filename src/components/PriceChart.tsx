@@ -1,5 +1,4 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {FIT} from '@/core/text-scale';
 import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
 import Svg, {Defs, LinearGradient, Path, Stop} from 'react-native-svg';
 import {fmtUsd} from '@/core/prices';
@@ -112,7 +111,7 @@ function ratioSeries(base: [number, number][], quote: [number, number][]): [numb
  * carry the quote's ticker instead of a dollar sign.
  *
  * `last`, when given, is the price the screen is trading at (the live pool quote), and the line ends
- * on it: the headline then matches the order form and the Overview rather than a history point that
+ * on it: the change then matches the order form and the Overview rather than a history point that
  * can be hours old.
  *
  * `reload` is a counter the screen bumps on pull-to-refresh. It is a PROP and not a remount — the
@@ -133,7 +132,7 @@ export function PriceChart({
   quote?: string;
   last?: number;
   reload?: number;
-  /** What the chart is OF, in its top-left corner over the price — the trade page's pair. */
+  /** What the chart is OF, in its top-left corner — the trade page's pair. */
   title?: React.ReactNode;
   /** The bottom-left corner, across from the time pills — the trade page's Asset details. */
   footerLeft?: React.ReactNode;
@@ -232,18 +231,15 @@ export function PriceChart({
 
   return (
     <View style={styles.card}>
-      {/* What the chart is of on the left, what it is worth on the right, on one line. */}
+      {/* What the chart is of on the left, how far it moved on the right, on one line. */}
       <View style={styles.head}>
         {title}
-        <View style={styles.headPrice}>
-          <Text {...FIT} style={styles.price}>{g ? fmt(g.last) : '—'}</Text>
-          {g ? (
-            <Text style={[styles.change, {color: g.changePct >= 0 ? c.success : c.danger}]}>
-              {g.changePct >= 0 ? '+' : ''}
-              {g.changePct.toFixed(2)}%
-            </Text>
-          ) : null}
-        </View>
+        {g ? (
+          <Text style={[styles.change, {color: g.changePct >= 0 ? c.success : c.danger}]}>
+            {g.changePct >= 0 ? '+' : ''}
+            {g.changePct.toFixed(2)}%
+          </Text>
+        ) : null}
       </View>
 
       <View style={styles.plot}>
@@ -293,9 +289,6 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   card: {backgroundColor: c.card, borderRadius: 20, padding: 16, paddingTop: 20, gap: 12},
   // Ruled off from the plot, as an Earn card's header is from its rows.
   head: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.border},
-  // The price, then the change after it, on one line; the price gives way first if space runs out.
-  headPrice: {flexDirection: 'row', alignItems: 'baseline', gap: 6, flexShrink: 1},
-  price: {color: c.text, fontSize: 20, fontWeight: '700', flexShrink: 1},
   change: {fontSize: 13, fontWeight: '600', flexShrink: 0},
   // Ruled off from the plot as Earn's rows are from each other.
   foot: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
