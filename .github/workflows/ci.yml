@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop]
+
+# Pull requests come from forks too: nothing here can write to the repo or read a secret.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The branch rule requires this job by its name. Rename it there too.
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24 # runs the .ts files the tests import as they are
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Type check
+        run: npm run tsc
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: npm test
