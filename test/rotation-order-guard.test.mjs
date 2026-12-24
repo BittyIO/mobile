@@ -131,6 +131,8 @@ function setup({cow = () => response([]), twap = () => response({data: []}), ux 
     '@/core/abi': {},
     './keyring': {accountAt: () => account, oneTimeKeys: () => () => ({address: next})},
     '@/core/predict-vault': {predictVaultAddressOn: () => vault},
+    '@/core/language-store': {},
+    '@/i18n': {},
     './rotation-store': {
       rotationOn: () => true,
       nextKeyOf: () => 0,
