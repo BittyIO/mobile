@@ -1,17 +1,16 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {ActivityIndicator, Alert, Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {StackActions, useFocusEffect, useNavigation} from '@react-navigation/native';
-import {getAddress, isAddress, type Address, type Hex} from 'viem';
-import {isTronNetwork, publicClientFor, type Network} from '@/core/chain';
+import {getAddress, isAddress, type Address} from 'viem';
+import {isTronNetwork, publicClientFor} from '@/core/chain';
 import {VAULT_OWNERSHIP_ABI} from '@/core/abi';
 import {networkLabel} from '@/core/network-store';
-import {IMPORTED_SECTION, keyIndexOf, phraseOf, useVaults, type VaultRef} from '@/core/vault-store';
+import {keyIndexOf, phraseOf, useVaults, type VaultRef} from '@/core/vault-store';
 import {asShown, shortAddress} from '@/core/format';
 import {ClearBtn} from '@/components/ClearBtn';
 import {getLockLevel, getPendingChanges, getRiskConfig} from '@/vault/risk';
 import {cancelOwnershipTransfer} from '@/vault/ownership';
 import {
-  acceptAsMultisig,
   deployHandoverSafe,
   feeUsd,
   planHandover,
@@ -19,10 +18,9 @@ import {
   savedHandover,
   saveHandover,
   startHandover,
+  supportsAutomaticHandover,
   type Handover,
 } from '@/vault/multisig-handover';
-import {getSafeMessage, SafeSignaturePending, type SafeMessageStatus} from '@/vault/safe';
-import {finishSafeMessage} from '@/vault/safe-finish';
 import {Button} from '@/components/Button';
 import {PendingRow} from '@/components/PendingRow';
 import {SettingsGroup, makeSettingsStyles} from '@/components/SettingsRow';
@@ -31,8 +29,7 @@ import {useVaultWrite} from '@/components/useVaultWrite';
 import {CopyButton} from '@/components/CopyButton';
 import {ScanButton} from '@/components/ScanIcon';
 import {QrScanner} from '@/components/QrScanner';
-import * as keyring from '@/wallet/keyring';
-import {isOwnKey, unlockOwnKey} from '@/wallet/rotation';
+import {isOwnKey} from '@/wallet/rotation';
 import {useWallet} from '@/wallet/store';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors, MONO} from '@/theme';
@@ -48,41 +45,13 @@ function keyOf(v: VaultRef | undefined): {index?: number; address: Address; phra
   return v.owner ? {index: keyIndexOf(v), address: v.owner, phrase: phraseOf(v)} : null;
 }
 
-/** A hash alone does not mean the receiving Safe owns the wallet. A missing receipt or owner read
- * stays uncertain, so checking again never submits a second acceptance. */
-async function acceptanceStatus(network: Network, vault: Address, safe: Address, hash: Hex, wait: boolean): Promise<'confirmed' | 'reverted' | 'not-owner' | 'uncertain'> {
-  const client = publicClientFor(network);
-  try {
-    const receipt = wait
-      ? await client.waitForTransactionReceipt({hash, timeout: 30_000})
-      : await client.getTransactionReceipt({hash});
-    if (receipt.status !== 'success') return 'reverted';
-    // The receipt and a latest-state read can come from different RPC nodes. Pin the first owner
-    // read to the receipt block so a lagging node cannot make an executed acceptance look absent.
-    const ownerAtReceipt = await client.readContract({address: vault, abi: VAULT_OWNERSHIP_ABI, functionName: 'owner', blockNumber: receipt.blockNumber});
-    const owner = await client.readContract({address: vault, abi: VAULT_OWNERSHIP_ABI, functionName: 'owner'});
-    if (owner.toLowerCase() === safe.toLowerCase()) return 'confirmed';
-    // viem's wait can return a replacement transaction's successful receipt. It did not confirm
-    // this acceptance; a genuinely successful acceptance with no Safe owner also needs fresh
-    // signatures, because the old ForwardRequest nonce may have been consumed.
-    if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase() || ownerAtReceipt.toLowerCase() !== safe.toLowerCase()) return 'not-owner';
-    // It owned the vault at the receipt block but a current read disagrees: keep checking rather
-    // than selecting a wallet that the Safe may no longer control.
-    return 'uncertain';
-  } catch {
-    return 'uncertain';
-  }
-}
-
 /**
  * Settings › Security › Multisig — make a smart wallet one key owns a multisig's (vault/multisig-handover).
  *
  * The other owners' addresses (any number) and how many of all the owners must sign; one confirm,
  * with what the smart wallet pays. Then, while the handover waits out the timelock, the multisig it
- * goes to with a ring and Cancel; when it has run, Accept — at once with one signature needed, or
- * filed for the other owners, shown here until they have signed, then Finish. Done, the smart wallet
- * is the multisig's on this phone too (its entry on the wallet list), and every page signs for it
- * through the multisig.
+ * goes to with a ring and Cancel. Once the timelock ends, the Safe owns the smart wallet automatically.
+ * The wallet then appears as a multisig on this phone, and every page signs for it through the Safe.
  */
 export function MakeMultisigScreen() {
   const {t} = useT();
@@ -105,7 +74,6 @@ export function MakeMultisigScreen() {
   const [locked, setLocked] = useState(false);
   const [handover, setHandover] = useState<Handover | null>(null);
   const [deployed, setDeployed] = useState(false);
-  const [acceptStatus, setAcceptStatus] = useState<SafeMessageStatus | null>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -139,30 +107,8 @@ export function MakeMultisigScreen() {
       }),
       getLockLevel(vault, network).then((l) => setLocked(l !== 0)),
       h ? safeDeployed(network, h.safe).then(setDeployed) : Promise.resolve(setDeployed(false)),
-      h?.acceptMessage
-        ? getSafeMessage(network, h.acceptMessage)
-            .then(setAcceptStatus)
-            .catch(() => setAcceptStatus(null))
-        : Promise.resolve(setAcceptStatus(null)),
     ]).catch(() => undefined);
-    if (h?.acceptTx) {
-      const status = await acceptanceStatus(network, vault, h.safe, h.acceptTx, false);
-      if (status === 'confirmed') setOwner(h.safe);
-      if (status === 'reverted') {
-        const retry = {...h, acceptTx: undefined};
-        saveHandover(network, vault, retry);
-        setHandover(retry);
-        setError(t('vault.tx_failed'));
-      }
-      if (status === 'not-owner') {
-        const retry = {...h, acceptTx: undefined, acceptMessage: undefined};
-        saveHandover(network, vault, retry);
-        setHandover(retry);
-        setAcceptStatus(null);
-        setError(t('mobile.multisigsetup.not_accepted'));
-      }
-    }
-  }, [vault, network, t]);
+  }, [vault, network]);
   useFocusEffect(useCallback(() => void load(), [load]));
 
   const [refreshing, setRefreshing] = useState(false);
@@ -245,6 +191,7 @@ export function MakeMultisigScreen() {
     setWorking(true);
     let plan;
     try {
+      if (!(await supportsAutomaticHandover(vault, network))) throw new Error(t('mobile.multisigsetup.version_required'));
       plan = await planHandover({
         network,
         me: me.address,
@@ -290,134 +237,6 @@ export function MakeMultisigScreen() {
     }
   };
 
-  const onAccept = async () => {
-    if (!vault || !stable || !handover) return;
-    setError(null);
-    setWorking(true);
-    try {
-      const device =
-        me.index === undefined || me.phrase === IMPORTED_SECTION ? await keyring.unlockImported(me.address) : await unlockOwnKey(me.index, me.phrase ?? keyring.MAIN_PHRASE, me.address);
-      if (!device) return;
-      const hash = await acceptAsMultisig({
-        device,
-        vault,
-        network,
-        safe: handover.safe,
-        stableCoin: stable.address,
-      });
-      const submitted = {...handover, acceptTx: hash};
-      saveHandover(network, vault, submitted);
-      setHandover(submitted);
-      const status = await acceptanceStatus(network, vault, handover.safe, hash, true);
-      if (status === 'confirmed') done(handover.safe);
-      if (status === 'reverted') {
-        saveHandover(network, vault, handover);
-        setHandover(handover);
-        setError(t('vault.tx_failed'));
-      }
-      if (status === 'not-owner') {
-        const retry = {...handover, acceptTx: undefined, acceptMessage: undefined};
-        saveHandover(network, vault, retry);
-        setHandover(retry);
-        setAcceptStatus(null);
-        setError(t('mobile.multisigsetup.not_accepted'));
-      }
-    } catch (e) {
-      if (e instanceof SafeSignaturePending) {
-        const h = {...handover, acceptMessage: e.status.messageHash};
-        saveHandover(network, vault, h);
-        setHandover(h);
-        setAcceptStatus(e.status);
-        showToast('success', e.message);
-      } else {
-        setError(String((e as Error)?.message ?? e));
-      }
-    } finally {
-      setWorking(false);
-    }
-  };
-
-  const onFinish = async () => {
-    if (!vault || !handover || !acceptStatus) return;
-    setError(null);
-    setWorking(true);
-    try {
-      const result = await finishSafeMessage(network, acceptStatus);
-      if (result.kind !== 'tx') throw new Error('Expected an ownership transaction');
-      const submitted = {...handover, acceptTx: result.hash};
-      saveHandover(network, vault, submitted);
-      setHandover(submitted);
-      const status = await acceptanceStatus(network, vault, handover.safe, result.hash, true);
-      if (status === 'confirmed') done(handover.safe);
-      if (status === 'reverted') {
-        saveHandover(network, vault, handover);
-        setHandover(handover);
-        setError(t('vault.tx_failed'));
-      }
-      if (status === 'not-owner') {
-        const retry = {...handover, acceptTx: undefined, acceptMessage: undefined};
-        saveHandover(network, vault, retry);
-        setHandover(retry);
-        setAcceptStatus(null);
-        setError(t('mobile.multisigsetup.not_accepted'));
-      }
-    } catch (e) {
-      setError(String((e as Error)?.message ?? e));
-    } finally {
-      setWorking(false);
-    }
-  };
-
-  const onRecover = () => {
-    if (!vault || !handover?.acceptTx) return;
-    Alert.alert(t('mobile.multisigsetup.recover'), t('mobile.multisigsetup.recover_warning'), [
-      {text: t('common.cancel'), style: 'cancel'},
-      {
-        text: t('mobile.multisigsetup.restart_acceptance'),
-        onPress: async () => {
-          setWorking(true);
-          setError(null);
-          try {
-            // A receipt may have arrived since the alert opened. Never discard a confirmed handover.
-            const h = savedHandover(network, vault);
-            if (!h?.acceptTx || h.acceptTx !== handover.acceptTx) return;
-            const status = await acceptanceStatus(network, vault, h.safe, h.acceptTx, false);
-            if (status === 'confirmed') return done(h.safe);
-            if (status === 'reverted') {
-              const retry = {...h, acceptTx: undefined};
-              saveHandover(network, vault, retry);
-              setHandover(retry);
-              setError(t('vault.tx_failed'));
-              return;
-            }
-            if (status === 'not-owner') {
-              const retry = {...h, acceptTx: undefined, acceptMessage: undefined};
-              saveHandover(network, vault, retry);
-              setHandover(retry);
-              setAcceptStatus(null);
-              setError(t('mobile.multisigsetup.not_accepted'));
-              return;
-            }
-            const latestOwner = await publicClientFor(network).readContract({address: vault, abi: VAULT_OWNERSHIP_ABI, functionName: 'owner'});
-            if (latestOwner.toLowerCase() === h.safe.toLowerCase()) return done(h.safe);
-            setOwner(latestOwner);
-            // A missing receipt can still arrive. This explicit choice only releases the UI; it
-            // never submits another transaction. A new acceptance also needs new Safe signatures:
-            // the old ForwardRequest's nonce may already have been consumed.
-            const retry = {...h, acceptTx: undefined, acceptMessage: undefined};
-            saveHandover(network, vault, retry);
-            setHandover(retry);
-            setAcceptStatus(null);
-          } catch {
-            setError(t('mobile.multisigsetup.recover_unreadable'));
-          } finally {
-            setWorking(false);
-          }
-        },
-      },
-    ]);
-  };
-
   const cancel = () =>
     run(
       'cancel',
@@ -433,7 +252,6 @@ export function MakeMultisigScreen() {
   // The handover has already settled (the timelock passed): the wallet is the Safe's, deployed or not.
   const settled = !!handover && !!owner && owner.toLowerCase() === handover.safe.toLowerCase();
   const ours = settled || (!!handover && !!pending && pending.address.toLowerCase() === handover.safe.toLowerCase());
-  const matured = !!pending && now >= pending.at + timelock;
 
   const chips = (count: number, value: number, set: (k: number) => void) => (
     <View style={styles.chips}>
@@ -468,7 +286,7 @@ export function MakeMultisigScreen() {
         </View>
       ) : null}
 
-      {handover && (ours || handover.acceptTx) ? (
+      {ours && handover ? (
         <>
           <View style={styles.card}>
             <Text style={styles.title}>{t('mobile.multisigsetup.becoming')}</Text>
@@ -496,7 +314,7 @@ export function MakeMultisigScreen() {
                 timelock={timelock}
                 title={t('mobile.multisigsetup.pending_title')}
                 value={asShown(pending.address)}
-                onCancel={acceptStatus ? undefined : cancel}
+                onCancel={cancel}
                 cancelling={busy === 'cancel'}
                 cancelDisabled={!ready || working}
                 onMatured={() => void load()}
@@ -504,33 +322,12 @@ export function MakeMultisigScreen() {
               />
             </SettingsGroup>
           ) : null}
-          {handover.acceptTx ? (
-            <View style={styles.card}>
-              <Text style={styles.hint}>{t('vault.confirming')}</Text>
-              <Button title={t('mobile.multisigsetup.check_status')} onPress={onPull} loading={refreshing} disabled={refreshing || working} />
-              <Button title={t('mobile.multisigsetup.recover')} onPress={onRecover} disabled={refreshing || working} />
-            </View>
-          ) : !deployed ? (
+          {!deployed ? (
             <View style={styles.card}>
               <Text style={styles.hint}>{t('mobile.multisigsetup.deploy_hint', {network: net})}</Text>
               <Button title={t('mobile.multisigsetup.deploy_retry')} onPress={onDeploy} loading={working} disabled={working} />
             </View>
-          ) : acceptStatus ? (
-            <View style={styles.card}>
-              <Text style={styles.hint}>
-                {t('mobile.multisigsetup.waiting', {
-                  have: acceptStatus.signers.length,
-                  need: acceptStatus.threshold,
-                })}
-              </Text>
-              <Button title={t('mobile.multisigsetup.finish')} onPress={onFinish} loading={working} disabled={working || !acceptStatus.ready} />
-            </View>
-          ) : (
-            <View style={styles.card}>
-              <Text style={styles.hint}>{t('mobile.multisigsetup.accept_hint')}</Text>
-              <Button title={t('mobile.multisigsetup.accept')} onPress={onAccept} loading={working} disabled={working || !matured || !ready} />
-            </View>
-          )}
+          ) : null}
         </>
       ) : pending ? (
         <View style={styles.card}>
