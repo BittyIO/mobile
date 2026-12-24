@@ -4234,8 +4234,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   navTitleInput: {color: c.text, fontSize: 17, fontWeight: '700', minWidth: 170, padding: 0},
   /**
    * One step down from where it started: 28pt coins and 20pt tickers next to each other made the
-   * pair the loudest thing on a page whose point is the chart and the orders under it. The price in
-   * the chart's own header is 22pt, and the pair was competing with it rather than labelling it.
+   * pair the loudest thing on a page whose point is the chart and the orders under it.
    */
   pair: {flexDirection: 'row', alignItems: 'center', flexShrink: 1},
   pairPart: {flexDirection: 'row', alignItems: 'center', gap: 5},
