@@ -474,7 +474,8 @@ export function VaultHomeScreen() {
   const guardCount = guards?.waiting ?? pendingCount;
   // A multisig vault: requests waiting on this phone's signature, counted on Transactions.
   const activeRef = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex));
-  const toSign = useMultisigToSign(activeRef, network, badgeNonce);
+  // On every network on show, as the page it opens lists them (no multisig on Tron).
+  const toSign = useMultisigToSign(activeRef, (showsAll ? everyNetwork : [network]).filter((n) => !isTronNetwork(n)), badgeNonce);
   useFocusEffect(
     useCallback(() => {
       if (bal.vault) getPendingChanges(bal.vault, network).then((p) => setPendingCount(p.length));
@@ -703,8 +704,6 @@ export function VaultHomeScreen() {
       const held = (sym: string) => (there.find((r) => r.symbol === sym)?.free ?? 0) > 0;
       const options = (on === network ? catalog : currentCatalog(on)).filter((a) => a.kind === 'stable').map((a) => a.symbol).filter((s) => s !== row.symbol);
       const quote =
-        // Sepolia's: the one whose pools keep the market's price.
-        options.find((s) => s === 'tUSDC' && held(s)) ??
         options.find((s) => s === 'USDT' && held(s)) ??
         options.find((s) => s === 'USDC' && held(s)) ??
         options.find(held) ??

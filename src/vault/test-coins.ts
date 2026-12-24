@@ -2,7 +2,7 @@ import type {Address, Hex} from 'viem';
 import {apiFetch, apiUrl} from '@/core/chain';
 
 /**
- * Bitty's own test dollars on Sepolia, tUSDC and tUSDT: only the server mints them, so their pools keep
+ * Bitty's own test dollars, called USDC and USDT in the app: only the server mints them, so their pools keep
  * the market's price and a trade can be tried at any time. A smart wallet may have some once a day (web
  * api/testnet/coins).
  */
@@ -35,6 +35,3 @@ export async function getTestCoins(vault: Address): Promise<{ok: boolean; reason
   // Behind a timeout or an error page the body is not JSON.
   return (await res.json().catch(() => null)) ?? {ok: false, reason: 'failed'};
 }
-
-/** Whole hours until `nextAt`, never less than one. */
-export const hoursUntil = (nextAt: number, now = Date.now() / 1000): number => Math.max(1, Math.ceil((nextAt - now) / 3600));

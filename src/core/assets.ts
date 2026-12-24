@@ -130,17 +130,16 @@ export const ASSETS: Record<Network, Asset[]> = {
   sepolia: [
     {symbol: 'WETH', address: '0x7b79995e5f793A07Bc00c21412e50Ecae098E7f9', decimals: 18, kind: 'crypto'},
     {symbol: 'WBTC', address: '0x29f2D40B0605204364af54EC677bD022dA425d03', decimals: 8, kind: 'crypto'},
-    {symbol: 'USDC', address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', decimals: 6, kind: 'stable'},
-    {symbol: 'USDT', address: '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0', decimals: 6, kind: 'stable'},
-    // Bitty's own test dollars (vault/test-coins): the ones whose pools keep the market's price.
-    {symbol: 'tUSDC', tokenName: 'Test USDC by Bitty', address: '0xEDa57f3871A2B416dcd2fCF1aE165B5216B715f7', decimals: 6, kind: 'stable'},
-    {symbol: 'tUSDT', tokenName: 'Test USDT by Bitty', address: '0x7ddbc19aBF92078322eBEc304F470fe150436558', decimals: 6, kind: 'stable'},
+    // Bitty's own test coins (vault/test-coins), on both testnets: every protocol there takes them.
+    {symbol: 'USDC', tokenName: 'Test USDC by Bitty', address: '0xEDa57f3871A2B416dcd2fCF1aE165B5216B715f7', decimals: 6, kind: 'stable'},
+    {symbol: 'USDT', tokenName: 'Test USDT by Bitty', address: '0x7ddbc19aBF92078322eBEc304F470fe150436558', decimals: 6, kind: 'stable'},
   ],
   // Base Sepolia: what its guard registers (contracts guard/deployments/base-sepolia.toml). The
   // bridge is the only protocol there so far.
   'base-sepolia': [
     {symbol: 'WETH', address: '0x4200000000000000000000000000000000000006', decimals: 18, kind: 'crypto'},
-    {symbol: 'USDC', address: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', decimals: 6, kind: 'stable'},
+    {symbol: 'USDC', tokenName: 'Test USDC by Bitty', address: '0xEDa57f3871A2B416dcd2fCF1aE165B5216B715f7', decimals: 6, kind: 'stable'},
+    {symbol: 'USDT', tokenName: 'Test USDT by Bitty', address: '0x7ddbc19aBF92078322eBEc304F470fe150436558', decimals: 6, kind: 'stable'},
   ],
   // Arbitrum One: what the v1.0.0 guard registers (contracts guard/deployments/arbitrum.toml).
   // USDC is Circle's native one, USDT is USDT0.
@@ -231,8 +230,11 @@ export const RECEIPT_TOKENS: Record<Network, Record<string, {symbol: string; dec
     '0xd4a0e0b9149bcee3c920d2e00b5de09138fd8bb7': {symbol: 'aWETH', decimals: 18, underlying: 'WETH'},
     '0xbdb9300b7cde636d9cd4aff00f6f009ffbbc8ee6': {symbol: 'acbBTC', decimals: 8, underlying: 'cbBTC'},
   },
-  // The first five are Bitty's own Sepolia Aave, Sky and Lido; the last two are Sepolia's public Aave.
+  // The first two are of Bitty's own test coins, the next five Bitty's own Sepolia Aave, Sky and Lido, the
+  // last two Sepolia's public Aave.
   sepolia: {
+    '0x4b0bacc12e5a23a447d5223e88097674207ebbb1': {symbol: 'aUSDT', decimals: 6, underlying: 'USDT'},
+    '0x92e18ba0735c196b75f934993ac00c5c6e381fc8': {symbol: 'aUSDC', decimals: 6, underlying: 'USDC'},
     '0x94e799b981ecd62068d7847f72cceb9ced3d9f3b': {symbol: 'aUSDT', decimals: 6, underlying: 'USDT'},
     '0xcd9e708f19e5f1253b6df9cb50dc101ba9c687c8': {symbol: 'aUSDC', decimals: 6, underlying: 'USDC'},
     '0xdd1b1caecba027d05a530c927693edf5673c2d64': {symbol: 'aWETH', decimals: 18, underlying: 'WETH'},
@@ -269,6 +271,14 @@ export const RECEIPT_TOKENS: Record<Network, Record<string, {symbol: string; dec
  * guessed 18 decimals.
  */
 const RETIRED_ASSETS: Partial<Record<Network, Asset[]>> = {
+  // Circle's USDC and Aave's USDT, before the testnets ran on Bitty's own coins.
+  sepolia: [
+    {symbol: 'USDC', address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', decimals: 6, kind: 'stable'},
+    {symbol: 'USDT', address: '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0', decimals: 6, kind: 'stable'},
+  ],
+  'base-sepolia': [
+    {symbol: 'USDC', address: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', decimals: 6, kind: 'stable'},
+  ],
   robinhood: [
     {symbol: 'HIMS', tokenName: 'Hims & Hers Health', address: '0xCceE82fE024c36fA15E1005edE3E9e4787e23D09', decimals: 18, kind: 'crypto', category: 'stock'},
     {symbol: 'UNI', address: '0xF177d86a28b520e3E396E4F3B96cd8e72D7dabd8', decimals: 18, kind: 'crypto', category: 'crypto_native'},

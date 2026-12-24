@@ -46,6 +46,8 @@ export const SUPPLY_TOKENS = new Set([
   '0x5ee5bf7ae06d1be5997a1a72006fe6c607ec6de8', // aEthWBTC
   '0xaf0f6e8b0dc5c913bbf4d14c22b4e78dd14310b6', // aUSDT (Sepolia)
   '0x1804bf30507dc2eb3bdebbbdd859991eaef6eeff', // aWBTC (Sepolia)
+  '0x4b0bacc12e5a23a447d5223e88097674207ebbb1', // aBitSeptUSDT (Sepolia, Bitty's own Aave)
+  '0x92e18ba0735c196b75f934993ac00c5c6e381fc8', // aBitSeptUSDC (Sepolia, Bitty's own Aave)
   '0x94e799b981ecd62068d7847f72cceb9ced3d9f3b', // aBitSepUSDT (Sepolia, Bitty's own Aave)
   '0xcd9e708f19e5f1253b6df9cb50dc101ba9c687c8', // aBitSepUSDC (Sepolia, Bitty's own Aave)
   '0xdd1b1caecba027d05a530c927693edf5673c2d64', // aBitSepWETH (Sepolia, Bitty's own Aave)
