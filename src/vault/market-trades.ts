@@ -51,6 +51,9 @@ export const SUPPLY_TOKENS = new Set([
   '0x94e799b981ecd62068d7847f72cceb9ced3d9f3b', // aBitSepUSDT (Sepolia, Bitty's own Aave)
   '0xcd9e708f19e5f1253b6df9cb50dc101ba9c687c8', // aBitSepUSDC (Sepolia, Bitty's own Aave)
   '0xdd1b1caecba027d05a530c927693edf5673c2d64', // aBitSepWETH (Sepolia, Bitty's own Aave)
+  '0x539891ea2a602e453bcc726299ed7749c3575b9c', // aUSDC (Base Sepolia, Bitty's own Aave)
+  '0x78b390e56e4135957ff6d01c6d62ccf8f1c48f77', // aUSDT (Base Sepolia, Bitty's own Aave)
+  '0xef7e8d8bd0c4ac0f33e7f7ece4f29ba403e85fa0', // aWETH (Base Sepolia, Bitty's own Aave)
   '0x4e65fe4dba92790696d040ac24aa414708f5c0ab', // aBasUSDC (Base)
   '0xd4a0e0b9149bcee3c920d2e00b5de09138fd8bb7', // aBasWETH (Base)
   '0xbdb9300b7cde636d9cd4aff00f6f009ffbbc8ee6', // aBascbBTC (Base)
@@ -72,6 +75,7 @@ export const SUPPLY_COUNTERPARTY = new Set([
   '0xa238dd80c259a72e81d7e4664a9801593f98d1c5', // Aave v3 Pool (Base)
   '0x6ae43d3271ff6888e7fc43fd7321a503ff738951', // Aave v3 Pool (Sepolia)
   '0x5a855fc57e587b7a19bfb6d1bda5180c6d660e09', // Aave v3 Pool (Sepolia, Bitty's own)
+  '0x2f6161c34f450203ee8c4b3c6d3daaf150eeb232', // Aave v3 Pool (Base Sepolia, Bitty's own)
 ]);
 
 const lc = (s?: string | null) => (s ?? '').toLowerCase();

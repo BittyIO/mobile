@@ -243,7 +243,12 @@ export const RECEIPT_TOKENS: Record<Network, Record<string, {symbol: string; dec
     '0xaf0f6e8b0dc5c913bbf4d14c22b4e78dd14310b6': {symbol: 'aUSDT', decimals: 6, underlying: 'USDT'},
     '0x1804bf30507dc2eb3bdebbbdd859991eaef6eeff': {symbol: 'aWBTC', decimals: 8, underlying: 'WBTC'},
   },
-  'base-sepolia': {},
+  // Bitty's own Base Sepolia Aave.
+  'base-sepolia': {
+    '0x539891ea2a602e453bcc726299ed7749c3575b9c': {symbol: 'aUSDC', decimals: 6, underlying: 'USDC'},
+    '0x78b390e56e4135957ff6d01c6d62ccf8f1c48f77': {symbol: 'aUSDT', decimals: 6, underlying: 'USDT'},
+    '0xef7e8d8bd0c4ac0f33e7f7ece4f29ba403e85fa0': {symbol: 'aWETH', decimals: 18, underlying: 'WETH'},
+  },
   robinhood: {},
   arbitrum: {
     '0xddb46999f8891663a8f2828d25298f70416d7610': {symbol: 'sUSDS', decimals: 18, underlying: 'USDC'},

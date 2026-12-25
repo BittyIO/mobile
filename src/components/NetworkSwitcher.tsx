@@ -21,6 +21,7 @@ const ICONS: Record<Exclude<Network, 'base' | 'base-sepolia' | 'robinhood' | 'tr
 };
 
 const BASE_BLUE = '#0052FF';
+const TESTNET_GREY = '#8E8E93';
 
 // Base's mark is a blue square on a white disc. On the light theme the white disc vanishes into the
 // header and the square floats alone, so there the disc goes Base blue and the square white: the same
@@ -29,7 +30,7 @@ const BASE_BLUE = '#0052FF';
 // as Base and plainly not the one with real money on it.
 function BaseIcon({size, testnet}: {size: number; testnet?: boolean}) {
   const dark = useIsDark();
-  const disc = testnet ? '#8E8E93' : dark ? '#FFFFFF' : BASE_BLUE;
+  const disc = testnet ? TESTNET_GREY : dark ? '#FFFFFF' : BASE_BLUE;
   const square = testnet ? '#FFFFFF' : dark ? BASE_BLUE : '#FFFFFF';
   return (
     <Svg width={size} height={size} viewBox="0 0 256 256">
@@ -69,7 +70,7 @@ const TRON_MARK =
 export function TronIcon({size, testnet}: {size: number; testnet?: boolean}) {
   return (
     <Svg width={size} height={size} viewBox="0 0 32 32">
-      <Circle cx={16} cy={16} r={16} fill={testnet ? '#8E8E93' : '#FF060A'} />
+      <Circle cx={16} cy={16} r={16} fill={testnet ? TESTNET_GREY : '#FF060A'} />
       <G transform="translate(7.29 8.71) scale(0.28)">
         <Path d={TRON_MARK} fill="#FFFFFF" />
       </G>
@@ -85,7 +86,7 @@ export function TronIcon({size, testnet}: {size: number; testnet?: boolean}) {
 function SepoliaIcon({size}: {size: number}) {
   return (
     <Svg width={size} height={size} viewBox="0 0 32 32">
-      <Circle cx={16} cy={16} r={16} fill="#8E8E93" />
+      <Circle cx={16} cy={16} r={16} fill={TESTNET_GREY} />
       <G transform="translate(10 6.25) scale(0.0468)" fill="#FFFFFF">
         <Path fillOpacity={0.6} d="M127.96 0 125.17 9.5V285.17L127.96 287.96 255.92 212.32Z" />
         <Path d="M127.96 0 0 212.32 127.96 287.96V154.16Z" />
@@ -111,10 +112,10 @@ export function NetworkIcon({network, size}: {network: Network; size: number}) {
 /** What every network of a kind at once is called. */
 export const ALL_LABEL: Record<NetworkKind, string> = {mainnets: 'mobile.trade.all_networks', testnets: 'mobile.trade.all_testnets'};
 
-/** All networks' mark: one globe, drawn on the same 24x24 grid as the other line icons. */
-export function AllNetworksIcon({size}: {size: number}) {
+/** All networks' mark: one globe, drawn on the same 24x24 grid as the other line icons. All testnets' is the same in the testnets' grey. */
+export function AllNetworksIcon({size, kind}: {size: number; kind: NetworkKind}) {
   const c = useColors();
-  const line = {stroke: c.text, strokeWidth: 1.8, fill: 'none', strokeLinecap: 'round' as const};
+  const line = {stroke: kind === 'testnets' ? TESTNET_GREY : c.text, strokeWidth: 1.8, fill: 'none', strokeLinecap: 'round' as const};
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24">
       <Circle cx={12} cy={12} r={10} {...line} />
@@ -145,7 +146,7 @@ export function NetworkSwitcher({stack = false, home = false}: {stack?: boolean;
           than the text's cap height — the loudest thing in a bar whose job is to be quiet. The
           hit area is unchanged: hitSlop carries it past 44. */}
       <Pressable onPress={() => setOpen(true)} style={stack ? styles.stack : styles.pill} hitSlop={12}>
-        {all ? <AllNetworksIcon size={22} /> : <NetworkIcon network={network} size={22} />}
+        {all ? <AllNetworksIcon size={22} kind={kindOf(network)} /> : <NetworkIcon network={network} size={22} />}
       </Pressable>
       <NetworkSheet
         visible={open}
@@ -217,7 +218,7 @@ function NetworkSheet({
                 close();
               }}
               style={({pressed}) => [styles.row, i > 0 && {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border}, pressed && styles.pressed]}>
-              <AllNetworksIcon size={30} />
+              <AllNetworksIcon size={30} kind={n} />
               <Text style={[styles.label, {color: c.text}]} numberOfLines={1}>
                 {t(ALL_LABEL[n])}
               </Text>

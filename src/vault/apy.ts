@@ -14,6 +14,7 @@ const AAVE_POOL_DATA_PROVIDER: Partial<Record<Network, Address>> = {
   mainnet: '0x0a16f2FCC0D44FaE41cc54e079281D84A363bECD',
   // Bitty's own Sepolia Aave, which the current Aave adapter supplies to.
   sepolia: '0xf5f40b9943ebd5281B23a0F873d06D9E030520be',
+  'base-sepolia': '0x5FABD49981353B273322fB5B15ba8da9F78eEd69',
   base: '0x0F43731EB8d45A581f4a36DD74F5f358bc90C73A',
   arbitrum: '0x243Aa95cAC2a25651eda86e80bEe66114413c43b',
   bsc: '0xc90Df74A7c16245c5F5C5870327Ceb38Fe5d5328',

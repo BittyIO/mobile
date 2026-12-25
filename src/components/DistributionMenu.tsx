@@ -87,7 +87,7 @@ export function DistributionMenu({title, mode, onMode}: {title: string; mode?: P
             const those = networks.filter((n) => kindOf(n) === kind);
             if (!those.length) return [];
             return [
-              {key: kind, label: t(ALL_LABEL[kind]), icon: <AllNetworksIcon size={30} />},
+              {key: kind, label: t(ALL_LABEL[kind]), icon: <AllNetworksIcon size={30} kind={kind} />},
               ...those.map((n) => ({key: n, label: networkLabel(n, t), icon: <NetworkIcon network={n} size={30} />})),
             ];
           })}

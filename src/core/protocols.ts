@@ -93,6 +93,7 @@ const PROTOCOLS: Record<Network, Record<string, ProtocolInfo>> = {
   },
   // A bridge is not an Earn or Trade protocol: vault/bridge reads it off the guard by its category (5).
   'base-sepolia': {
+    '0x5180a4178785f56c860d96d6ef45a791ef981592': {name: 'Aave V3', category: 'lending'},
     '0x3cc4c5d9cbc0ed00180a23d32243018218fffc5a': {name: 'CoW Swap', category: 'intent'},
   },
   // Registered on the mainnet guard 2026-11-22 (protocol-store deployments/tron-mainnet.json):
