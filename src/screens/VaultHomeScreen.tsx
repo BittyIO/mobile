@@ -1320,8 +1320,8 @@ export function VaultHomeScreen() {
           </Pressable>
         </Pressable>
       ) : null}
-      {network === 'sepolia' && !showsAll && !walletOn && !watching && bal.vault ? (
-        <TestCoinsCard vault={bal.vault} onGot={bal.refresh} />
+      {!showsAll && !walletOn && !watching && bal.vault ? (
+        <TestCoinsCard network={network} vault={bal.vault} onGot={bal.refresh} />
       ) : null}
       {showFeeTip ? (
         <View style={styles.feeTip} accessibilityRole="summary">
