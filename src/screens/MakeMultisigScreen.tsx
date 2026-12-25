@@ -111,17 +111,33 @@ export function MakeMultisigScreen() {
   }, [vault, network]);
   useFocusEffect(useCallback(() => void load(), [load]));
 
-  const [refreshing, setRefreshing] = useState(false);
-  const onPull = () => {
-    setRefreshing(true);
-    return load().finally(() => setRefreshing(false));
-  };
-
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
     const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(id);
   }, []);
+
+  // The timelock has run but the wallet is not the Safe's yet: the chain goes by its latest block, which
+  // can be some seconds behind the phone's clock. Read again until it is, while the page is in front.
+  const settling =
+    !!handover &&
+    !!pending &&
+    pending.at <= now &&
+    pending.address.toLowerCase() === handover.safe.toLowerCase() &&
+    owner?.toLowerCase() !== handover.safe.toLowerCase();
+  useFocusEffect(
+    useCallback(() => {
+      if (!settling) return;
+      const id = setInterval(() => void load(), 4000);
+      return () => clearInterval(id);
+    }, [settling, load]),
+  );
+
+  const [refreshing, setRefreshing] = useState(false);
+  const onPull = () => {
+    setRefreshing(true);
+    return load().finally(() => setRefreshing(false));
+  };
 
   // Once the multisig owns the wallet, it is the multisig's on this phone too: its entry on the list,
   // signed for by this phone's key, and the one in front.
