@@ -43,6 +43,8 @@ export type ProtocolApy = {
   protocolApy: Map<string, number>; // Sky/Lido: lowercased adapter address → APY (single rate)
 };
 
+/** Below any real rate. */
+export const NOT_LISTED = -1;
 export const EMPTY_APY: ProtocolApy = {assetApy: new Map(), protocolApy: new Map()};
 
 /** Read the live APY for the given Aave assets and Sky/Lido adapters. Best-effort — each source is optional. */
@@ -73,9 +75,9 @@ export async function fetchProtocolApy(o: {
           if (Number.isFinite(apy)) assetApy.set(a.toLowerCase(), apy);
         } else {
           // The batch answered but this reserve reverted: the asset is not listed on this Aave
-          // market (USDT on Base), so it earns nothing. Recorded as 0 rather than left unknown, so
-          // the Earn tab can hide it; a failure of the whole batch stays unknown (see catch).
-          assetApy.set(a.toLowerCase(), 0);
+          // market (USDT on Base), so it takes no deposit. Recorded as {@link NOT_LISTED} rather than left
+          // unknown, so the Earn tab can hide it, on a testnet too, where a real 0% is shown; a failure of the whole batch stays unknown (see catch).
+          assetApy.set(a.toLowerCase(), NOT_LISTED);
         }
       });
     } catch {

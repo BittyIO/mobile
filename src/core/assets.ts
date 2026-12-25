@@ -129,7 +129,7 @@ export const ASSETS: Record<Network, Asset[]> = {
   ],
   sepolia: [
     {symbol: 'WETH', address: '0x7b79995e5f793A07Bc00c21412e50Ecae098E7f9', decimals: 18, kind: 'crypto'},
-    {symbol: 'WBTC', address: '0x29f2D40B0605204364af54EC677bD022dA425d03', decimals: 8, kind: 'crypto'},
+    {symbol: 'WBTC', address: '0x50e646eF80aF6E1c7DEb2B35bc62EE6cd559108e', decimals: 8, kind: 'crypto'},
     // Bitty's own test coins (vault/test-coins), on both testnets: every protocol there takes them.
     {symbol: 'USDC', tokenName: 'Test USDC by Bitty', address: '0xEDa57f3871A2B416dcd2fCF1aE165B5216B715f7', decimals: 6, kind: 'stable'},
     {symbol: 'USDT', tokenName: 'Test USDT by Bitty', address: '0x7ddbc19aBF92078322eBEc304F470fe150436558', decimals: 6, kind: 'stable'},
@@ -271,8 +271,9 @@ export const RECEIPT_TOKENS: Record<Network, Record<string, {symbol: string; dec
  * guessed 18 decimals.
  */
 const RETIRED_ASSETS: Partial<Record<Network, Asset[]>> = {
-  // Circle's USDC and Aave's USDT, before the testnets ran on Bitty's own coins.
+  // Circle's USDC, Aave's USDT and WBTC, before the testnets ran on Bitty's own coins.
   sepolia: [
+    {symbol: 'WBTC', address: '0x29f2D40B0605204364af54EC677bD022dA425d03', decimals: 8, kind: 'crypto'},
     {symbol: 'USDC', address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', decimals: 6, kind: 'stable'},
     {symbol: 'USDT', address: '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0', decimals: 6, kind: 'stable'},
   ],
