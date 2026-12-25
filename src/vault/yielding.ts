@@ -18,6 +18,7 @@ const SUSDS: Partial<Record<Network, Address>> = {
   mainnet: '0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD',
   sepolia: '0xc19ca96052981B8fE86e351D03775d1FDb6F3bAD',
   base: '0x5875eEE11Cf8398102FdAd704C9E96607675467a',
+  'base-sepolia': '0xe6d50C1818B7f1AF91923b09Cd0586F99BF6C570',
   arbitrum: '0xdDb46999F8891663a8F2828d25298f70416d7610',
 };
 // L2 sUSDS is a bridged token, not the ERC-4626 vault, so its rate comes from the PSM3's rate
@@ -25,6 +26,7 @@ const SUSDS: Partial<Record<Network, Address>> = {
 // PSM3 (0x2B05…7266) names.
 const RATE_ORACLE: Partial<Record<Network, Address>> = {
   base: '0x65d946e533748A998B1f0E430803e39A6388f7a1',
+  'base-sepolia': '0xdE451a1D92E265705A9DF1497EAAeC834428ec02',
   arbitrum: '0xEE2816c1E1eed14d444552654Ed3027abC033A36',
 };
 

@@ -24,6 +24,7 @@ const SKY_RATE_SOURCE: Partial<Record<Network, {address: Address; read: 'ssr' | 
   mainnet: {address: '0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD', read: 'ssr'},
   sepolia: {address: '0xc19ca96052981B8fE86e351D03775d1FDb6F3bAD', read: 'ssr'},
   base: {address: '0x65d946e533748A998B1f0E430803e39A6388f7a1', read: 'susdsData'},
+  'base-sepolia': {address: '0xdE451a1D92E265705A9DF1497EAAeC834428ec02', read: 'susdsData'},
   arbitrum: {address: '0xEE2816c1E1eed14d444552654Ed3027abC033A36', read: 'susdsData'},
 };
 
