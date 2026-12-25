@@ -22,7 +22,7 @@ export const multisigsetup: MobileTable = {
     unavailable: "Not available on {{network}}.",
     no_owner: "Couldn't read who owns this smart wallet. Pull down to try again.",
     not_owner: "This phone's key doesn't own this smart wallet on {{network}}.",
-    version_required: "Automatic multisig handover requires vault version 1.0.4 or later. Check this wallet’s version and try again.",
+    version_required: "Automatic multisig handover requires smart wallet version 1.0.4 or later. Check its version and try again.",
   },
   zh: {
     title: "多签",
