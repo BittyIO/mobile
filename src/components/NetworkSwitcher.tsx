@@ -172,7 +172,8 @@ function Tick({color}: {color: string}) {
 }
 
 /**
- * The network picker. A row swiped left offers Hide, which takes the network off the picker — the
+ * The network picker: the mainnets, and once a testnet is turned on, the testnets in a column beside
+ * them. No title row: swiped down, or closed from the backdrop. A row swiped left offers Hide, which takes the network off the picker — the
  * same switch as Settings › Network, where it can be turned back on. The network in front cannot
  * be hidden (the picker always lists where you are), so its row does not slide.
  */
@@ -202,52 +203,63 @@ function NetworkSheet({
     onClose();
   };
 
+  const columns = (['mainnets', 'testnets'] as const)
+    .map((kind) => ({kind, those: networks.filter((n) => kindOf(n) === kind)}))
+    .filter(({those}) => those.length > 0);
+  // Half the width each: a little tighter, and a long name takes a second line.
+  const narrow = columns.length > 1;
+  const icon = narrow ? 26 : 30;
+  const row = [styles.row, narrow && styles.narrowRow];
+  const label = [styles.label, narrow && styles.narrowLabel, {color: c.text}];
+  const line = {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border};
+
   return (
-    <Sheet visible={visible} title={t('mobile.settings.choose_network')} onClose={close}>
+    <Sheet visible={visible} title={t('mobile.settings.choose_network')} onClose={close} bare>
       <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={styles.sheetBody}>
-        <View style={[styles.list, {backgroundColor: c.card}]}>
-          {(['mainnets', 'testnets'] as const).flatMap((kind) => {
-            const those = networks.filter((n) => kindOf(n) === kind);
-            return all && (kind === 'mainnets' || those.length) ? [kind, ...those] : those;
-          }).map((n, i) => n === 'mainnets' || n === 'testnets' ? (
-            <Pressable
-              key={n}
-              onPress={() => {
-                if (swipeOpen != null) return setSwipeOpen(null);
-                all?.onSelect(n);
-                close();
-              }}
-              style={({pressed}) => [styles.row, i > 0 && {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border}, pressed && styles.pressed]}>
-              <AllNetworksIcon size={30} kind={n} />
-              <Text style={[styles.label, {color: c.text}]} numberOfLines={1}>
-                {t(ALL_LABEL[n])}
-              </Text>
-              {all?.on && kindOf(front) === n ? <Tick color={c.accent} /> : null}
-            </Pressable>
-          ) : (
-            <SwipeRow
-              key={n}
-              open={swipeOpen === n}
-              onOpen={() => setSwipeOpen(n)}
-              onClose={() => setSwipeOpen((o) => (o === n ? null : o))}
-              actionLabel={t('mobile.settings.hide')}
-              onAction={() => setShown(n, false)}
-              disabled={n === front}>
-              <Pressable
-                // A row slid open closes on a tap, rather than switching to the network under it.
-                onPress={() => {
-                  if (swipeOpen != null) return setSwipeOpen(null);
-                  onSelect(n);
-                  close();
-                }}
-                style={({pressed}) => [styles.row, i > 0 && {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border}, pressed && styles.pressed]}>
-                <NetworkIcon network={n} size={30} />
-                <Text style={[styles.label, {color: c.text}]} numberOfLines={1}>
-                  {networkLabel(n, t)}
-                </Text>
-                {n === front && !all?.on ? <Tick color={c.accent} /> : null}
-              </Pressable>
-            </SwipeRow>
+        <View style={styles.columns}>
+          {columns.map(({kind, those}) => (
+            <View key={kind} style={[styles.list, {backgroundColor: c.card}]}>
+              {all ? (
+                <Pressable
+                  onPress={() => {
+                    if (swipeOpen != null) return setSwipeOpen(null);
+                    all.onSelect(kind);
+                    close();
+                  }}
+                  style={({pressed}) => [row, pressed && styles.pressed]}>
+                  <AllNetworksIcon size={icon} kind={kind} />
+                  <Text style={label} numberOfLines={narrow ? 2 : 1}>
+                    {t(ALL_LABEL[kind])}
+                  </Text>
+                  {all.on && kindOf(front) === kind ? <Tick color={c.accent} /> : null}
+                </Pressable>
+              ) : null}
+              {those.map((n, i) => (
+                <SwipeRow
+                  key={n}
+                  open={swipeOpen === n}
+                  onOpen={() => setSwipeOpen(n)}
+                  onClose={() => setSwipeOpen((o) => (o === n ? null : o))}
+                  actionLabel={t('mobile.settings.hide')}
+                  onAction={() => setShown(n, false)}
+                  disabled={n === front}>
+                  <Pressable
+                    // A row slid open closes on a tap, rather than switching to the network under it.
+                    onPress={() => {
+                      if (swipeOpen != null) return setSwipeOpen(null);
+                      onSelect(n);
+                      close();
+                    }}
+                    style={({pressed}) => [row, (i > 0 || !!all) && line, pressed && styles.pressed]}>
+                    <NetworkIcon network={n} size={icon} />
+                    <Text style={label} numberOfLines={narrow ? 2 : 1}>
+                      {networkLabel(n, t)}
+                    </Text>
+                    {n === front && !all?.on ? <Tick color={c.accent} /> : null}
+                  </Pressable>
+                </SwipeRow>
+              ))}
+            </View>
           ))}
         </View>
         {/* The hint's own "Settings › Network" is the link to that page — where hidden networks come
@@ -288,8 +300,12 @@ const styles = StyleSheet.create({
   stack: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
   sheetBody: {gap: 8, paddingBottom: 8},
   // The picker's card and 56pt rows (see {PickerList}), one SwipeRow per row.
-  list: {borderRadius: 20, overflow: 'hidden'},
+  list: {flex: 1, borderRadius: 20, overflow: 'hidden'},
+  /** Each column as tall as its own rows. */
+  columns: {flexDirection: 'row', alignItems: 'flex-start', gap: 10},
   row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 12, paddingHorizontal: 16},
+  narrowRow: {gap: 8, paddingHorizontal: 12},
+  narrowLabel: {fontSize: 15},
   pressed: {opacity: 0.6},
   label: {flex: 1, fontSize: 16, fontWeight: '600'},
   hint: {fontSize: 12, lineHeight: 17, paddingHorizontal: 16},
