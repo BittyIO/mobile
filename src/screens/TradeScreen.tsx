@@ -22,6 +22,7 @@ import {useAllHoldings} from '@/vault/all-holdings';
 import {Amount} from '@/components/Amount';
 import {ConfirmButton} from '@/components/Button';
 import {useWatching} from '@/vault/watch-only';
+import {TestCoinsLink} from '@/components/TestCoinsCard';
 import {PercentSlider} from '@/components/PercentSlider';
 import {ClearBtn} from '@/components/ClearBtn';
 import {FundRow} from '@/components/FundRow';
@@ -3012,6 +3013,9 @@ export function TradeScreen() {
         <Text style={styles.overText}>
           {t('vault.exceeds_balance')} · <Amount v={fmtNum(Number(spendBal))} /> {displaySymbol(spendSym)}
         </Text>
+      ) : null}
+      {overBalance && !walletOn && !watching && ['USDC', 'USDT'].includes(displaySymbol(spendSym)) ? (
+        <TestCoinsLink network={network} vault={balances.vault} onGot={balances.refresh} />
       ) : null}
     </>
   );

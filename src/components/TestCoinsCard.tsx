@@ -6,40 +6,40 @@ import {TokenIcon} from '@/components/TokenIcon';
 import {useToasts} from '@/components/Toast';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
-import {isActivated} from '@/vault/activate';
-import {getTestCoins, testCoinsFor, type TestCoins} from '@/vault/test-coins';
+import type {Network} from '@/core/chain';
+import {useVaults} from '@/core/vault-store';
+import {getTestCoins, hasTestCoins, testCoinsFor, type TestCoins} from '@/vault/test-coins';
 
-/** Sepolia's Overview: some test dollars for an activated smart wallet, once a day. */
-export function TestCoinsCard({vault, onGot}: {vault: Address; onGot: () => void}) {
+type Props = {network: Network; vault: Address | null; onGot: () => void};
+
+/** The test coins `vault` may have now, and asking for them. `ready` false: none now, or not on this network. */
+function useTestCoins({network, vault, onGot}: Props) {
   const {t} = useT();
-  const c = useColors();
-  const styles = useStyles(makeStyles);
-  const [state, setState] = useState<{vault: Address; coins: TestCoins} | null>(null);
-  // By wallet: switched while one is being served, the other is not shown as busy.
-  const [busy, setBusy] = useState<Address | null>(null);
+  const owner = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex)?.owner);
+  // By wallet and network: switched while one is being served, the other is not shown as busy.
+  const key = `${network}:${vault}`;
+  const [state, setState] = useState<{key: string; coins: TestCoins} | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const read = useCallback(
-    () =>
-      Promise.all([isActivated(vault, 'sepolia'), testCoinsFor(vault)])
-        .then(([active, coins]) => setState({vault, coins: active ? coins : {on: false, ok: false}}))
-        // Not reached: what was known stands.
-        .catch(() => {}),
-    [vault],
+    async () => {
+      if (!vault || !hasTestCoins(network)) return;
+      // Not reached: what was known stands.
+      await testCoinsFor(network, vault, owner).then((coins) => setState({key, coins})).catch(() => {});
+    },
+    [network, vault, owner, key],
   );
   useFocusEffect(
     useCallback(() => {
       read();
     }, [read]),
   );
-  const coins = state?.vault === vault ? state.coins : null;
-  // Had today's already, or none left today: nothing to offer until there are some again.
-  if (!coins?.on || !coins.ok) return null;
-
   const get = async () => {
-    setBusy(vault);
+    if (!vault || busy) return;
+    setBusy(key);
     const toast = useToasts.getState();
-    const id = toast.show({kind: 'pending', title: t('mobile.testcoins.get'), network: 'sepolia'});
+    const id = toast.show({kind: 'pending', title: t('mobile.testcoins.get'), network});
     try {
-      const r = await getTestCoins(vault);
+      const r = await getTestCoins(network, vault, owner);
       if (r.ok) {
         toast.update(id, {kind: 'success', hash: r.hashes?.[r.hashes.length - 1]});
         onGot();
@@ -52,7 +52,17 @@ export function TestCoinsCard({vault, onGot}: {vault: Address; onGot: () => void
     await read();
     setBusy(null);
   };
-  const waiting = busy === vault;
+  const coins = state?.key === key ? state.coins : null;
+  return {ready: hasTestCoins(network) && !!coins?.on && coins.ok, usd: coins?.usd ?? 100, waiting: busy === key, get};
+}
+
+/** A testnet's Overview: test dollars for a smart wallet, activated or not. Gone until there are some again. */
+export function TestCoinsCard(props: Props) {
+  const {t} = useT();
+  const c = useColors();
+  const styles = useStyles(makeStyles);
+  const {ready, usd, waiting, get} = useTestCoins(props);
+  if (!ready) return null;
   return (
     <Pressable style={styles.card} onPress={get} disabled={waiting} accessibilityRole="button">
       <View style={styles.icons}>
@@ -63,9 +73,24 @@ export function TestCoinsCard({vault, onGot}: {vault: Address; onGot: () => void
       </View>
       <View style={styles.text}>
         <Text style={styles.title}>{t('mobile.testcoins.title')}</Text>
-        <Text style={styles.body}>{t('mobile.testcoins.body', {usd: coins.usd ?? 10})}</Text>
+        <Text style={styles.body}>{t('mobile.testcoins.body', {usd})}</Text>
         <Text style={styles.link}>{t('mobile.testcoins.get')}</Text>
       </View>
+      {waiting ? <ActivityIndicator size="small" color={c.accent} /> : null}
+    </Pressable>
+  );
+}
+
+/** The same as one line, under a trade that needs more than there is. */
+export function TestCoinsLink(props: Props) {
+  const {t} = useT();
+  const c = useColors();
+  const styles = useStyles(makeStyles);
+  const {ready, waiting, get} = useTestCoins(props);
+  if (!ready) return null;
+  return (
+    <Pressable onPress={get} disabled={waiting} hitSlop={8} accessibilityRole="button" style={styles.row}>
+      <Text style={styles.link}>{t('mobile.testcoins.get')}</Text>
       {waiting ? <ActivityIndicator size="small" color={c.accent} /> : null}
     </Pressable>
   );
@@ -76,6 +101,7 @@ const makeStyles = (c: Colors) =>
     card: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.accentSoft, borderRadius: 20, padding: 16},
     icons: {flexDirection: 'row'},
     second: {marginLeft: -8},
+    row: {flexDirection: 'row', alignItems: 'center', gap: 8},
     text: {flex: 1, gap: 2},
     title: {color: c.text, fontSize: 15, fontWeight: '700'},
     body: {color: c.textMuted, fontSize: 13, lineHeight: 18},
