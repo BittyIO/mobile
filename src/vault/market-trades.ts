@@ -36,6 +36,7 @@ export const STAKE_TOKENS = new Set([
   '0x5875eee11cf8398102fdad704c9e96607675467a', // sUSDS (Base)
   '0xe6d50c1818b7f1af91923b09cd0586f99bf6c570', // sUSDS (Base Sepolia, Bitty's own)
   '0x9d168c4221298525ff6b3f27f43ffd698a6dea37', // stETH (Sepolia, Bitty's own Lido)
+  '0xe26158ee6b4d9532f7c19e800d82a6f292de1e82', // stETH (Base Sepolia, Bitty's own)
   '0xc19ca96052981b8fe86e351d03775d1fdb6f3bad', // sUSDS (Sepolia, Bitty's own Sky)
 ]);
 
@@ -69,6 +70,7 @@ export const STAKE_COUNTERPARTY = new Set([
   '0x5875eee11cf8398102fdad704c9e96607675467a', // sUSDS (Sky, Base)
   '0xe6d50c1818b7f1af91923b09cd0586f99bf6c570', // sUSDS (Sky, Base Sepolia, Bitty's own)
   '0x9d168c4221298525ff6b3f27f43ffd698a6dea37', // stETH (Lido, Sepolia)
+  '0xe26158ee6b4d9532f7c19e800d82a6f292de1e82', // stETH (Lido, Base Sepolia, Bitty's own)
   '0xc19ca96052981b8fe86e351d03775d1fdb6f3bad', // sUSDS (Sky, Sepolia)
   '0x5f39a9d12045b6644db3ebf421920ac80e8205b7', // USDS (Sky, Sepolia)
 ]);
