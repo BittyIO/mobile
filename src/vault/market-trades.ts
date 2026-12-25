@@ -7,7 +7,7 @@
  */
 import type {Address} from 'viem';
 import {apiFetch, apiUrl, type Network} from '@/core/chain';
-import {GPV2_SETTLEMENT} from '@/core/cow';
+import {isCowSettlement} from '@/core/cow';
 import {fetchFillTxs} from './limit';
 import type {TransferRow, VaultAction} from './transactions';
 
@@ -51,6 +51,9 @@ export const SUPPLY_TOKENS = new Set([
   '0x94e799b981ecd62068d7847f72cceb9ced3d9f3b', // aBitSepUSDT (Sepolia, Bitty's own Aave)
   '0xcd9e708f19e5f1253b6df9cb50dc101ba9c687c8', // aBitSepUSDC (Sepolia, Bitty's own Aave)
   '0xdd1b1caecba027d05a530c927693edf5673c2d64', // aBitSepWETH (Sepolia, Bitty's own Aave)
+  '0x539891ea2a602e453bcc726299ed7749c3575b9c', // aUSDC (Base Sepolia, Bitty's own Aave)
+  '0x78b390e56e4135957ff6d01c6d62ccf8f1c48f77', // aUSDT (Base Sepolia, Bitty's own Aave)
+  '0xef7e8d8bd0c4ac0f33e7f7ece4f29ba403e85fa0', // aWETH (Base Sepolia, Bitty's own Aave)
   '0x4e65fe4dba92790696d040ac24aa414708f5c0ab', // aBasUSDC (Base)
   '0xd4a0e0b9149bcee3c920d2e00b5de09138fd8bb7', // aBasWETH (Base)
   '0xbdb9300b7cde636d9cd4aff00f6f009ffbbc8ee6', // aBascbBTC (Base)
@@ -72,6 +75,7 @@ export const SUPPLY_COUNTERPARTY = new Set([
   '0xa238dd80c259a72e81d7e4664a9801593f98d1c5', // Aave v3 Pool (Base)
   '0x6ae43d3271ff6888e7fc43fd7321a503ff738951', // Aave v3 Pool (Sepolia)
   '0x5a855fc57e587b7a19bfb6d1bda5180c6d660e09', // Aave v3 Pool (Sepolia, Bitty's own)
+  '0x2f6161c34f450203ee8c4b3c6d3daaf150eeb232', // Aave v3 Pool (Base Sepolia, Bitty's own)
 ]);
 
 const lc = (s?: string | null) => (s ?? '').toLowerCase();
@@ -101,7 +105,7 @@ export function splitMarketSwap(legs: TransferRow[]): TransferRow[] {
     // A receipt token beside the protocol is a deposit or withdrawal. Beside the CoW settlement it
     // is a limit or TWAP order paid from a position — the aToken or sUSDS is what the order sells —
     // and that is a trade, which read as "Withdraw from Flexible Lend" while this skipped it.
-    const viaCow = cp === GPV2_SETTLEMENT.toLowerCase();
+    const viaCow = isCowSettlement(cp);
     if ((e.receipt && !viaCow) || e.out.size === 0 || e.in.size === 0) continue;
     if ([...e.out].some((t) => !e.in.has(t))) swapCps.add(cp);
   }
@@ -210,7 +214,7 @@ export function tradeFeedFromTransfers(legs: TransferRow[]): TradeFeed {
     // Recognised by the settlement contract alone, BEFORE the swap split: an order paid from a
     // position sells sUSDS or an aToken, which the split sets aside as a receipt-token move, so
     // the fill was never seen and the order showed no time.
-    const settled = opLegs.filter((l) => lc(l.counterparty) === lc(GPV2_SETTLEMENT));
+    const settled = opLegs.filter((l) => isCowSettlement(l.counterparty));
     if (settled.length) {
       const at = settled.find((l) => l.timestamp)?.timestamp;
       if (at) cowFills.set(lc(txHash), Math.floor(Date.parse(at) / 1000));

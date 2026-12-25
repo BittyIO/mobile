@@ -20,7 +20,7 @@ import {CopyButton} from '@/components/CopyButton';
 import {AddWalletButton, ManageWalletsButton, PinMark, WalletMore} from '@/components/WalletCard';
 import {SwipeRow} from '@/components/SwipeRow';
 import {WatchMark} from '@/components/WatchMark';
-import {useMainNetworks, useShowsAll} from '@/core/network-view';
+import {useAllNetworks, useShowsAll} from '@/core/network-view';
 import {useWatchOnly} from '@/vault/watch-only';
 import {fetchSafe} from '@/vault/safe';
 import {relayGasFor} from '@/vault/fee-quote';
@@ -152,7 +152,7 @@ export function VaultListScreen() {
   const {found, notYours, transferredTo, ownerNow} = useVaultDirectory(network, vaults, refresh);
   // The ones this phone can only look at, on what the Overview shows.
   const showsAll = useShowsAll();
-  const every = useMainNetworks();
+  const every = useAllNetworks();
   const watchOnly = useWatchOnly(vaults, showsAll ? every : [network]);
 
   /**

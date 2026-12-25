@@ -129,7 +129,7 @@ export const ASSETS: Record<Network, Asset[]> = {
   ],
   sepolia: [
     {symbol: 'WETH', address: '0x7b79995e5f793A07Bc00c21412e50Ecae098E7f9', decimals: 18, kind: 'crypto'},
-    {symbol: 'WBTC', address: '0x29f2D40B0605204364af54EC677bD022dA425d03', decimals: 8, kind: 'crypto'},
+    {symbol: 'WBTC', address: '0x50e646eF80aF6E1c7DEb2B35bc62EE6cd559108e', decimals: 8, kind: 'crypto'},
     // Bitty's own test coins (vault/test-coins), on both testnets: every protocol there takes them.
     {symbol: 'USDC', tokenName: 'Test USDC by Bitty', address: '0xEDa57f3871A2B416dcd2fCF1aE165B5216B715f7', decimals: 6, kind: 'stable'},
     {symbol: 'USDT', tokenName: 'Test USDT by Bitty', address: '0x7ddbc19aBF92078322eBEc304F470fe150436558', decimals: 6, kind: 'stable'},
@@ -243,7 +243,12 @@ export const RECEIPT_TOKENS: Record<Network, Record<string, {symbol: string; dec
     '0xaf0f6e8b0dc5c913bbf4d14c22b4e78dd14310b6': {symbol: 'aUSDT', decimals: 6, underlying: 'USDT'},
     '0x1804bf30507dc2eb3bdebbbdd859991eaef6eeff': {symbol: 'aWBTC', decimals: 8, underlying: 'WBTC'},
   },
-  'base-sepolia': {},
+  // Bitty's own Base Sepolia Aave.
+  'base-sepolia': {
+    '0x539891ea2a602e453bcc726299ed7749c3575b9c': {symbol: 'aUSDC', decimals: 6, underlying: 'USDC'},
+    '0x78b390e56e4135957ff6d01c6d62ccf8f1c48f77': {symbol: 'aUSDT', decimals: 6, underlying: 'USDT'},
+    '0xef7e8d8bd0c4ac0f33e7f7ece4f29ba403e85fa0': {symbol: 'aWETH', decimals: 18, underlying: 'WETH'},
+  },
   robinhood: {},
   arbitrum: {
     '0xddb46999f8891663a8f2828d25298f70416d7610': {symbol: 'sUSDS', decimals: 18, underlying: 'USDC'},
@@ -271,8 +276,9 @@ export const RECEIPT_TOKENS: Record<Network, Record<string, {symbol: string; dec
  * guessed 18 decimals.
  */
 const RETIRED_ASSETS: Partial<Record<Network, Asset[]>> = {
-  // Circle's USDC and Aave's USDT, before the testnets ran on Bitty's own coins.
+  // Circle's USDC, Aave's USDT and WBTC, before the testnets ran on Bitty's own coins.
   sepolia: [
+    {symbol: 'WBTC', address: '0x29f2D40B0605204364af54EC677bD022dA425d03', decimals: 8, kind: 'crypto'},
     {symbol: 'USDC', address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', decimals: 6, kind: 'stable'},
     {symbol: 'USDT', address: '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0', decimals: 6, kind: 'stable'},
   ],

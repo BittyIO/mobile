@@ -22,7 +22,7 @@ import {knownAssets} from '@/core/assets';
 import {currentCatalog} from '@/core/asset-catalog';
 import {ammAdapters} from '@/core/protocols';
 import {vaultGuard} from '@/core/vault-contracts';
-import {FEE_RECIPIENTS, GPV2_SETTLEMENT, ORDER_712_TYPES, buildLimitAppData, cowApiBase} from '@/core/cow';
+import {FEE_RECIPIENTS, ORDER_712_TYPES, buildLimitAppData, cowApiBase, cowSettlement, cowVaultRelayer} from '@/core/cow';
 import {ownerEthBalance} from '@/vault/direct';
 import {ammSpeaksUniversal, fetchUniversalRoute} from '@/vault/universal-route';
 import type {Signer} from '@/wallet/signer';
@@ -44,8 +44,6 @@ const WRAPPED_ABI = parseAbi(['function deposit() payable']);
 /** The adapter's market-swap fee. */
 export const WALLET_SWAP_FEE_BPS = BigInt(20);
 const STABLE_BIT = 1;
-/** CoW's vault relayer: what pulls a CoW order's sell token. Same address on every chain CoW runs. */
-const COW_VAULT_RELAYER = '0xC92E8bdf79f0507f65a392b0ab4667716BFE0110' as Address;
 
 const wrappedOf = (network: Network) =>
   [...knownAssets(network), ...currentCatalog(network)].find((a) => a.symbol === NATIVE[network].wrapped);
@@ -165,7 +163,7 @@ export async function walletLimitOrder(o: {
   // The relayer needs the token and an allowance before CoW will accept the order.
   const prep: WalletCall[] = [
     ...(await wrapShortfall(network, wallet, o.sellToken, o.sellAmount)),
-    ...(await standingApprovalIfNeeded(network, wallet, o.sellToken, COW_VAULT_RELAYER, o.sellAmount)),
+    ...(await standingApprovalIfNeeded(network, wallet, o.sellToken, cowVaultRelayer(CHAIN_ID[network]), o.sellAmount)),
   ];
   if (prep.length) {
     const {hash} = await sendWalletCalls({account: o.account, network, calls: prep});
@@ -189,7 +187,7 @@ export async function walletLimitOrder(o: {
     buyTokenBalance: 'erc20',
   } as const;
   const signature = await o.account.signTypedData({
-    domain: {name: 'Gnosis Protocol', version: 'v2', chainId: CHAIN_ID[network], verifyingContract: GPV2_SETTLEMENT},
+    domain: {name: 'Gnosis Protocol', version: 'v2', chainId: CHAIN_ID[network], verifyingContract: cowSettlement(CHAIN_ID[network])},
     types: ORDER_712_TYPES,
     primaryType: 'Order',
     message: order,
@@ -216,7 +214,7 @@ export async function walletLimitOrder(o: {
 /** Cancel the wallet's CoW orders: a signed cancellation CoW honours at once, no transaction. */
 export async function walletCancelOrders(o: {account: Signer; network: Network; uids: Hex[]}): Promise<void> {
   const signature = await o.account.signTypedData({
-    domain: {name: 'Gnosis Protocol', version: 'v2', chainId: CHAIN_ID[o.network], verifyingContract: GPV2_SETTLEMENT},
+    domain: {name: 'Gnosis Protocol', version: 'v2', chainId: CHAIN_ID[o.network], verifyingContract: cowSettlement(CHAIN_ID[o.network])},
     types: {OrderCancellations: [{name: 'orderUids', type: 'bytes[]'}]},
     primaryType: 'OrderCancellations',
     message: {orderUids: o.uids},

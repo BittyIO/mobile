@@ -46,6 +46,11 @@ const ATOKEN: Partial<Record<Network, Record<string, Address>>> = {
     USDC: '0x92E18Ba0735c196B75f934993aC00C5c6E381Fc8',
     WETH: '0xdD1b1caEcBA027d05a530C927693EDF5673C2D64',
   },
+  'base-sepolia': {
+    USDT: '0x78B390e56E4135957Ff6d01C6d62cCf8F1c48f77',
+    USDC: '0x539891eA2A602E453BCc726299ed7749C3575B9c',
+    WETH: '0xEF7E8d8Bd0C4aC0F33e7F7ECE4f29ba403E85FA0',
+  },
 };
 
 export type PositionToken = {
