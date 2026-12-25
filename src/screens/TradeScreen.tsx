@@ -17,7 +17,7 @@ import {ammAdapters, intentAdapters, venueNames, isNamedProtocol} from '@/core/p
 import {fetchVaultVersions, currentServices, type VaultVersionsCatalog} from '@/vault/versions';
 import {assetId, isAssetsList, listHas, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
 import {useWatchDraft} from '@/core/watch-draft';
-import {useMainNetworks, useShowsAll} from '@/core/network-view';
+import {useAllNetworks, useShowsAll} from '@/core/network-view';
 import {useAllHoldings} from '@/vault/all-holdings';
 import {Amount} from '@/components/Amount';
 import {ConfirmButton} from '@/components/Button';
@@ -463,7 +463,7 @@ export function TradeScreen() {
    */
   const showsAll = useShowsAll();
   const everywhere = isWatchlist && showsAll;
-  const mainNetworks = useMainNetworks().join(',');
+  const mainNetworks = useAllNetworks().join(',');
   const catalogVersion = useCatalogVersion();
   const listable = useMemo(() => {
     if (!everywhere) return assets;

@@ -33,7 +33,7 @@ import {useAllHoldings} from '@/vault/all-holdings';
 import {holdingRows, type HoldingData} from '@/vault/holding-rows';
 import {AssetNetworksSheet} from '@/components/AssetNetworksSheet';
 import {Leg, PositionLeg} from '@/components/AssetLeg';
-import {actOn, useMainNetworks, useShowsAll} from '@/core/network-view';
+import {actOn, useAllNetworks, useShowsAll} from '@/core/network-view';
 import {useWatching, useWatchingOn} from '@/vault/watch-only';
 import {mergeAssets, mergeLegs} from '@/core/all-networks';
 import {warmChart} from '@/components/PriceChart';
@@ -418,7 +418,7 @@ export function VaultHomeScreen() {
   // Only watched on the network in front: nothing to send from it there.
   const watching = useWatching(network);
   // Labelled "Watch only" above: what it holds is all there is to show, none of this phone's own lists.
-  const everyNetwork = useMainNetworks();
+  const everyNetwork = useAllNetworks();
   const watched = useWatchingOn(useShowsAll() ? everyNetwork : [network], network);
   // Every network at once (the header's choice): the total and every list are of all of them, while the
   // actions stay with the network in front.
@@ -756,7 +756,7 @@ export function VaultHomeScreen() {
    * that has it behind it, so tapping one asks where to trade it. Its price and market figures are the
    * network in front's, or for an asset not there, those of the first network that has it.
    */
-  const mainNetworks = useMainNetworks().join(',');
+  const mainNetworks = useAllNetworks().join(',');
   const catalogVersion = useCatalogVersion();
   const anyRows = useMemo<(Row & {network: Network; parts: Row[]})[]>(() => {
     if (!showsAll) return [];
@@ -1320,9 +1320,11 @@ export function VaultHomeScreen() {
           </Pressable>
         </Pressable>
       ) : null}
-      {!showsAll && !walletOn && !watching && bal.vault ? (
-        <TestCoinsCard network={network} vault={bal.vault} onGot={bal.refresh} />
-      ) : null}
+      {walletOn || watching
+        ? null
+        : showsAll
+          ? all.accounts.filter((a) => a.isVault).map((a) => <TestCoinsCard key={a.network} network={a.network} vault={a.address} onGot={all.refresh} />)
+          : bal.vault && <TestCoinsCard network={network} vault={bal.vault} onGot={bal.refresh} />}
       {showFeeTip ? (
         <View style={styles.feeTip} accessibilityRole="summary">
           <View style={styles.feeTipIcon}>

@@ -10,7 +10,7 @@ import type {RootStackParamList} from '@/App';
 import {getRiskConfig, updateRiskSettings, type PendingChange, type SecurityHistoryItem} from '@/vault/risk';
 import {useGuards, type GuardSource, type NetworkGuard} from '@/vault/all-guards';
 import {accountOn, readAddressOn} from '@/core/account-mode';
-import {actOn, useMainNetworks, useShowsAll} from '@/core/network-view';
+import {actOn, useAllNetworks, useShowsAll} from '@/core/network-view';
 import {NetworkIcon} from '@/components/NetworkSwitcher';
 import {getStableCoinAsGasConfig, setStableCoinAsGasCoins} from '@/vault/stableCoinAsGas';
 import {removeWhitelisted, type PayeeChain} from '@/vault/payments';
@@ -184,7 +184,7 @@ export function PendingChangesScreen() {
   const names = useRecipientNames((s) => s.names);
   // Every network when the Overview is of every network, by the same choice (core/network-view).
   const showsAll = useShowsAll();
-  const main = useMainNetworks();
+  const main = useAllNetworks();
   const sources = (showsAll ? main : [front]).flatMap((network) => {
     const address = showsAll ? readAddressOn(network) : frontVault;
     return address ? [{network, address}] : [];

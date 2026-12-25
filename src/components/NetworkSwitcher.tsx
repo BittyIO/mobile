@@ -3,7 +3,7 @@ import {Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native
 import {Sheet} from '@/components/Sheet';
 import {SwipeRow} from '@/components/SwipeRow';
 import {useT} from '@/i18n';
-import {useNetwork, useNetworks, networkLabel} from '@/core/network-store';
+import {kindOf, useNetwork, useNetworks, networkLabel, type NetworkKind} from '@/core/network-store';
 import {useNetworkView, useShowsAll} from '@/core/network-view';
 import Svg, {Circle, G, Path, Rect} from 'react-native-svg';
 import {useColors, useIsDark} from '@/theme';
@@ -108,6 +108,9 @@ export function NetworkIcon({network, size}: {network: Network; size: number}) {
   return <Image source={ICONS[network]} style={{width: size, height: size}} resizeMode="contain" />;
 }
 
+/** What every network of a kind at once is called. */
+export const ALL_LABEL: Record<NetworkKind, string> = {mainnets: 'mobile.trade.all_networks', testnets: 'mobile.trade.all_testnets'};
+
 /** All networks' mark: one globe, drawn on the same 24x24 grid as the other line icons. */
 export function AllNetworksIcon({size}: {size: number}) {
   const c = useColors();
@@ -133,7 +136,7 @@ export function NetworkSwitcher({stack = false, home = false}: {stack?: boolean;
   // Nile last, beside the other testnets (see {NETWORKS}).
   const networks = useNetworks();
   const showsAll = useShowsAll();
-  const setAll = useNetworkView((s) => s.setAll);
+  const {setAll, setOne} = useNetworkView.getState();
   const all = home && showsAll;
 
   return (
@@ -148,9 +151,9 @@ export function NetworkSwitcher({stack = false, home = false}: {stack?: boolean;
         visible={open}
         networks={networks}
         front={network}
-        all={home ? {on: all, onSelect: () => setAll(true)} : undefined}
+        all={home ? {on: all, onSelect: setAll} : undefined}
         onSelect={(n) => {
-          if (home) setAll(false);
+          if (home) setOne();
           setNetwork(n);
         }}
         onClose={() => setOpen(false)}
@@ -183,8 +186,8 @@ function NetworkSheet({
   visible: boolean;
   networks: Network[];
   front: Network;
-  /** The first row on the Overview and Earn: every network at once. */
-  all?: {on: boolean; onSelect: () => void};
+  /** On the Overview and Earn: every network at once, a row above the mainnets and one above the testnets. */
+  all?: {on: boolean; onSelect: (kind: NetworkKind) => void};
   onSelect: (n: Network) => void;
   onClose: () => void;
 }) {
@@ -202,21 +205,25 @@ function NetworkSheet({
     <Sheet visible={visible} title={t('mobile.settings.choose_network')} onClose={close}>
       <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={styles.sheetBody}>
         <View style={[styles.list, {backgroundColor: c.card}]}>
-          {all ? (
+          {(['mainnets', 'testnets'] as const).flatMap((kind) => {
+            const those = networks.filter((n) => kindOf(n) === kind);
+            return all && (kind === 'mainnets' || those.length) ? [kind, ...those] : those;
+          }).map((n, i) => n === 'mainnets' || n === 'testnets' ? (
             <Pressable
+              key={n}
               onPress={() => {
-                all.onSelect();
+                if (swipeOpen != null) return setSwipeOpen(null);
+                all?.onSelect(n);
                 close();
               }}
-              style={({pressed}) => [styles.row, pressed && styles.pressed]}>
+              style={({pressed}) => [styles.row, i > 0 && {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border}, pressed && styles.pressed]}>
               <AllNetworksIcon size={30} />
               <Text style={[styles.label, {color: c.text}]} numberOfLines={1}>
-                {t('mobile.trade.all_networks')}
+                {t(ALL_LABEL[n])}
               </Text>
-              {all.on ? <Tick color={c.accent} /> : null}
+              {all?.on && kindOf(front) === n ? <Tick color={c.accent} /> : null}
             </Pressable>
-          ) : null}
-          {networks.map((n, i) => (
+          ) : (
             <SwipeRow
               key={n}
               open={swipeOpen === n}
@@ -232,7 +239,7 @@ function NetworkSheet({
                   onSelect(n);
                   close();
                 }}
-                style={({pressed}) => [styles.row, (i > 0 || !!all) && {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border}, pressed && styles.pressed]}>
+                style={({pressed}) => [styles.row, i > 0 && {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border}, pressed && styles.pressed]}>
                 <NetworkIcon network={n} size={30} />
                 <Text style={[styles.label, {color: c.text}]} numberOfLines={1}>
                   {networkLabel(n, t)}

@@ -19,6 +19,8 @@ type NetworkState = {
 
 /** Testnets: offered, but hidden from the network picker until the user turns them on. */
 export const TESTNETS: ReadonlySet<Network> = new Set<Network>(['sepolia', 'base-sepolia', 'tron-nile']);
+export type NetworkKind = 'mainnets' | 'testnets';
+export const kindOf = (n: Network): NetworkKind => (TESTNETS.has(n) ? 'testnets' : 'mainnets');
 
 /**
  * Settings › Network › Show networks: which networks the picker lists, one stored switch each.
@@ -33,7 +35,7 @@ const readShown = (): Shown => {
     return {};
   }
 };
-const isShown = (shown: Shown, n: Network): boolean => shown[n] ?? !TESTNETS.has(n);
+export const isShown = (shown: Shown, n: Network): boolean => shown[n] ?? !TESTNETS.has(n);
 
 /**
  * Tron (mainnet and Nile) in this build. Off: the app ships the EVM chains only — the picker,

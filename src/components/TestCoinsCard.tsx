@@ -66,9 +66,9 @@ export function TestCoinsCard(props: Props) {
   return (
     <Pressable style={styles.card} onPress={get} disabled={waiting} accessibilityRole="button">
       <View style={styles.icons}>
-        <TokenIcon symbol="USDC" size={24} />
+        <TokenIcon symbol="USDC" size={24} network={props.network} />
         <View style={styles.second}>
-          <TokenIcon symbol="USDT" size={24} />
+          <TokenIcon symbol="USDT" size={24} network={props.network} />
         </View>
       </View>
       <View style={styles.text}>

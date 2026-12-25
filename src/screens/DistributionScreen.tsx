@@ -10,7 +10,7 @@ import {SettingsGroup, SettingsRow} from '@/components/SettingsRow';
 import {networkLabel} from '@/core/network-store';
 import {getPref, setPref} from '@/core/prefs';
 import {fmtValue} from '@/core/prices';
-import {useDistribution, useDistributionData} from '@/vault/distribution-store';
+import {isAll, useDistribution, useDistributionData} from '@/vault/distribution-store';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
 
@@ -45,7 +45,7 @@ export function DistributionScreen() {
     setPref(MODE_KEY, m);
     setModeState(m);
   };
-  const failed = pick !== 'all' && slots[pick] === 'error';
+  const failed = !isAll(pick) && slots[pick] === 'error';
 
   // Each network's total and share under All networks, largest first; one still reading or failed
   // sorts after those that answered.
@@ -64,7 +64,7 @@ export function DistributionScreen() {
       alwaysBounceVertical
       contentContainerStyle={styles.body}>
       <View style={styles.card}>
-        {shownHoldings && (pick !== 'all' || !loadingAny || shownHoldings.held.length > 0) ? (
+        {shownHoldings && (!isAll(pick) || !loadingAny || shownHoldings.held.length > 0) ? (
           shownHoldings.held.length ? (
             <PortfolioPie slices={shownHoldings.held} total={shownHoldings.total} mode={mode} />
           ) : (
@@ -75,10 +75,10 @@ export function DistributionScreen() {
         ) : (
           <ActivityIndicator color={c.subtext} style={styles.spinner} />
         )}
-        {pick === 'all' && loadingAny && shownHoldings && shownHoldings.held.length > 0 ? <ActivityIndicator color={c.subtext} size="small" /> : null}
+        {isAll(pick) && loadingAny && shownHoldings && shownHoldings.held.length > 0 ? <ActivityIndicator color={c.subtext} size="small" /> : null}
       </View>
 
-      {pick === 'all' ? (
+      {isAll(pick) ? (
         <View style={[styles.card, styles.netCard]}>
           {byNetwork.map(({n, h, slot}) => (
             <Pressable key={n} style={styles.netItem} onPress={() => setPick(n)} accessibilityRole="button">
