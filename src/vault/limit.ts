@@ -12,7 +12,7 @@
 import {encodeAbiParameters, isHex, parseAbi, parseUnits, type Address, type Hex} from 'viem';
 import type {Signer} from '@/wallet/signer';
 import {apiFetch, CHAIN_ID, publicClientFor, type Network} from '@/core/chain';
-import {BALANCE_ERC20, GPV2_SETTLEMENT, KIND_BUY, KIND_SELL, LIMIT_APP_DATA_HASHES, ORDER_712_TYPES, ORDER_TUPLE, VAULT_ORDER_712_TYPES, VAULT_ORDER_SINCE, buildLimitAppData, cowAdapterVersion, cowFeeBps, cowApiBase, cowFeeRecipient, cowSupported, orderSignerSig, vaultOrderDomain} from '@/core/cow';
+import {BALANCE_ERC20, KIND_BUY, KIND_SELL, LIMIT_APP_DATA_HASHES, cowSettlement, ORDER_712_TYPES, ORDER_TUPLE, VAULT_ORDER_712_TYPES, VAULT_ORDER_SINCE, buildLimitAppData, cowAdapterVersion, cowFeeBps, cowApiBase, cowFeeRecipient, cowSupported, orderSignerSig, vaultOrderDomain} from '@/core/cow';
 import {VAULT_INTENT_ABI} from '@/core/abi';
 import {adapterByName, intentAdapters} from '@/core/protocols';
 import {assetMeta} from '@/core/assets';
@@ -111,7 +111,7 @@ export async function placeLimitOrder(o: {
         message: {vault: o.vault, order: full},
       })
     : await o.account.signTypedData({
-        domain: {name: 'Gnosis Protocol', version: 'v2', chainId, verifyingContract: GPV2_SETTLEMENT},
+        domain: {name: 'Gnosis Protocol', version: 'v2', chainId, verifyingContract: cowSettlement(chainId)},
         types: ORDER_712_TYPES,
         primaryType: 'Order',
         message: full,
@@ -457,9 +457,6 @@ async function markCancelledOrders(vault: Address, network: Network, orders: Cow
   });
   return orders.map((o) => (cancelled.has(o.uid) ? {...o, status: 'cancelled'} : o));
 }
-
-// The CoW settlement contract, the counterparty of every fill's transfer legs.
-export {GPV2_SETTLEMENT};
 
 export type SettlementMeta = {orderUid: string; twap: boolean};
 

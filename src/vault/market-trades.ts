@@ -7,7 +7,7 @@
  */
 import type {Address} from 'viem';
 import {apiFetch, apiUrl, type Network} from '@/core/chain';
-import {GPV2_SETTLEMENT} from '@/core/cow';
+import {isCowSettlement} from '@/core/cow';
 import {fetchFillTxs} from './limit';
 import type {TransferRow, VaultAction} from './transactions';
 
@@ -101,7 +101,7 @@ export function splitMarketSwap(legs: TransferRow[]): TransferRow[] {
     // A receipt token beside the protocol is a deposit or withdrawal. Beside the CoW settlement it
     // is a limit or TWAP order paid from a position — the aToken or sUSDS is what the order sells —
     // and that is a trade, which read as "Withdraw from Flexible Lend" while this skipped it.
-    const viaCow = cp === GPV2_SETTLEMENT.toLowerCase();
+    const viaCow = isCowSettlement(cp);
     if ((e.receipt && !viaCow) || e.out.size === 0 || e.in.size === 0) continue;
     if ([...e.out].some((t) => !e.in.has(t))) swapCps.add(cp);
   }
@@ -210,7 +210,7 @@ export function tradeFeedFromTransfers(legs: TransferRow[]): TradeFeed {
     // Recognised by the settlement contract alone, BEFORE the swap split: an order paid from a
     // position sells sUSDS or an aToken, which the split sets aside as a receipt-token move, so
     // the fill was never seen and the order showed no time.
-    const settled = opLegs.filter((l) => lc(l.counterparty) === lc(GPV2_SETTLEMENT));
+    const settled = opLegs.filter((l) => isCowSettlement(l.counterparty));
     if (settled.length) {
       const at = settled.find((l) => l.timestamp)?.timestamp;
       if (at) cowFills.set(lc(txHash), Math.floor(Date.parse(at) / 1000));
