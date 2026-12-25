@@ -35,6 +35,7 @@ const ICONS: Record<string, number> = {
   USDC: require('@/assets/tokens/usdc.png'),
   USDT: require('@/assets/tokens/usdt.png'),
   USDG: require('@/assets/tokens/usdg.png'),
+  // Sepolia's test dollars.
   UNI: require('@/assets/tokens/uni.png'),
   AAVE: require('@/assets/tokens/aave.png'),
   XAUt: require('@/assets/tokens/xaut.png'),

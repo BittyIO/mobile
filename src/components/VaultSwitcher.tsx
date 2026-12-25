@@ -14,7 +14,7 @@ import {GuardShield} from './GuardShield';
 import {vaultAddressOf} from '@/core/active-vault';
 import {useGuardLevel} from '@/vault/guard';
 import {useSafeQuorum} from '@/vault/useSafeQuorum';
-import {useMainNetworks, useShowsAll} from '@/core/network-view';
+import {useAllNetworks, useShowsAll} from '@/core/network-view';
 import {useWatchOnly} from '@/vault/watch-only';
 
 /**
@@ -38,7 +38,7 @@ export function VaultSwitcher({stack = false, home = false}: {stack?: boolean; h
   const quorum = useSafeQuorum(wallet ? null : current?.safe, network);
   // This phone can only watch it: on every network the Overview shows, elsewhere on the one in front.
   const showsAll = useShowsAll() && home;
-  const every = useMainNetworks();
+  const every = useAllNetworks();
   const watched = useWatchOnly(current && !wallet ? [current] : [], showsAll ? every : [network]);
   if (!current) return null;
   // The general wallet is "Wallet N", the smart one "Smart wallet N" (or the name it was given).

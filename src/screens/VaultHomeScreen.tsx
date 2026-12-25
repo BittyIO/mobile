@@ -1,6 +1,7 @@
 import {useAssetShown, useService} from '@/core/services-store';
 import {isTronNetwork, NATIVE, NETWORK_FEATURES, type Network} from '@/core/chain';
 import {ReceiveDialog} from '@/components/ReceiveDialog';
+import {TestCoinsCard} from '@/components/TestCoinsCard';
 import {acrossServes} from '@/vault/bridge';
 import {FIT} from '@/core/text-scale';
 import {useTransparentHeaderInset} from '@/components/header-inset';
@@ -32,7 +33,7 @@ import {useAllHoldings} from '@/vault/all-holdings';
 import {holdingRows, type HoldingData} from '@/vault/holding-rows';
 import {AssetNetworksSheet} from '@/components/AssetNetworksSheet';
 import {Leg, PositionLeg} from '@/components/AssetLeg';
-import {actOn, useMainNetworks, useShowsAll} from '@/core/network-view';
+import {actOn, useAllNetworks, useShowsAll} from '@/core/network-view';
 import {useWatching, useWatchingOn} from '@/vault/watch-only';
 import {mergeAssets, mergeLegs} from '@/core/all-networks';
 import {warmChart} from '@/components/PriceChart';
@@ -417,7 +418,7 @@ export function VaultHomeScreen() {
   // Only watched on the network in front: nothing to send from it there.
   const watching = useWatching(network);
   // Labelled "Watch only" above: what it holds is all there is to show, none of this phone's own lists.
-  const everyNetwork = useMainNetworks();
+  const everyNetwork = useAllNetworks();
   const watched = useWatchingOn(useShowsAll() ? everyNetwork : [network], network);
   // Every network at once (the header's choice): the total and every list are of all of them, while the
   // actions stay with the network in front.
@@ -473,7 +474,8 @@ export function VaultHomeScreen() {
   const guardCount = guards?.waiting ?? pendingCount;
   // A multisig vault: requests waiting on this phone's signature, counted on Transactions.
   const activeRef = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex));
-  const toSign = useMultisigToSign(activeRef, network, badgeNonce);
+  // On every network on show, as the page it opens lists them (no multisig on Tron).
+  const toSign = useMultisigToSign(activeRef, (showsAll ? everyNetwork : [network]).filter((n) => !isTronNetwork(n)), badgeNonce);
   useFocusEffect(
     useCallback(() => {
       if (bal.vault) getPendingChanges(bal.vault, network).then((p) => setPendingCount(p.length));
@@ -754,7 +756,7 @@ export function VaultHomeScreen() {
    * that has it behind it, so tapping one asks where to trade it. Its price and market figures are the
    * network in front's, or for an asset not there, those of the first network that has it.
    */
-  const mainNetworks = useMainNetworks().join(',');
+  const mainNetworks = useAllNetworks().join(',');
   const catalogVersion = useCatalogVersion();
   const anyRows = useMemo<(Row & {network: Network; parts: Row[]})[]>(() => {
     if (!showsAll) return [];
@@ -1318,6 +1320,11 @@ export function VaultHomeScreen() {
           </Pressable>
         </Pressable>
       ) : null}
+      {walletOn || watching
+        ? null
+        : showsAll
+          ? all.accounts.filter((a) => a.isVault).map((a) => <TestCoinsCard key={a.network} network={a.network} vault={a.address} onGot={all.refresh} />)
+          : bal.vault && <TestCoinsCard network={network} vault={bal.vault} onGot={bal.refresh} />}
       {showFeeTip ? (
         <View style={styles.feeTip} accessibilityRole="summary">
           <View style={styles.feeTipIcon}>

@@ -3,7 +3,7 @@ import {ScrollView, StyleSheet} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
-import {NETWORKS, networkLabel, useNetwork, useNetworks} from '@/core/network-store';
+import {kindOf, NETWORKS, networkLabel, useNetwork, useNetworks} from '@/core/network-store';
 import {NetworkIcon} from '@/components/NetworkSwitcher';
 import {SettingsGroup, SettingsRow} from '@/components/SettingsRow';
 import {useT} from '@/i18n';
@@ -12,8 +12,8 @@ import type {Network} from '@/core/chain';
 
 /**
  * Settings › Network: this phone's view of the chains, the same for every vault and needing no
- * signature. First which networks the picker lists — all of them by default except the testnets,
- * which stay out of the way until turned on; then the way to the RPC nodes it reads each one from.
+ * signature. First which networks the picker lists, mainnets and testnets apart: all of them by default
+ * except the testnets, which stay out of the way until turned on; then the way to the RPC nodes it reads each one from.
  */
 export function NetworkSettingsScreen() {
   const {t} = useT();
@@ -23,14 +23,14 @@ export function NetworkSettingsScreen() {
   const setShown = useNetwork((s) => s.setShown);
   // What the picker lists, by the store's own rule (unset = on, except a testnet): each switch shows it.
   const listed = new Set<string>(useNetworks());
-  const rows = NETWORKS;
   // The chain in front stays listed: turning it off would leave the picker without it.
   const inFront = (n: Network) => n === network;
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.body} contentInsetAdjustmentBehavior="automatic">
-      <SettingsGroup label={t('mobile.settings.show_networks')}>
-        {rows.map((n, i) => (
+      {(['mainnets', 'testnets'] as const).map((kind) => (
+        <SettingsGroup key={kind} label={t(`mobile.settings.${kind}`)}>
+        {NETWORKS.filter((n) => kindOf(n) === kind).map((n, i, rows) => (
           <SettingsRow
             key={n}
             icon="network"
@@ -42,6 +42,7 @@ export function NetworkSettingsScreen() {
           />
         ))}
       </SettingsGroup>
+      ))}
 
       <SettingsGroup>
         <SettingsRow icon="network" title={t('mobile.rpc.title')} onPress={() => nav.navigate('RpcNodes')} last />

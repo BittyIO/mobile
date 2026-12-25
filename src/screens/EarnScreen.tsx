@@ -11,7 +11,7 @@ import {Amount} from '@/components/Amount';
 import {ProtocolChip} from '@/components/ProtocolIcon';
 import {networkLabel, useNetwork} from '@/core/network-store';
 import {NetworkIcon} from '@/components/NetworkSwitcher';
-import {actOn, useMainNetworks, useShowsAll} from '@/core/network-view';
+import {actOn, useAllNetworks, useShowsAll} from '@/core/network-view';
 import {earnAllRows, earnAssets, type EarnAllRow, type EarnAsset} from '@/core/earn-all';
 import {assetId} from '@/core/favorites-store';
 import {routeApy, useAllApy} from '@/vault/all-apy';
@@ -352,7 +352,7 @@ function AllNetworksEarn() {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const networks = useMainNetworks();
+  const networks = useAllNetworks();
   const all = useAllHoldings(true);
   const catalogs = useCatalogVersion();
   const list = networks.join(',');

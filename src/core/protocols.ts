@@ -69,6 +69,10 @@ const PROTOCOLS: Record<Network, Record<string, ProtocolInfo>> = {
   // deployments of the real protocols, because Sepolia's public Aave is capped, its Lido queue is
   // paused, and it has no Sky. The older Aave and Lido builds still point at those public ones.
   sepolia: {
+    // On our own CoW Swap (2026-12-25): the same address on both testnets.
+    '0x3cc4c5d9cbc0ed00180a23d32243018218fffc5a': {name: 'CoW Swap', category: 'intent'},
+    // Sky for Bitty's own test coins (2026-12-25).
+    '0x4e1ee03b8e505203d7c7e9009c4f4cb8fc92e217': {name: 'Sky', category: 'staking'},
     // 1.3.0 builds (2026-12-02): premium vaults pay the premium yield fee.
     '0x97d2181b49231ceb627d0bb732d1a1710c819e58': {name: 'Aave V3', category: 'lending'},
     '0x4fbb20c9e7a2ea514c215e504d261dcd2ef1c123': {name: 'Lido', category: 'staking'},
@@ -87,9 +91,14 @@ const PROTOCOLS: Record<Network, Record<string, ProtocolInfo>> = {
     '0x64aa64082e12b3023520320e0322832e14d97094': {name: 'CoW Swap', category: 'intent'},
     '0x236b4b260bd29dca1df29360fa09c084e37fb100': {name: 'CoW Swap', category: 'intent'},
   },
-  // Only the Across bridge adapter is registered on the Base Sepolia guard, and a bridge is not an
-  // Earn or Trade protocol: vault/bridge reads it off the guard by its category (5).
-  'base-sepolia': {},
+  // A bridge is not an Earn or Trade protocol: vault/bridge reads it off the guard by its category (5).
+  'base-sepolia': {
+    '0xae107e1925070a4fc8c4d313bc91dcc711ccc876': {name: 'Sky', category: 'staking'},
+    // A stand-in: Base itself has no Lido (contracts testnet-protocols/lido-base).
+    '0x299ce2625caa057ba344c4ec6191742ed0f77ec5': {name: 'Lido', category: 'staking'},
+    '0x5180a4178785f56c860d96d6ef45a791ef981592': {name: 'Aave V3', category: 'lending'},
+    '0x3cc4c5d9cbc0ed00180a23d32243018218fffc5a': {name: 'CoW Swap', category: 'intent'},
+  },
   // Registered on the mainnet guard 2026-11-22 (protocol-store deployments/tron-mainnet.json):
   // TRON Stake TJWkVM2NkoQcZWWKSpeWGqhmZedyrYRDWc, SunSwap TRQyZqQyutRnUkuHdsVM5NtS446EqBcPsu.
   tron: {

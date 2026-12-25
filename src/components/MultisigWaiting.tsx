@@ -1,21 +1,28 @@
-import React, {useCallback, useEffect, useState} from 'react';
-import {ActivityIndicator, Alert, Pressable, StyleSheet, Text, View} from 'react-native';
+import React, {useEffect, useState} from 'react';
+import {ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Text, View} from 'react-native';
 import {useIsFocused, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {decodeFunctionData, formatUnits, parseAbi, type Address, type Hex} from 'viem';
 import type {RootStackParamList} from '@/App';
+import {NetworkIcon} from '@/components/NetworkSwitcher';
 import {showTx} from '@/components/Toast';
 import type {VaultRef} from '@/core/vault-store';
 import {publicClientFor, type Network} from '@/core/chain';
 import {FORWARDER_ABI} from '@/core/abi';
+import {networkLabel} from '@/core/network-store';
+import {actOn, useNamesNetwork} from '@/core/network-view';
 import {assetMeta} from '@/core/assets';
 import {displaySymbol, fmtNum, shortAddress} from '@/core/format';
-import {cosign, listSafeMessages, refuseSafeMessage, type SafeMessageStatus} from '@/vault/safe';
+import {cosign, fetchSafe, listSafeMessages, listSafeWaiting, refuseSafeMessage, type SafeMessageStatus} from '@/vault/safe';
 import {finishSafeMessage} from '@/vault/safe-finish';
 import {ownerVaultAddress} from '@/vault/read';
 import {MMKV} from 'react-native-mmkv';
-import {describeOwnerChange} from '@/vault/safe-owners';
+import {create} from 'zustand';
+import {describeOwnerChange, ownersOnPhone} from '@/vault/safe-owners';
+import {pickOwner} from '@/vault/owner-pick';
 import {describeActions} from '@/vault/tx-actions';
+import {usePending} from '@/vault/pending';
+import {needsThisPhone, readWaiting} from '@/vault/waiting';
 import {safeDeviceKey} from '@/wallet/store';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
@@ -134,7 +141,7 @@ function describe(network: Network, s: SafeMessageStatus, t: T): string[] {
 async function liveness(network: Network, s: SafeMessageStatus): Promise<'live' | 'stale' | 'expired'> {
   if (s.expiresAt !== null && s.expiresAt <= Date.now() / 1000) return 'expired';
   // Finished on this phone: gone at once, before the chain (or CoW) shows it.
-  if (finished.getBoolean(s.messageHash.toLowerCase())) return 'stale';
+  if (isFinished(s)) return 'stale';
   // An activation is done once the vault exists.
   if (s.primaryType === 'Activation') {
     try {
@@ -161,46 +168,124 @@ async function liveness(network: Network, s: SafeMessageStatus): Promise<'live' 
 
 /** Requests this phone finished, by message hash: hidden from the list and the badge from then on. */
 const finished = new MMKV({id: 'bitty.multisig-finished'});
+const isFinished = (s: SafeMessageStatus) => !!finished.getBoolean(s.messageHash.toLowerCase());
 
-type Row = SafeMessageStatus & {live: 'live' | 'stale' | 'expired'};
+/** A request, with the multisig's owners on its network: whom it can still wait for. */
+type Row = SafeMessageStatus & {owners: Address[]};
+
+/** Fails where the owners cannot be read: whether it waits on this phone is then not known. */
+async function withOwners(network: Network, safe: Address, rows: SafeMessageStatus[]): Promise<Row[]> {
+  if (!rows.length) return [];
+  const {owners} = await fetchSafe(network, safe);
+  return rows.map((r) => ({...r, owners}));
+}
+
+type WaitingRow = Row & {network: Network};
 
 /** The requests that can still run: spent and expired ones are left out, since nothing can be done with them. */
 async function liveRequests(network: Network, safe: Address): Promise<Row[]> {
   // A request its owners refused is cancelled (the API leaves it out too, from when it has refusals).
   const msgs = (await listSafeMessages(network, safe)).filter((m) => !m.refused);
-  const all = await Promise.all(msgs.map(async (m) => ({...m, live: await liveness(network, m)})));
-  return all.filter((r) => r.live === 'live');
+  const live = await Promise.all(msgs.map((m) => liveness(network, m)));
+  return withOwners(network, safe, msgs.filter((_, i) => live[i] === 'live'));
 }
 
-/** Whether this phone's key has signed the request already. */
-const signedHere = (vault: VaultRef, s: SafeMessageStatus) => !!vault.signer && s.signers.some((x) => x.toLowerCase() === vault.signer!.toLowerCase());
+/** Whether one of this phone's keys is among `who`: those that signed the request, or refused it. */
+const anyHere = (here: Address[], who: Address[] = []) => here.some((a) => who.some((x) => x.toLowerCase() === a.toLowerCase()));
+
+/** How many waited on this phone when last read, by multisig and network: the badge is there as soon as the app is. */
+const counted = new MMKV({id: 'bitty.multisig-waiting'});
+const keyOf = (safe: Address, network: Network) => `${safe.toLowerCase()}:${network}`;
+
+/** What waits, by multisig and network, as last read: the badge and the list are both of this. */
+const useWaitingStore = create<{rows: Record<string, Row[]>}>(() => ({rows: {}}));
+const onThisPhone = (rows: Row[]) => rows.filter((r) => needsThisPhone(r, ownersOnPhone(r.owners))).length;
+const setWaiting = (key: string, rows: Row[]) => {
+  counted.set(key, onThisPhone(rows));
+  useWaitingStore.setState((s) => ({rows: {...s.rows, [key]: rows}}));
+};
+/** The newest read of each: an older one still out must not put back what has gone since. */
+const newest = new Map<string, number>();
+let reads = 0;
+
+/** One request for them all; a network whose owners cannot be read is left out, to be asked alone. */
+async function askAll(safe: Address, networks: Network[]) {
+  const answer = await listSafeWaiting(networks, safe);
+  if (!answer) return null;
+  const got = await Promise.all(
+    answer.networks.map(({network, messages}) => withOwners(network, safe, messages).then((rows) => ({network, messages: rows}), () => null)),
+  );
+  return {networks: got.filter((x) => x !== null)};
+}
+
+/** Read what waits for `safe` on `networks`; the ones that could not be read, which keep what they had. */
+function refreshWaiting(safe: Address, networks: Network[]) {
+  const read = ++reads;
+  networks.forEach((n) => newest.set(keyOf(safe, n), read));
+  return readWaiting<Row>(
+    networks,
+    {all: () => askAll(safe, networks), one: (network) => liveRequests(network, safe)},
+    (network, rows) => {
+      const key = keyOf(safe, network);
+      if (newest.get(key) === read) setWaiting(key, rows.filter((r) => !isFinished(r)));
+    },
+  );
+}
+
+/** Finished from this phone: off the badge and the list at once, before the chain (or CoW) shows it. */
+function markFinished(network: Network, s: Row) {
+  finished.set(s.messageHash.toLowerCase(), true);
+  const key = keyOf(s.safe, network);
+  setWaiting(key, (useWaitingStore.getState().rows[key] ?? []).filter((r) => r.messageHash !== s.messageHash));
+}
+
+const REFRESH_MS = 20_000;
 
 /**
- * How many of a multisig vault's requests are still waiting, for the badge on the Overview's
- * Transactions: every one its Waiting to sign list shows, so the badge and the list agree. Counting
- * only those waiting on this phone left a request this phone proposed — waiting on the other owners
- * — listed there with no badge here. Read again each time the page comes into view; 0 for a vault
- * that is not a multisig.
+ * Keeps what waits for `safe` read while the page is in view: on arriving, on coming back to the app,
+ * when a transaction sent from here settles, and every so often — another owner signs, finishes or
+ * refuses on a phone of their own, and nothing tells this one.
  */
-export function useMultisigToSign(vault: VaultRef | undefined, network: Network, nonce = 0): number {
-  const [n, setN] = useState(0);
+function useWaitingRefresh(safe: Address | undefined, networks: Network[], nonce: number): {network: Network; error: string}[] {
+  const [failed, setFailed] = useState<{network: Network; error: string}[]>([]);
   const focused = useIsFocused();
-  const safe = vault?.safe;
+  const sending = usePending((s) => s.txs.filter((x) => x.status === 'pending').length);
+  const list = networks.join(',');
   useEffect(() => {
-    if (!safe || !vault || !focused) {
-      if (!safe) setN(0);
-      return;
-    }
+    if (!safe || !focused) return;
     let live = true;
-    liveRequests(network, safe)
-      .then((rows) => live && setN(rows.length))
-      .catch(() => {});
+    const read = () => {
+      if (AppState.currentState === 'active') void refreshWaiting(safe, networks).then((f) => live && setFailed(f));
+    };
+    read();
+    const timer = setInterval(read, REFRESH_MS);
+    const sub = AppState.addEventListener('change', read);
     return () => {
       live = false;
+      clearInterval(timer);
+      sub.remove();
     };
+    // `list` is what `networks` is, made anew on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [safe, vault?.signer, network, focused, nonce]);
-  return n;
+  }, [safe, list, focused, sending, nonce]);
+  return failed;
+}
+
+/**
+ * How many of a multisig vault's requests wait on this phone, on `networks` (those the Overview shows),
+ * for the badge on its Transactions: to sign, or signed by enough owners and to be sent. One signed here
+ * and waiting on another owner is in the Waiting to sign list, where it can be refused, but is no badge:
+ * there is nothing to do about it. 0 for a vault that is not a multisig.
+ */
+export function useMultisigToSign(vault: VaultRef | undefined, networks: Network[], nonce = 0): number {
+  const safe = vault?.safe;
+  useWaitingRefresh(safe, networks, nonce);
+  const rows = useWaitingStore((s) => s.rows);
+  if (!safe) return 0;
+  return networks.reduce((n, network) => {
+    const key = keyOf(safe, network);
+    return n + ((rows[key] && onThisPhone(rows[key])) ?? counted.getNumber(key) ?? 0);
+  }, 0);
 }
 
 /**
@@ -211,40 +296,39 @@ export function useMultisigToSign(vault: VaultRef | undefined, network: Network,
  * Finish, and the relay, activation or order goes out as it would for a single signer. A change to
  * the multisig's own owners is signed on its Owners and threshold page, which this row opens.
  * Requests that can no longer run (spent or expired) are left out: nothing can be done with them.
+ * Those of every network on show are here, each signed and sent on its own.
  */
-export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; network: Network; reload: number}) {
+export function MultisigWaiting({vault, networks, reload}: {vault: VaultRef; networks: Network[]; reload: number}) {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const safe = vault.safe!;
-  const [rows, setRows] = useState<Row[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const failed = useWaitingRefresh(safe, networks, reload);
+  const known = useWaitingStore((s) => s.rows);
+  const read = networks.filter((n) => known[keyOf(safe, n)]);
+  const rows: WaitingRow[] = read.flatMap((network) => known[keyOf(safe, network)].map((r) => ({...r, network})));
+  // Those in hand are shown while the rest are read; "nothing waiting" is only said of them all.
+  const loading = read.length + failed.filter((f) => !read.includes(f.network)).length < networks.length;
+  const error =
+    failed.length === 0
+      ? null
+      : networks.length === 1
+        ? failed[0].error
+        : t('mobile.home.activity_incomplete', {networks: failed.map((f) => networkLabel(f.network, t)).join(', ')});
   const [busy, setBusy] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const rows = await liveRequests(network, safe);
-      setRows(rows);
-      setError(null);
-    } catch (e) {
-      setError(String((e as Error)?.message ?? e));
-      setRows([]);
-    }
-  }, [safe, network]);
-
-  useEffect(() => {
-    load();
-  }, [load, reload]);
+  const load = () => refreshWaiting(safe, networks);
 
   const title = (s: SafeMessageStatus) =>
     s.primaryType === 'SafeTx' ? t('mobile.safemode.owners_row') : t(`mobile.safe.kind_${s.primaryType === 'VaultOrder' ? 'Order' : s.primaryType}`);
 
-  const sign = async (s: Row) => {
+  const sign = async (s: WaitingRow) => {
+    const {network} = s;
     setBusy(s.messageHash);
     const tx = showTx(`${t('mobile.safe.signing')}: ${title(s)}`, network, {broadcast: false});
     try {
-      const device = await safeDeviceKey(vault);
+      const device = await safeDeviceKey(vault, s.owners, s.signers);
       if (!device) return tx.done();
       await cosign({network, device, status: s});
       tx.success();
@@ -264,7 +348,8 @@ export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; netw
    * longer reach the threshold — at once in a 2-of-2 — it is cancelled for every owner. Asked first:
    * in a multisig where one refusal cancels, there is no taking it back but proposing it again.
    */
-  const refuse = (s: Row) => {
+  const refuse = (s: WaitingRow) => {
+    const {network} = s;
     Alert.alert(t('mobile.safe.refuse_title'), t('mobile.safe.refuse_body'), [
       {text: t('common.cancel'), style: 'cancel'},
       {
@@ -274,7 +359,7 @@ export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; netw
           setBusy(s.messageHash);
           const tx = showTx(`${t('mobile.safe.refusing')}: ${title(s)}`, network, {broadcast: false});
           try {
-            const device = await safeDeviceKey(vault);
+            const device = await safeDeviceKey(vault, s.owners, s.refusers);
             if (!device) return tx.done();
             await refuseSafeMessage({network, device, status: s});
             tx.success();
@@ -289,13 +374,14 @@ export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; netw
     ]);
   };
 
-  const finish = async (s: Row) => {
+  const finish = async (s: WaitingRow) => {
+    const {network} = s;
     setBusy(s.messageHash);
     const onChain = s.primaryType === 'ForwardRequest' || s.primaryType === 'Activation';
     const tx = showTx(`${t('mobile.safe.finishing')}: ${title(s)}`, network, {broadcast: onChain});
     try {
       const out = await finishSafeMessage(network, s);
-      finished.set(s.messageHash.toLowerCase(), true);
+      markFinished(network, s);
       tx.success(out.kind === 'tx' ? out.hash : undefined);
       await load();
     } catch (e) {
@@ -308,27 +394,40 @@ export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; netw
   return (
     <View style={styles.wrap}>
       {error ? <Text style={styles.error}>{error}</Text> : null}
-      {rows === null ? (
-        <ActivityIndicator color={c.accent} />
-      ) : rows.length === 0 ? (
-        <Text style={styles.empty}>{t('mobile.safe.none')}</Text>
+      {rows.length === 0 ? (
+        loading ? (
+          <ActivityIndicator color={c.accent} />
+        ) : error ? null : (
+          <Text style={styles.empty}>{t('mobile.safe.none')}</Text>
+        )
       ) : (
         rows.map((s) => {
-          const mine = signedHere(vault, s);
-          const refusedHere = !!vault.signer && (s.refusers ?? []).some((x) => x.toLowerCase() === vault.signer!.toLowerCase());
+          const {network} = s;
+          const here = ownersOnPhone(s.owners);
+          const mine = anyHere(here, s.signers);
+          // Another owner's key may be here as well, still to sign.
+          const canSign = !!pickOwner(here, vault.signer, s.signers);
+          const refusedHere = anyHere(here, s.refusers);
           const working = busy === s.messageHash;
-          const owners = s.primaryType === 'SafeTx';
-          const action = owners
-            ? {label: t('mobile.safe.open'), run: () => nav.navigate('ManageMultisig', {safe})}
+          const ownerChange = s.primaryType === 'SafeTx';
+          const action = ownerChange
+            ? {label: t('mobile.safe.open'), run: () => {
+                // Its page is of the network in front.
+                actOn(network);
+                nav.navigate('ManageMultisig', {safe});
+              }}
             : s.ready
               ? {label: t('mobile.safe.finish'), run: () => finish(s)}
-              : !mine
+              : canSign
                 ? {label: t('mobile.safe.sign'), run: () => sign(s)}
                 : null;
           return (
-            <View key={s.messageHash} style={styles.card}>
+            <View key={`${network}:${s.messageHash}`} style={styles.card}>
               <View style={styles.rowText}>
-                <Text style={styles.rowTitle}>{title(s)}</Text>
+                <View style={styles.titleLine}>
+                  <NetworkMark network={network} />
+                  <Text style={styles.rowTitle}>{title(s)}</Text>
+                </View>
                 {describe(network, s, t).map((line, j) => (
                   <Text key={j} style={styles.rowDetail}>
                     {line}
@@ -339,7 +438,7 @@ export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; netw
                   {mine ? ` · ${t('mobile.safe.you_signed')}` : ''}
                   {s.expiresAt ? ` · ${t('mobile.safe.expires', {when: new Date(s.expiresAt * 1000).toLocaleString()})}` : ''}
                 </Text>
-                {!s.ready && mine ? <Text style={styles.rowMeta}>{t('mobile.safe.waiting')}</Text> : null}
+                {!s.ready && mine && !canSign ? <Text style={styles.rowMeta}>{t('mobile.safe.waiting')}</Text> : null}
                 {s.refusers?.length ? (
                   <Text style={styles.rowMeta}>
                     {t('mobile.safe.refused_count', {n: s.refusers.length})}
@@ -354,7 +453,7 @@ export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; netw
                   </Pressable>
                 ) : null}
                 {/* Owner changes are refused on their own page, as they are signed there. */}
-                {!owners && !refusedHere ? (
+                {!ownerChange && !refusedHere ? (
                   <Pressable style={({pressed}) => [styles.action, pressed && styles.pressed]} onPress={() => refuse(s)} disabled={busy !== null}>
                     <Text style={styles.refuseText}>{t('mobile.safe.refuse')}</Text>
                   </Pressable>
@@ -368,6 +467,11 @@ export function MultisigWaiting({vault, network, reload}: {vault: VaultRef; netw
   );
 }
 
+/** Which network a request is on, where more than one is on show. */
+function NetworkMark({network}: {network: Network}) {
+  return useNamesNetwork(network) ? <NetworkIcon network={network} size={16} /> : null;
+}
+
 const makeStyles = (c: Colors) =>
   StyleSheet.create({
     wrap: {gap: 16},
@@ -375,7 +479,8 @@ const makeStyles = (c: Colors) =>
     error: {color: c.danger, fontSize: 13, lineHeight: 18},
     card: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.card, borderRadius: 20, padding: 18},
     rowText: {flex: 1, gap: 3},
-    rowTitle: {color: c.text, fontSize: 15, fontWeight: '600'},
+    titleLine: {flexDirection: 'row', alignItems: 'center', gap: 6},
+    rowTitle: {flexShrink: 1, color: c.text, fontSize: 15, fontWeight: '600'},
     rowDetail: {color: c.text, fontSize: 13, lineHeight: 18},
     rowMeta: {color: c.subtext, fontSize: 12, lineHeight: 16},
     action: {minWidth: 72, minHeight: 36, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 18, backgroundColor: c.buttonSecondary},

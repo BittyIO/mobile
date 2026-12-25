@@ -3,11 +3,11 @@ import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import Svg, {Circle, Path} from 'react-native-svg';
 import {useNavigation} from '@react-navigation/native';
 import {PickerList} from '@/components/AssetPicker';
-import {AllNetworksIcon, NetworkIcon} from '@/components/NetworkSwitcher';
+import {ALL_LABEL, AllNetworksIcon, NetworkIcon} from '@/components/NetworkSwitcher';
 import type {PieMode} from '@/components/PortfolioPie';
 import {Sheet} from '@/components/Sheet';
 import {MoreIcon} from '@/components/TradeMenu';
-import {networkLabel} from '@/core/network-store';
+import {kindOf, networkLabel} from '@/core/network-store';
 import {useChoiceNetworks, useDistribution, type Choice} from '@/vault/distribution-store';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
@@ -30,7 +30,7 @@ function StyleIcon({mode, color}: {mode: PieMode; color: string}) {
 
 /**
  * Distribution's and Positions' header top right: one ⋯, opening a sheet with what the page is
- * shown as (Distribution only — chart or list) and which network it is of, All networks first. Both
+ * shown as (Distribution only — chart or list) and which network it is of, All networks and All testnets before their own. Both
  * pages share the network choice (see {useDistribution}), so Positions follows what Distribution
  * was on, and the other way back. A choice applies at once and closes the sheet.
  *
@@ -83,10 +83,14 @@ export function DistributionMenu({title, mode, onMode}: {title: string; mode?: P
         ) : null}
         <Text style={styles.group}>{t('mobile.settings.network')}</Text>
         <PickerList
-          items={[
-            {key: 'all', label: t('mobile.trade.all_networks'), icon: <AllNetworksIcon size={30} />},
-            ...networks.map((n) => ({key: n, label: networkLabel(n, t), icon: <NetworkIcon network={n} size={30} />})),
-          ]}
+          items={(['mainnets', 'testnets'] as const).flatMap((kind) => {
+            const those = networks.filter((n) => kindOf(n) === kind);
+            if (!those.length) return [];
+            return [
+              {key: kind, label: t(ALL_LABEL[kind]), icon: <AllNetworksIcon size={30} kind={kind} />},
+              ...those.map((n) => ({key: n, label: networkLabel(n, t), icon: <NetworkIcon network={n} size={30} />})),
+            ];
+          })}
           selected={pick}
           onSelect={(k) => {
             setPick(k as Choice);

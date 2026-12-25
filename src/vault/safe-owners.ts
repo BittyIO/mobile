@@ -269,6 +269,9 @@ async function unlockAll(keys: Address[]): Promise<LocalAccount[] | null> {
   return out;
 }
 
+/** One owner's key, behind Face ID. Null if cancelled. */
+export const unlockOwner = async (owner: Address): Promise<LocalAccount | null> => (await unlockAll([owner]))?.[0] ?? null;
+
 /** `payer` first when it is among `keys`: it signs, and it is the one that sends. */
 const payerFirst = (keys: Address[], payer?: Address) =>
   payer ? [...keys.filter((a) => a.toLowerCase() === payer.toLowerCase()), ...keys.filter((a) => a.toLowerCase() !== payer.toLowerCase())] : keys;

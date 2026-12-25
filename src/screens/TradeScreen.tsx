@@ -17,11 +17,12 @@ import {ammAdapters, intentAdapters, venueNames, isNamedProtocol} from '@/core/p
 import {fetchVaultVersions, currentServices, type VaultVersionsCatalog} from '@/vault/versions';
 import {assetId, isAssetsList, listHas, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
 import {useWatchDraft} from '@/core/watch-draft';
-import {useMainNetworks, useShowsAll} from '@/core/network-view';
+import {useAllNetworks, useShowsAll} from '@/core/network-view';
 import {useAllHoldings} from '@/vault/all-holdings';
 import {Amount} from '@/components/Amount';
 import {ConfirmButton} from '@/components/Button';
 import {useWatching} from '@/vault/watch-only';
+import {TestCoinsLink} from '@/components/TestCoinsCard';
 import {PercentSlider} from '@/components/PercentSlider';
 import {ClearBtn} from '@/components/ClearBtn';
 import {FundRow} from '@/components/FundRow';
@@ -182,6 +183,7 @@ const fmtFee = (n: number): string =>
  * otherwise decide. Elsewhere the catalog's first asset against its preferred stablecoin.
  */
 const DEFAULT_PAIR: Partial<Record<Network, readonly [base: string, quote: string]>> = {
+  sepolia: ['WETH', 'USDC'],
   tron: ['WTRX', 'USDT'],
   'tron-nile': ['WTRX', 'USDT'],
 };
@@ -461,7 +463,7 @@ export function TradeScreen() {
    */
   const showsAll = useShowsAll();
   const everywhere = isWatchlist && showsAll;
-  const mainNetworks = useMainNetworks().join(',');
+  const mainNetworks = useAllNetworks().join(',');
   const catalogVersion = useCatalogVersion();
   const listable = useMemo(() => {
     if (!everywhere) return assets;
@@ -3011,6 +3013,9 @@ export function TradeScreen() {
         <Text style={styles.overText}>
           {t('vault.exceeds_balance')} · <Amount v={fmtNum(Number(spendBal))} /> {displaySymbol(spendSym)}
         </Text>
+      ) : null}
+      {overBalance && !walletOn && !watching && ['USDC', 'USDT'].includes(displaySymbol(spendSym)) ? (
+        <TestCoinsLink network={network} vault={balances.vault} onGot={balances.refresh} />
       ) : null}
     </>
   );

@@ -6,7 +6,7 @@ import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {getAddress, isAddress} from 'viem';
 import type {RootStackParamList} from '@/App';
 import {publicClientFor} from '@/core/chain';
-import {useMainNetworks} from '@/core/network-view';
+import {useNetworks} from '@/core/network-store';
 import {useVaults} from '@/core/vault-store';
 import {AddressInput} from '@/components/AddressInput';
 import {Button} from '@/components/Button';
@@ -29,7 +29,7 @@ export function WatchWalletScreen() {
   const styles = useStyles(makeStyles);
   const c = useColors();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const networks = useMainNetworks();
+  const networks = useNetworks();
   const [draft, setDraft] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);

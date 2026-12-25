@@ -10,7 +10,7 @@ import {apiFetch, apiUrl, CHAIN_ID, type Network} from '@/core/chain';
 import {
   BALANCE_ERC20,
   cowFeeBps,
-  GPV2_SETTLEMENT,
+  cowSettlement,
   KIND_SELL,
   ORDER_TUPLE,
   TWAP_712_TYPES,
@@ -78,7 +78,7 @@ export async function placeTwap(o: {
 
   // ONE signature authorizes every part, bound to the vault. A Safe owner's may first have to be
   // completed by co-owners (vault/safe SafeSignaturePending).
-  const domain = {name: 'Gnosis Protocol', version: 'v2', chainId, verifyingContract: GPV2_SETTLEMENT} as const;
+  const domain = {name: 'Gnosis Protocol', version: 'v2', chainId, verifyingContract: cowSettlement(chainId)} as const;
   const managerSig = await o.account.signTypedData({domain, types: TWAP_712_TYPES, primaryType: 'TwapOrder', message: {vault: o.vault, ...twap}});
 
   return postTwapSchedule({network: o.network, vault: o.vault, twap, appData, signerSig: orderSignerSig(o.account, managerSig)});

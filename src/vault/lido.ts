@@ -25,6 +25,8 @@ const UNSTETH_ADDRESS: Partial<Record<Network, Address>> = {
   // Bitty's own Sepolia Lido, which the current Lido adapter stakes into. Its queue finalizes only
   // when an oracle report is sent (contracts sepolia-protocols/lido/run.sh report).
   sepolia: '0x53F86703Dc96EE8a07A6a0040f8C41d065c737B4',
+  // Our stand-in for Lido there: a request is ready after five minutes, by itself.
+  'base-sepolia': '0xf2dD56972BbEf78701CF12fF7eFF5Ed7C06823c8',
 };
 
 const ADAPTER_QUEUE_ABI = parseAbi(['function unstETH() view returns (address)']);

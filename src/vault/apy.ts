@@ -14,6 +14,7 @@ const AAVE_POOL_DATA_PROVIDER: Partial<Record<Network, Address>> = {
   mainnet: '0x0a16f2FCC0D44FaE41cc54e079281D84A363bECD',
   // Bitty's own Sepolia Aave, which the current Aave adapter supplies to.
   sepolia: '0xf5f40b9943ebd5281B23a0F873d06D9E030520be',
+  'base-sepolia': '0x5FABD49981353B273322fB5B15ba8da9F78eEd69',
   base: '0x0F43731EB8d45A581f4a36DD74F5f358bc90C73A',
   arbitrum: '0x243Aa95cAC2a25651eda86e80bEe66114413c43b',
   bsc: '0xc90Df74A7c16245c5F5C5870327Ceb38Fe5d5328',
@@ -23,6 +24,7 @@ const SKY_RATE_SOURCE: Partial<Record<Network, {address: Address; read: 'ssr' | 
   mainnet: {address: '0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD', read: 'ssr'},
   sepolia: {address: '0xc19ca96052981B8fE86e351D03775d1FDb6F3bAD', read: 'ssr'},
   base: {address: '0x65d946e533748A998B1f0E430803e39A6388f7a1', read: 'susdsData'},
+  'base-sepolia': {address: '0xdE451a1D92E265705A9DF1497EAAeC834428ec02', read: 'susdsData'},
   arbitrum: {address: '0xEE2816c1E1eed14d444552654Ed3027abC033A36', read: 'susdsData'},
 };
 
@@ -43,6 +45,8 @@ export type ProtocolApy = {
   protocolApy: Map<string, number>; // Sky/Lido: lowercased adapter address → APY (single rate)
 };
 
+/** Below any real rate. */
+export const NOT_LISTED = -1;
 export const EMPTY_APY: ProtocolApy = {assetApy: new Map(), protocolApy: new Map()};
 
 /** Read the live APY for the given Aave assets and Sky/Lido adapters. Best-effort — each source is optional. */
@@ -73,9 +77,9 @@ export async function fetchProtocolApy(o: {
           if (Number.isFinite(apy)) assetApy.set(a.toLowerCase(), apy);
         } else {
           // The batch answered but this reserve reverted: the asset is not listed on this Aave
-          // market (USDT on Base), so it earns nothing. Recorded as 0 rather than left unknown, so
-          // the Earn tab can hide it; a failure of the whole batch stays unknown (see catch).
-          assetApy.set(a.toLowerCase(), 0);
+          // market (USDT on Base), so it takes no deposit. Recorded as {@link NOT_LISTED} rather than left
+          // unknown, so the Earn tab can hide it, on a testnet too, where a real 0% is shown; a failure of the whole batch stays unknown (see catch).
+          assetApy.set(a.toLowerCase(), NOT_LISTED);
         }
       });
     } catch {

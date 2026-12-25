@@ -6,10 +6,21 @@
  * against the vault's live balance.
  */
 import {encodeAbiParameters, keccak256, parseAbi, stringToHex, type AbiParameter, type Address, type Hex} from 'viem';
-import {CHAIN_ID, publicClientFor, type Network} from '@/core/chain';
+import {API_BASE, CHAIN_ID, publicClientFor, type Network} from '@/core/chain';
 
-// GPv2Settlement — the EIP-712 verifying contract for CoW orders. Same address on every chain.
+/** GPv2Settlement, CoW Protocol's own: the same address on every chain it runs on. */
 export const GPV2_SETTLEMENT = '0x9008D19f58AAbD9eD0D60971565AA8510560ab41' as const;
+/** Ours on the testnets, where CoW's solvers do not trade our test coins: the same contract, filled by us. */
+const TEST_SETTLEMENT = '0x9aB123228916aafDd0425a630bCc6a91E445BD62' as const;
+const ownCow = (chainId: number) => chainId === CHAIN_ID.sepolia || chainId === CHAIN_ID['base-sepolia'];
+/** The EIP-712 verifying contract of a chain's orders. */
+export const cowSettlement = (chainId: number): Address => (ownCow(chainId) ? TEST_SETTLEMENT : GPV2_SETTLEMENT);
+/** What pulls an order's sell token. */
+export const cowVaultRelayer = (chainId: number): Address =>
+  ownCow(chainId) ? '0xd4A5Eb435b979503Cc0a62B123Bf5C4F26DAEA4B' : '0xC92E8bdf79f0507f65a392b0ab4667716BFE0110';
+/** Whether a transfer's other side is a settlement: on Sepolia older fills went through CoW's own. */
+export const isCowSettlement = (address?: string | null): boolean =>
+  [GPV2_SETTLEMENT, TEST_SETTLEMENT].some((a) => a.toLowerCase() === (address ?? '').toLowerCase());
 
 // GPv2Order enum values as their keccak256(string) constants (the bytes32 form the clone decodes).
 export const KIND_SELL = '0xf3b277728b3fee749481eb3e0b3b48980dbbab78658fc419025cb16eee346775' as const;
@@ -18,7 +29,8 @@ export const BALANCE_ERC20 = '0x5a28e9363bb942b639270062aa6bb295f434bcdfc42c9726
 
 const COW_API: Record<number, string> = {
   1: 'https://api.cow.fi/mainnet/api/v1',
-  11155111: 'https://api.cow.fi/sepolia/api/v1',
+  11155111: `${API_BASE}/api/testnet/cow/sepolia/api/v1`,
+  84532: `${API_BASE}/api/testnet/cow/base-sepolia/api/v1`,
   8453: 'https://api.cow.fi/base/api/v1',
   42161: 'https://api.cow.fi/arbitrum_one/api/v1',
   56: 'https://api.cow.fi/bnb/api/v1',

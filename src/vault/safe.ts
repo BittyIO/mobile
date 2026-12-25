@@ -16,7 +16,8 @@
 import {markSoft} from '@/core/soft-errors';
 import {hashTypedData, type Address, type Hex, type LocalAccount, type TypedDataDefinition} from 'viem';
 import type {Signer} from '@/wallet/signer';
-import {apiUrl, CHAIN_ID, type Network} from '@/core/chain';
+import {API_BASE, apiFetch, apiUrl, CHAIN_ID, type Network} from '@/core/chain';
+import type {WaitingAnswer} from './waiting';
 import {translate} from '@/i18n';
 import {useLanguage} from '@/core/language-store';
 
@@ -94,6 +95,13 @@ export async function fetchSafe(network: Network, safe: Address): Promise<SafeIn
 /** What is waiting to be signed for `safe`, newest first. */
 export async function listSafeMessages(network: Network, safe: Address): Promise<SafeMessageStatus[]> {
   return (await api<{messages: SafeMessageStatus[]}>(network, 'GET', `/api/ethereum/safe/${safe}/messages`)).messages;
+}
+
+/** The same on several networks in one request, what has already run left out; null from a server without it. */
+export async function listSafeWaiting(networks: Network[], safe: Address): Promise<WaitingAnswer<SafeMessageStatus> | null> {
+  const res = await apiFetch(`${API_BASE}/api/ethereum/safe/${safe}/waiting?networks=${networks.join(',')}`, undefined, 12_000);
+  const json = res.ok ? ((await res.json().catch(() => null)) as ({ok?: boolean} & WaitingAnswer<SafeMessageStatus>) | null) : null;
+  return json?.ok ? json : null;
 }
 
 export async function getSafeMessage(network: Network, hash: Hex): Promise<SafeMessageStatus> {

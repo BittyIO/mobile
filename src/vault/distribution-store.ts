@@ -2,11 +2,13 @@ import {useEffect, useMemo} from 'react';
 import {create} from 'zustand';
 import type {Network} from '@/core/chain';
 import {readAddressOn} from '@/core/account-mode';
-import {TESTNETS, useNetwork, useNetworks} from '@/core/network-store';
+import {kindOf, useNetwork, useNetworks, type NetworkKind} from '@/core/network-store';
 import type {PieSlice} from '@/components/PortfolioPie';
 import {mergeHoldings, readNetworkHoldings, type Holdings} from './network-holdings';
 
-export type Choice = 'all' | Network;
+/** Every mainnet, every testnet, or one network. */
+export type Choice = NetworkKind | Network;
+export const isAll = (c: Choice): c is NetworkKind => c === 'mainnets' || c === 'testnets';
 /** A network's holdings: read, being read, or a read that failed. */
 export type Slot = Holdings | 'loading' | 'error';
 /** One network's share of what Positions shows: the address it was read at, and what it holds. */
@@ -40,9 +42,9 @@ export function openDistribution(network: Network, vault: string | null, held: P
   useDistribution.setState({pick: network, frontVault: vault, slots: {[network]: {held, total}}});
 }
 
-/** Start them on every network, holding what the Overview has read; the rest is read by the page. */
+/** Start them on every network of the kind in front, holding what the Overview has read; the rest is read by the page. */
 export function openAllDistribution(vault: string | null, slots: State['slots']) {
-  useDistribution.setState({pick: 'all', frontVault: vault, slots});
+  useDistribution.setState({pick: kindOf(useNetwork.getState().network), frontVault: vault, slots});
 }
 
 /** The networks on offer: the one in front first, then the rest in the picker's order. */
@@ -61,15 +63,16 @@ const done = (s: Slot | undefined): Holdings | null => (s && s !== 'loading' && 
  */
 export function useDistributionData() {
   const choices = useChoiceNetworks();
-  // A testnet's coins are worth nothing: looked at alone, never part of All networks.
-  const networks = useMemo(() => choices.filter((n) => !TESTNETS.has(n)), [choices]);
   const pick = useDistribution((s) => s.pick);
+  // A testnet's coins are worth nothing: never added to a mainnet's.
+  const kind = isAll(pick) ? pick : kindOf(pick);
+  const networks = useMemo(() => choices.filter((n) => kindOf(n) === kind), [choices, kind]);
   const slots = useDistribution((s) => s.slots);
   const frontVault = useDistribution((s) => s.frontVault);
   const current = useNetwork((s) => s.network);
 
   useEffect(() => {
-    const wanted = pick === 'all' ? networks : [pick];
+    const wanted = isAll(pick) ? networks : [pick];
     const have = useDistribution.getState().slots;
     const todo = wanted.filter((n) => have[n] === undefined);
     if (!todo.length) return;
@@ -86,12 +89,12 @@ export function useDistributionData() {
     }
   }, [pick, networks]);
 
-  const wanted = pick === 'all' ? networks : [pick];
+  const wanted = isAll(pick) ? networks : [pick];
   const loadingAny = wanted.some((n) => slots[n] === undefined || slots[n] === 'loading');
   // All: whatever has answered, summed, filling in as each network lands. Memoised, so the ring is
   // not laid out again on every render.
   const holdings: Holdings | null = useMemo(
-    () => (pick === 'all' ? mergeHoldings(networks.map((n) => done(slots[n])).filter((h): h is Holdings => !!h)) : done(slots[pick])),
+    () => (isAll(pick) ? mergeHoldings(networks.map((n) => done(slots[n])).filter((h): h is Holdings => !!h)) : done(slots[pick])),
     [pick, networks, slots],
   );
 
@@ -99,7 +102,7 @@ export function useDistributionData() {
    * What Positions shows: the chosen network's holdings, or every network's that holds something,
    * each with the address it was read at — the network in front's as the Overview passed it.
    */
-  const parts: Part[] = (pick === 'all' ? (loadingAny ? [] : networks) : [pick]).flatMap((n) => {
+  const parts: Part[] = (isAll(pick) ? (loadingAny ? [] : networks) : [pick]).flatMap((n) => {
     const h = done(slots[n]);
     if (!h || h.held.length === 0) return [];
     return [{network: n, vault: n === current ? frontVault : readAddressOn(n), held: h.held}];

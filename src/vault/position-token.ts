@@ -42,9 +42,14 @@ const ATOKEN: Partial<Record<Network, Record<string, Address>>> = {
   },
   // Bitty's own Sepolia Aave, which the current Aave adapter supplies to.
   sepolia: {
-    USDT: '0x94E799b981Ecd62068d7847F72CCeb9CEd3D9F3b',
-    USDC: '0xCD9E708F19E5f1253B6DF9cb50dc101Ba9C687C8',
+    USDT: '0x4B0BaCc12E5a23a447D5223e88097674207ebBB1',
+    USDC: '0x92E18Ba0735c196B75f934993aC00C5c6E381Fc8',
     WETH: '0xdD1b1caEcBA027d05a530C927693EDF5673C2D64',
+  },
+  'base-sepolia': {
+    USDT: '0x78B390e56E4135957Ff6d01C6d62cCf8F1c48f77',
+    USDC: '0x539891eA2A602E453BCc726299ed7749C3575B9c',
+    WETH: '0xEF7E8d8Bd0C4aC0F33e7F7ECE4f29ba403E85FA0',
   },
 };
 

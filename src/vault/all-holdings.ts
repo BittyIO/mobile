@@ -10,7 +10,7 @@ import {ASSETS} from '@/core/assets';
 import {API_BASE, apiFetch, NATIVE, publicClientFor, type Network} from '@/core/chain';
 import {servedAged, servedAmounts, type ServedNetwork} from '@/core/served-holdings';
 import {useNetwork} from '@/core/network-store';
-import {useMainNetworks} from '@/core/network-view';
+import {useAllNetworks} from '@/core/network-view';
 import {getPref, setPref} from '@/core/prefs';
 import {fetchPrices, type PriceMap} from '@/core/prices';
 import {useVaults} from '@/core/vault-store';
@@ -295,7 +295,7 @@ async function loadMany(accounts: Account[], fresh = false, again = true): Promi
 
 export type AllHoldings = {
   /** Every network counted, with the account's address there; one with no account of its own is left out. */
-  accounts: {network: Network; address: Address}[];
+  accounts: Account[];
   rows: (HoldingData & {network: Network})[];
   total: number;
   /** Every network has answered or has saved figures, or the slow ones were waited for long enough. */
@@ -310,7 +310,7 @@ export type AllHoldings = {
 };
 
 export function useAllHoldings(on: boolean): AllHoldings {
-  const networks = useMainNetworks();
+  const networks = useAllNetworks();
   const vaults = useVaults((s) => s.vaults);
   const front = useVaults((s) => s.activeIndex);
   const modes = useAccountModes((s) => s.modes);

@@ -78,7 +78,6 @@ export const NETWORK_FEATURES: Record<Network, {defi: boolean}> = {
   mainnet: {defi: true},
   base: {defi: true},
   sepolia: {defi: true},
-  // Only the bridge so far: no trade, lending or staking protocol is registered on its guard.
   'base-sepolia': {defi: true},
   robinhood: {defi: true},
   arbitrum: {defi: true},

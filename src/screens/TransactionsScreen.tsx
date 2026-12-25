@@ -12,7 +12,7 @@ import {
 import {NETWORK_LABEL, networkLabel, useNetwork} from '@/core/network-store';
 import {readAddressOn, useActiveAccount, type AccountKind} from '@/core/account-mode';
 import {newestFirst, timesOf} from '@/core/activity-feed';
-import {useMainNetworks, useNamesNetwork, useShowsAll} from '@/core/network-view';
+import {useAllNetworks, useNamesNetwork, useShowsAll} from '@/core/network-view';
 import {NetworkIcon} from '@/components/NetworkSwitcher';
 import type {Address} from 'viem';
 import {useVaults} from '@/core/vault-store';
@@ -35,7 +35,8 @@ import {evmToTron} from '@/tron/address';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
 import {asUnderlying, bridgeDestination, categoryForActions, defiMoveFromActions, defiMovesFromActions, describeActions, earnProtocolName, ordersBySetup, stakeClaimFromActions, orderTrade, swapFromActions} from '@/vault/tx-actions';
-import {GPV2_SETTLEMENT, fetchRecentOrders, type CowOrder} from '@/vault/limit';
+import {isCowSettlement} from '@/core/cow';
+import {fetchRecentOrders, type CowOrder} from '@/vault/limit';
 
 import {currentCatalog} from '@/core/asset-catalog';
 import {openLink} from '@/core/open-link';
@@ -193,7 +194,7 @@ export function classify(
     // A swap against the CoW settlement contract is a limit or TWAP order being filled by a solver —
     // its own transaction, separate from the approval that was relayed earlier. Side is read off the
     // legs: the non-stable leg is the base; receiving it is a buy.
-    const viaCow = swapLegs.some((l) => lc(l.counterparty) === GPV2_SETTLEMENT.toLowerCase());
+    const viaCow = swapLegs.some((l) => isCowSettlement(l.counterparty));
     if (viaCow) {
       // By symbol, not address: an order paid from a position sells its aToken or sUSDS, which is
       // told as the USDC it stands for (see {asUnderlying}) but keeps the receipt's own address.
@@ -776,7 +777,7 @@ export function TransactionsScreen() {
   // the Overview is, by the same choice (core/network-view).
   const account = useActiveAccount(front);
   const showsAll = useShowsAll();
-  const main = useMainNetworks();
+  const main = useAllNetworks();
   const sources = (showsAll ? main : [front]).flatMap((network) => {
     const address = showsAll ? readAddressOn(network) : account.address;
     return address ? [{network, address}] : [];
@@ -975,7 +976,7 @@ export function TransactionsScreen() {
         ListHeaderComponent={header}
         ListEmptyComponent={
           waiting && multisig ? (
-            <MultisigWaiting vault={multisig} network={front} reload={reload} />
+            <MultisigWaiting vault={multisig} networks={(showsAll ? main : [front]).filter((n) => !isTronNetwork(n))} reload={reload} />
           ) : error ? null : loading ? <ActivityIndicator color={c.accent} /> : <Text style={styles.note}>{t('vault.no_operations')}</Text>
         }
         // The next page while the last screenful is still in view, so it is there before the end is.
