@@ -6,22 +6,23 @@
  *    behind the wallet's timelock, like any handover — and `send(relayer, coin, fee)`, the Safe's
  *    deployment paid from the wallet. Then the server deploys the Safe, once it has seen that call
  *    paid for exactly this Safe (web api/safe/handoverDeploy). The key needs no ETH.
- * 2. When the timelock has run, the Safe accepts the wallet: a relayed `acceptOwnership` the Safe
- *    signs. With a threshold above one it is filed, and the other owners sign it in Bitty (Add a
- *    multisig wallet, then its pending signatures); then any owner finishes it.
+ * 2. The Safe becomes the wallet's owner when the timelock ends, without an acceptance transaction.
+ *    This flow requires vault 1.0.4 or later; older vaults need an acceptance step this screen
+ *    cannot complete.
  *
  * What is under way is kept on the phone per wallet and network, so the page can pick it up again
- * (a deployment that did not go through, a filed acceptance). The chain stays the judge of each step.
+ * (including a deployment that did not go through). The chain stays the judge of each step.
  */
 import {MMKV} from 'react-native-mmkv';
-import {getAddress, type Address, type Hex, type LocalAccount} from 'viem';
+import {getAddress, type Address, type Hex} from 'viem';
 import {apiUrl, publicClientFor, type Network} from '@/core/chain';
 import {VAULT_OWNERSHIP_ABI, VAULT_PAYMENTS_ABI} from '@/core/abi';
+import {translate} from '@/i18n';
+import {useLanguage} from '@/core/language-store';
 import type {Signer} from '@/wallet/signer';
 import {planNewSafe, type NewSafe} from './safe-create';
-import {relayVaultMulticall, relayVaultWrite} from './relay';
-import {safeSigner} from './safe';
-import {readSafeState} from './safe-owners';
+import {relayVaultMulticall} from './relay';
+import {vaultImplVersion} from './manage';
 
 const store = new MMKV({id: 'multisig-handover'});
 
@@ -34,9 +35,14 @@ export type Handover = {
   data: Hex;
   /** The wallet call that queued the handover and paid for the deployment. */
   payment?: Hex;
-  /** The Safe's acceptance, filed for the other owners to sign. */
-  acceptMessage?: Hex;
 };
+
+/** Earlier vaults require a separate acceptance that this automatic handover flow cannot perform. */
+export const AUTOMATIC_HANDOVER_SINCE = 1_000_004;
+
+export async function supportsAutomaticHandover(vault: Address, network: Network): Promise<boolean> {
+  return (await vaultImplVersion(vault, network)) >= AUTOMATIC_HANDOVER_SINCE;
+}
 
 const keyOf = (network: Network, vault: Address) => `${network}:${vault.toLowerCase()}`;
 
@@ -96,10 +102,13 @@ export async function deployHandoverSafe(network: Network, vault: Address, h: Ha
 }
 
 /**
- * Step 1: queue the handover to the new Safe and pay for its deployment, in one relayed wallet call
+ * Queue the handover to the new Safe and pay for its deployment, in one relayed wallet call
  * signed by the key that owns the wallet; then have the Safe deployed. The call's hash.
  */
 export async function startHandover(b: {account: Signer; vault: Address; network: Network; stableCoin: Address}, plan: HandoverPlan): Promise<Hex> {
+  if (!(await supportsAutomaticHandover(b.vault, b.network))) {
+    throw new HandoverError(translate(useLanguage.getState().language, 'mobile.multisigsetup.version_required'));
+  }
   const {hash} = await relayVaultMulticall({
     account: b.account,
     vault: b.vault,
@@ -124,24 +133,6 @@ export async function startHandover(b: {account: Signer; vault: Address; network
 export async function safeDeployed(network: Network, safe: Address): Promise<boolean> {
   const code = await publicClientFor(network).getCode({address: safe}).catch(() => undefined);
   return !!code && code !== '0x';
-}
-
-/**
- * Step 2: the Safe accepts the wallet, signed by this phone's owner key (`device`). Done at once
- * with a threshold of one; above, it is filed for the other owners ({@link SafeSignaturePending}).
- */
-export async function acceptAsMultisig(o: {device: LocalAccount; vault: Address; network: Network; safe: Address; stableCoin: Address}): Promise<Hex> {
-  const {threshold} = await readSafeState(o.network, o.safe);
-  const {hash} = await relayVaultWrite({
-    account: safeSigner({device: o.device, safe: o.safe, network: o.network, threshold}),
-    vault: o.vault,
-    network: o.network,
-    stableCoin: o.stableCoin,
-    abi: VAULT_OWNERSHIP_ABI,
-    functionName: 'acceptOwnership',
-    args: [],
-  });
-  return hash;
 }
 
 /** The fee as dollars, for the confirm. */

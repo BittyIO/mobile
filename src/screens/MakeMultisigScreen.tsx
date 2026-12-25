@@ -5,13 +5,12 @@ import {getAddress, isAddress, type Address} from 'viem';
 import {isTronNetwork, publicClientFor} from '@/core/chain';
 import {VAULT_OWNERSHIP_ABI} from '@/core/abi';
 import {networkLabel} from '@/core/network-store';
-import {IMPORTED_SECTION, keyIndexOf, phraseOf, useVaults, type VaultRef} from '@/core/vault-store';
+import {keyIndexOf, phraseOf, useVaults, type VaultRef} from '@/core/vault-store';
 import {asShown, shortAddress} from '@/core/format';
 import {ClearBtn} from '@/components/ClearBtn';
 import {getLockLevel, getPendingChanges, getRiskConfig} from '@/vault/risk';
 import {cancelOwnershipTransfer} from '@/vault/ownership';
 import {
-  acceptAsMultisig,
   deployHandoverSafe,
   feeUsd,
   planHandover,
@@ -19,10 +18,9 @@ import {
   savedHandover,
   saveHandover,
   startHandover,
+  supportsAutomaticHandover,
   type Handover,
 } from '@/vault/multisig-handover';
-import {getSafeMessage, SafeSignaturePending, type SafeMessageStatus} from '@/vault/safe';
-import {finishSafeMessage} from '@/vault/safe-finish';
 import {Button} from '@/components/Button';
 import {PendingRow} from '@/components/PendingRow';
 import {SettingsGroup, makeSettingsStyles} from '@/components/SettingsRow';
@@ -31,8 +29,7 @@ import {useVaultWrite} from '@/components/useVaultWrite';
 import {CopyButton} from '@/components/CopyButton';
 import {ScanButton} from '@/components/ScanIcon';
 import {QrScanner} from '@/components/QrScanner';
-import * as keyring from '@/wallet/keyring';
-import {isOwnKey, unlockOwnKey} from '@/wallet/rotation';
+import {isOwnKey} from '@/wallet/rotation';
 import {useWallet} from '@/wallet/store';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors, MONO} from '@/theme';
@@ -53,10 +50,8 @@ function keyOf(v: VaultRef | undefined): {index?: number; address: Address; phra
  *
  * The other owners' addresses (any number) and how many of all the owners must sign; one confirm,
  * with what the smart wallet pays. Then, while the handover waits out the timelock, the multisig it
- * goes to with a ring and Cancel; when it has run, Accept — at once with one signature needed, or
- * filed for the other owners, shown here until they have signed, then Finish. Done, the smart wallet
- * is the multisig's on this phone too (its entry on the wallet list), and every page signs for it
- * through the multisig.
+ * goes to with a ring and Cancel. Once the timelock ends, the Safe owns the smart wallet automatically.
+ * The wallet then appears as a multisig on this phone, and every page signs for it through the Safe.
  */
 export function MakeMultisigScreen() {
   const {t} = useT();
@@ -79,7 +74,6 @@ export function MakeMultisigScreen() {
   const [locked, setLocked] = useState(false);
   const [handover, setHandover] = useState<Handover | null>(null);
   const [deployed, setDeployed] = useState(false);
-  const [acceptStatus, setAcceptStatus] = useState<SafeMessageStatus | null>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -113,11 +107,6 @@ export function MakeMultisigScreen() {
       }),
       getLockLevel(vault, network).then((l) => setLocked(l !== 0)),
       h ? safeDeployed(network, h.safe).then(setDeployed) : Promise.resolve(setDeployed(false)),
-      h?.acceptMessage
-        ? getSafeMessage(network, h.acceptMessage)
-            .then(setAcceptStatus)
-            .catch(() => setAcceptStatus(null))
-        : Promise.resolve(setAcceptStatus(null)),
     ]).catch(() => undefined);
   }, [vault, network]);
   useFocusEffect(useCallback(() => void load(), [load]));
@@ -125,7 +114,7 @@ export function MakeMultisigScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const onPull = () => {
     setRefreshing(true);
-    load().finally(() => setRefreshing(false));
+    return load().finally(() => setRefreshing(false));
   };
 
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
@@ -202,6 +191,7 @@ export function MakeMultisigScreen() {
     setWorking(true);
     let plan;
     try {
+      if (!(await supportsAutomaticHandover(vault, network))) throw new Error(t('mobile.multisigsetup.version_required'));
       plan = await planHandover({
         network,
         me: me.address,
@@ -247,51 +237,6 @@ export function MakeMultisigScreen() {
     }
   };
 
-  const onAccept = async () => {
-    if (!vault || !stable || !handover) return;
-    setError(null);
-    setWorking(true);
-    try {
-      const device =
-        me.index === undefined || me.phrase === IMPORTED_SECTION ? await keyring.unlockImported(me.address) : await unlockOwnKey(me.index, me.phrase ?? keyring.MAIN_PHRASE, me.address);
-      if (!device) return;
-      await acceptAsMultisig({
-        device,
-        vault,
-        network,
-        safe: handover.safe,
-        stableCoin: stable.address,
-      });
-      done(handover.safe);
-    } catch (e) {
-      if (e instanceof SafeSignaturePending) {
-        const h = {...handover, acceptMessage: e.status.messageHash};
-        saveHandover(network, vault, h);
-        setHandover(h);
-        setAcceptStatus(e.status);
-        showToast('success', e.message);
-      } else {
-        setError(String((e as Error)?.message ?? e));
-      }
-    } finally {
-      setWorking(false);
-    }
-  };
-
-  const onFinish = async () => {
-    if (!handover || !acceptStatus) return;
-    setError(null);
-    setWorking(true);
-    try {
-      await finishSafeMessage(network, acceptStatus);
-      done(handover.safe);
-    } catch (e) {
-      setError(String((e as Error)?.message ?? e));
-    } finally {
-      setWorking(false);
-    }
-  };
-
   const cancel = () =>
     run(
       'cancel',
@@ -307,7 +252,6 @@ export function MakeMultisigScreen() {
   // The handover has already settled (the timelock passed): the wallet is the Safe's, deployed or not.
   const settled = !!handover && !!owner && owner.toLowerCase() === handover.safe.toLowerCase();
   const ours = settled || (!!handover && !!pending && pending.address.toLowerCase() === handover.safe.toLowerCase());
-  const matured = !!pending && now >= pending.at + timelock;
 
   const chips = (count: number, value: number, set: (k: number) => void) => (
     <View style={styles.chips}>
@@ -370,7 +314,7 @@ export function MakeMultisigScreen() {
                 timelock={timelock}
                 title={t('mobile.multisigsetup.pending_title')}
                 value={asShown(pending.address)}
-                onCancel={acceptStatus ? undefined : cancel}
+                onCancel={cancel}
                 cancelling={busy === 'cancel'}
                 cancelDisabled={!ready || working}
                 onMatured={() => void load()}
@@ -383,22 +327,7 @@ export function MakeMultisigScreen() {
               <Text style={styles.hint}>{t('mobile.multisigsetup.deploy_hint', {network: net})}</Text>
               <Button title={t('mobile.multisigsetup.deploy_retry')} onPress={onDeploy} loading={working} disabled={working} />
             </View>
-          ) : acceptStatus ? (
-            <View style={styles.card}>
-              <Text style={styles.hint}>
-                {t('mobile.multisigsetup.waiting', {
-                  have: acceptStatus.signers.length,
-                  need: acceptStatus.threshold,
-                })}
-              </Text>
-              <Button title={t('mobile.multisigsetup.finish')} onPress={onFinish} loading={working} disabled={working || !acceptStatus.ready} />
-            </View>
-          ) : (
-            <View style={styles.card}>
-              <Text style={styles.hint}>{t('mobile.multisigsetup.accept_hint')}</Text>
-              <Button title={t('mobile.multisigsetup.accept')} onPress={onAccept} loading={working} disabled={working || !matured || !ready} />
-            </View>
-          )}
+          ) : null}
         </>
       ) : pending ? (
         <View style={styles.card}>

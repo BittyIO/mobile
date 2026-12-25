@@ -39,14 +39,14 @@ export const VAULT_MANAGE_ABI = parseAbi([
 ]);
 
 /**
- * v1.0.0 ownership handover. `transferOwnership` queues it behind the risk timelock; once the wait
- * is over `owner()` already answers the new key. The current owner can cancel until then.
+ * Ownership handover across vault versions. From 1.0.4, `transferOwnership` queues a timed transfer
+ * and `owner()` reports the new owner after the timelock. Older vaults require acceptance.
  */
 export const VAULT_OWNERSHIP_ABI = parseAbi([
   'function owner() view returns (address)',
   'function transferOwnership(address newOwner)',
   'function cancelOwnershipTransfer()',
-  // The vaults deployed today hand over in two steps (OpenZeppelin Ownable2Step): the receiver accepts.
+  // Legacy vaults before 1.0.4 require the receiver to accept the handover.
   'function acceptOwnership()',
 ]);
 
