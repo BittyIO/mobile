@@ -13,6 +13,7 @@ import {NATIVE, isTronNetwork, type Network} from '@/core/chain';
 import {useWallet} from '@/wallet/store';
 import * as keyring from '@/wallet/keyring';
 import {deviceKeys, fetchOneTimeKeyVaults, fetchOwnedVaults, recall, remember, useVaultDirectory, type FoundVault} from '@/vault/owned-vaults';
+import {useSharedQuorum} from '@/vault/useSharedQuorum';
 import {followOwner} from '@/vault/follow-owner';
 import {hideOwnerWallets} from '@/vault/owner-wallets';
 import {acceptOwnership} from '@/vault/ownership';
@@ -154,6 +155,12 @@ export function VaultListScreen() {
   const showsAll = useShowsAll();
   const every = useAllNetworks();
   const watchOnly = useWatchOnly(vaults, showsAll ? every : [network]);
+  // Every network shown: a multisig's 2/3 only where they all say the same.
+  const shared = useSharedQuorum(vaults, every, showsAll);
+  const quorumOf = (v: VaultRef): string | undefined => {
+    const q = shared.get(v.index);
+    return showsAll ? q && `${q.threshold}/${q.owners}` : quorum[v.safe!.toLowerCase()];
+  };
 
   /**
    * What the server says each of this phone's keys holds on this chain, asked when the page opens,
@@ -494,7 +501,7 @@ export function VaultListScreen() {
             {watchOnly.has(v.index) ? <WatchMark /> : null}
             {v.pinned ? <PinMark /> : null}
             {tag ? <Text style={styles.tag}>{tag}</Text> : null}
-            {v.safe && quorum[v.safe.toLowerCase()] ? <Text style={styles.tag}>{quorum[v.safe.toLowerCase()]}</Text> : null}
+            {v.safe && quorumOf(v) ? <Text style={styles.tag}>{quorumOf(v)}</Text> : null}
             {on ? <Text style={styles.check}>✓</Text> : null}
           </View>
           {/* Full: vaults are told apart by their address, so none of it is cut. One line where it

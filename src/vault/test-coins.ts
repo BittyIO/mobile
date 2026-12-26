@@ -23,7 +23,7 @@ const PATH = '/api/testnet/coins';
 /** Where they are handed out. */
 export const hasTestCoins = (network: Network): boolean => network === 'sepolia' || network === 'base-sepolia';
 
-const hadKey = (network: Network, vault: string) => `testcoins.had:${network}:${vault.toLowerCase()}`;
+const hadKey = (network: Network, vault: string) => `testcoins.got:${network}:${vault.toLowerCase()}`;
 /**
  * Whether `vault` has ever had some there, as far as this phone has seen: the Overview offers them until
  * then and never again, spent or not.

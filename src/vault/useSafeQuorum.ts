@@ -3,9 +3,9 @@ import {useFocusEffect} from '@react-navigation/native';
 import type {Address} from 'viem';
 import {isTronNetwork, publicClientFor, type Network} from '@/core/chain';
 import {NETWORKS, TESTNETS} from '@/core/network-store';
+import type {SafeQuorum} from '@/core/quorum-rule';
 import {readSafeState} from './safe-owners';
 
-export type SafeQuorum = {threshold: number; owners: number};
 type CachedQuorum = {quorum: SafeQuorum; sourceNetwork: Network};
 
 // Keep the last answer for each Safe on each network, so returning to the header does not blank it

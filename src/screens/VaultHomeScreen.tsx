@@ -426,11 +426,15 @@ function AssetRow({
   );
 }
 
-/** Whether a testnet's rows have a USDC or USDT in them, earning included; null while that is not read. */
+/**
+ * Whether a testnet's rows have a free USDC or USDT in them; null while that is not read. Not what is in Earn:
+ * saved rows can still count a deposit of the testnets' earlier USDC. Coins had and all put in Earn are the
+ * server's to know: it gives a wallet some once.
+ */
 const holdsDollars = (rows: Row[] | null): boolean | null => {
   const dollars = rows?.filter((r) => ['USDC', 'USDT'].includes(displaySymbol(r.symbol))) ?? [];
-  if (dollars.some((r) => (r.total ?? 0) > 0)) return true;
-  return rows && dollars.every((r) => r.total != null) ? false : null;
+  if (dollars.some((r) => (r.free ?? 0) > 0)) return true;
+  return rows && dollars.every((r) => r.free != null) ? false : null;
 };
 
 /** Upgrade cards closed since the app opened, by `${network}:${vault}:${version}`. */
@@ -1358,7 +1362,8 @@ export function VaultHomeScreen() {
           </Pressable>
         </Pressable>
       ) : null}
-      {walletOn || watching ? null : (
+      {/* Any of the networks shown being this phone's is enough: its owner can differ on each. */}
+      {walletOn || watched ? null : (
         <TestCoinsCard
           key={bal.vault}
           at={

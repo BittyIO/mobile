@@ -14,6 +14,7 @@ import {GuardShield} from './GuardShield';
 import {vaultAddressOf} from '@/core/active-vault';
 import {useGuardLevel} from '@/vault/guard';
 import {useSafeQuorum} from '@/vault/useSafeQuorum';
+import {useSharedQuorum} from '@/vault/useSharedQuorum';
 import {useAllNetworks, useShowsAll} from '@/core/network-view';
 import {useWatchOnly} from '@/vault/watch-only';
 
@@ -34,12 +35,15 @@ export function VaultSwitcher({stack = false, home = false}: {stack?: boolean; h
   const current = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex) ?? s.vaults[0]);
   // The guard wallet's mark is its Guard level's shield; the plain shield until that is read.
   const level = useGuardLevel(wallet ? null : vaultAddressOf(current, network), network);
-  // A multisig's "2/3" after its name: how many owners must sign, of how many.
-  const quorum = useSafeQuorum(wallet ? null : current?.safe, network);
   // This phone can only watch it: on every network the Overview shows, elsewhere on the one in front.
   const showsAll = useShowsAll() && home;
   const every = useAllNetworks();
   const watched = useWatchOnly(current && !wallet ? [current] : [], showsAll ? every : [network]);
+  // A multisig's "2/3" after its name: how many owners must sign, of how many. With every network shown,
+  // only where they all say the same.
+  const one = useSafeQuorum(wallet || showsAll ? null : current?.safe, network);
+  const shared = useSharedQuorum(current && !wallet ? [current] : [], every, showsAll);
+  const quorum = showsAll ? (current && shared.get(current.index)) : one;
   if (!current) return null;
   // The general wallet is "Wallet N", the smart one "Smart wallet N" (or the name it was given).
   const label = wallet ? t('mobile.account.wallet_n', {n: walletNumber(current)}) : vaultLabel(current, (n) => t('mobile.app.vault_n', {n}));

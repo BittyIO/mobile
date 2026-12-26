@@ -296,6 +296,9 @@ const RETIRED_ASSETS: Partial<Record<Network, Asset[]>> = {
 const retiredAsset = (network: Network, address: string) =>
   RETIRED_ASSETS[network]?.find((x) => x.address.toLowerCase() === address.toLowerCase());
 
+/** Whether `symbol` was another coin on this network before: a position opened then is still in that one. */
+export const hasRetired = (network: Network, symbol: string): boolean => !!RETIRED_ASSETS[network]?.some((x) => x.symbol === symbol);
+
 /** The asset a receipt token stands for, or null when the address is not one. */
 export function underlyingOf(network: Network, address: string): string | null {
   return RECEIPT_TOKENS[network][address.toLowerCase()]?.underlying ?? null;
