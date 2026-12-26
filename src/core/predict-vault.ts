@@ -50,12 +50,24 @@ export function predictVaultAddress(
   });
 }
 
+const predicted = new Map<string, Address>();
+
 /**
  * The owner's vault address on `network`. On an EVM chain, OpenZeppelin's CREATE2 (0xff) over the
  * proxy code above; on Tron, the TVM's (0x41) over the Tron build's proxy, by its init-code hash —
  * the same formula as the factory's own `Create2Address`, so this is where the factory puts it.
+ *
+ * Kept once worked out: it never changes, takes several milliseconds of hashing, and is asked for every
+ * wallet on every network at each render, which held the whole app up while the Overview loaded.
  */
 export function predictVaultAddressOn(network: Network, owner: Address): Address {
+  const key = `${network}:${owner}`;
+  let at = predicted.get(key);
+  if (!at) predicted.set(key, (at = predictOn(network, owner)));
+  return at;
+}
+
+function predictOn(network: Network, owner: Address): Address {
   const tron = TRON_VAULT_PROXY[network];
   if (!tron) return predictVaultAddress(owner, vaultFactory(network), vaultBootstrap(network));
   const salt = keccak256(encodePacked(['address'], [owner]));
