@@ -1,4 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {FIT, useBigText} from '@/core/text-scale';
 import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
 import Svg, {Defs, LinearGradient, Path, Stop} from 'react-native-svg';
 import {fmtUsd} from '@/core/prices';
@@ -41,6 +42,8 @@ const savedRange = (): number => {
 };
 
 const H = 150;
+/** The price shares its line with the pair, so it stops growing sooner than other text. */
+const HEAD_SCALE = 1.5;
 
 /** Requests under way: a page opened while its chart is being fetched ahead waits for that one. */
 const loading = new Map<string, Promise<[number, number][] | null>>();
@@ -59,15 +62,35 @@ function loadSeries(network: string, symbol: string, days: number, forced: boole
 
 /** Fetch an asset's chart before its page is opened, so the page arrives with the line drawn. */
 export function warmChart(network: string, symbol: string): Promise<unknown> {
-  return loadSeries(network, symbol, RANGES[savedRange()].days, false).catch(() => null);
+  return Promise.all([...new Set([RANGES[savedRange()].days, NOW_DAYS])].map((days) => loadSeries(network, symbol, days, false).catch(() => null)));
+}
+
+/** The range the current price is read from: the newest, its points minutes apart and kept for minutes. */
+const NOW_DAYS = 1;
+type Series = [number, number][];
+
+/**
+ * `pts` ending on the 24H series' newest price, whatever its range. Every range is read and kept on its own,
+ * the long ones for hours, so each ended on a price of its own and the current price changed with the range.
+ * With no 24H series, its own last point.
+ */
+function endingNow(pts: Series | null, day: Series | null): Series | null {
+  if (!pts?.length) return null;
+  const now = (day ?? pts)[(day ?? pts).length - 1][1];
+  return [...pts.slice(0, -1), [pts[pts.length - 1][0], now]];
 }
 
 /** What is already here to draw, however old: the read that follows brings it up to date. */
-function drawable(network: string, symbol: string, quote: string | undefined, days: number): [number, number][] | null {
-  const base = cache.get(`${network}:${symbol}:${days}`)?.pts ?? null;
-  if (!base || !quote) return base;
-  const q = cache.get(`${network}:${quote}:${days}`)?.pts;
-  return q ? ratioSeries(base, q) : null;
+function drawable(network: string, symbol: string, quote: string | undefined, days: number): Series | null {
+  const at = (d: number) => {
+    const base = cache.get(`${network}:${symbol}:${d}`)?.pts ?? null;
+    if (!base || !quote) return base;
+    const q = cache.get(`${network}:${quote}:${d}`)?.pts;
+    return q ? ratioSeries(base, q) : null;
+  };
+  // Not without the 24H one: the price would change once it came.
+  const day = at(NOW_DAYS);
+  return day && endingNow(at(days), day);
 }
 
 async function fetchSeries(network: string, symbol: string, days: number, forced: boolean): Promise<[number, number][] | null> {
@@ -110,9 +133,8 @@ function ratioSeries(base: [number, number][], quote: [number, number][]): [numb
  * THAT asset — the price the order form asks for — built from the two USD series, and the figures
  * carry the quote's ticker instead of a dollar sign.
  *
- * `last`, when given, is the price the screen is trading at (the live pool quote), and the line ends
- * on it: the change then matches the order form and the Overview rather than a history point that
- * can be hours old.
+ * The price over it is the 24H series' newest, the same on every range (see {endingNow}); the change after it
+ * is over the range chosen. At a large text size the change goes under the price.
  *
  * `reload` is a counter the screen bumps on pull-to-refresh. It is a PROP and not a remount — the
  * Trade tab used to put it in the chart's `key`, which threw the component away and built a new
@@ -123,14 +145,12 @@ function ratioSeries(base: [number, number][], quote: [number, number][]): [numb
 export function PriceChart({
   symbol,
   quote,
-  last: liveLast,
   reload = 0,
   title,
   footerLeft,
 }: {
   symbol: string;
   quote?: string;
-  last?: number;
   reload?: number;
   /** What the chart is OF, in its top-left corner — the trade page's pair. */
   title?: React.ReactNode;
@@ -140,6 +160,7 @@ export function PriceChart({
   const {t, language} = useT();
   const styles = useStyles(makeStyles);
   const c = useColors();
+  const bigText = useBigText();
   const network = useNetwork((st) => st.network);
   const [rangeIdx, setRangeIdxState] = useState(savedRange);
   const setRangeIdx = (i: number) => {
@@ -147,7 +168,7 @@ export function PriceChart({
     setPref(RANGE_PREF, String(RANGES[i].days));
   };
   // Drawn from the first frame when it can be: an empty card slid in with the page otherwise.
-  const [pts, setPts] = useState(() => drawable(network, symbol, quote, RANGES[rangeIdx].days));
+  const [drawn, setDrawn] = useState(() => drawable(network, symbol, quote, RANGES[rangeIdx].days));
   const [error, setError] = useState(false);
 
   // Drop the previous asset's series the instant the asset changes — DURING render, not in an
@@ -160,23 +181,9 @@ export function PriceChart({
   const [drawnAsset, setDrawnAsset] = useState(assetKey);
   if (drawnAsset !== assetKey) {
     setDrawnAsset(assetKey);
-    setPts(drawable(network, symbol, quote, RANGES[rangeIdx].days));
+    setDrawn(drawable(network, symbol, quote, RANGES[rangeIdx].days));
     setError(false);
   }
-
-  // The current price must be identical whichever range is selected. Each range's series ends on a
-  // coarser, staler granularity (7d/30d/1y lag the 24h one), so pin the freshest price SEEN across
-  // ranges (by timestamp) as the series' last point. Persists across range switches; keyed by asset.
-  const latestRef = useRef<{key: string; ts: number; price: number} | null>(null);
-  const pinLatest = (arr: [number, number][] | null): [number, number][] | null => {
-    if (!arr || arr.length === 0) return arr;
-    const assetKey = `${network}:${symbol}/${quote ?? ''}`;
-    const [lastTs, lastPrice] = arr[arr.length - 1];
-    if (!latestRef.current || latestRef.current.key !== assetKey || lastTs > latestRef.current.ts) {
-      latestRef.current = {key: assetKey, ts: lastTs, price: lastPrice};
-    }
-    return [...arr.slice(0, -1), [lastTs, latestRef.current.price]];
-  };
 
   // A pull must reach the network even inside the TTL — the whole point of it is "I want the
   // current figure" — so a run the pull caused ignores the cache, while a range switch still gets
@@ -188,16 +195,21 @@ export function PriceChart({
     const days = RANGES[rangeIdx].days;
     let live = true;
     setError(false);
-    Promise.all([loadSeries(network, symbol, days, forced), quote ? loadSeries(network, quote, days, forced) : null])
-      .then(([b, q]) => {
+    const read = async (d: number) => {
+      const [b, q] = await Promise.all([loadSeries(network, symbol, d, forced), quote ? loadSeries(network, quote, d, forced) : null]);
+      return b && quote ? (q ? ratioSeries(b, q) : null) : b;
+    };
+    const line = read(days);
+    Promise.all([line, days === NOW_DAYS ? line : read(NOW_DAYS).catch(() => null)])
+      .then(([pts, day]) => {
         if (!live) return;
-        const pts = b && quote ? (q ? ratioSeries(b, q) : null) : b;
-        setPts(pinLatest(pts));
-        setError(pts == null);
+        const next = endingNow(pts, day);
+        setDrawn(next);
+        setError(next == null);
       })
       .catch(() => {
         if (!live) return;
-        setPts(null);
+        setDrawn(null);
         setError(true);
       });
     return () => {
@@ -207,9 +219,8 @@ export function PriceChart({
   }, [network, symbol, quote, rangeIdx, reload]);
 
   const g = useMemo(() => {
-    if (!pts) return null;
-    const ys = pts.map((p) => p[1]);
-    if (liveLast != null && liveLast > 0) ys[ys.length - 1] = liveLast;
+    if (!drawn) return null;
+    const ys = drawn.map((p) => p[1]);
     const min = Math.min(...ys);
     const max = Math.max(...ys);
     const span = max - min || 1;
@@ -219,7 +230,7 @@ export function PriceChart({
     const last = ys[n - 1];
     const changePct = first ? (last / first - 1) * 100 : 0;
     return {min, max, path, area: `${path} L100 100 L0 100 Z`, up: last >= first, changePct, last};
-  }, [pts, liveLast]);
+  }, [drawn]);
 
   const color = g ? (g.up ? c.success : c.danger) : c.subtext;
   // A price in another token can run to nine digits — ETH is ~450M PEPE — so from a million up it
@@ -231,21 +242,24 @@ export function PriceChart({
 
   return (
     <View style={styles.card}>
-      {/* What the chart is of on the left, how far it moved on the right, on one line. */}
+      {/* What the chart is of on the left, what it is worth and how far it moved on the right. */}
       <View style={styles.head}>
-        {title}
-        {g ? (
-          <Text style={[styles.change, {color: g.changePct >= 0 ? c.success : c.danger}]}>
-            {g.changePct >= 0 ? '+' : ''}
-            {g.changePct.toFixed(2)}%
-          </Text>
-        ) : null}
+        <View style={styles.headTitle}>{title}</View>
+        <View style={[styles.headPrice, bigText && styles.headPriceBig]}>
+          <Text {...FIT} maxFontSizeMultiplier={HEAD_SCALE} style={styles.price}>{g ? fmt(g.last) : '—'}</Text>
+          {g ? (
+            <Text {...FIT} maxFontSizeMultiplier={HEAD_SCALE} style={[styles.change, {color: g.changePct >= 0 ? c.success : c.danger}]}>
+              {g.changePct >= 0 ? '+' : ''}
+              {g.changePct.toFixed(2)}%
+            </Text>
+          ) : null}
+        </View>
       </View>
 
       <View style={styles.plot}>
         {/* A series for the current asset → draw it. An error → say so. Anything else (switching
             asset, first load, refetching with nothing cached) → the spinner. Never the previous
-            asset's line: `pts` is cleared the moment the asset changes (see the render reset), so
+            asset's line: `drawn` is cleared the moment the asset changes (see the render reset), so
             `g` is null here until THIS asset's data lands. */}
         {g ? (
           <>
@@ -289,6 +303,13 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   card: {backgroundColor: c.card, borderRadius: 20, padding: 16, paddingTop: 20, gap: 12},
   // Ruled off from the plot, as an Earn card's header is from its rows.
   head: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.border},
+  // The pair keeps its width: the price beside it shrinks to what is left, never over it.
+  headTitle: {flexShrink: 0},
+  // The price, then the change after it, on one line; the price gives way first if space runs out.
+  headPrice: {flexDirection: 'row', alignItems: 'baseline', gap: 6, flexShrink: 1},
+  // Large text has no room for both on a line: the change under the price.
+  headPriceBig: {flexDirection: 'column', alignItems: 'flex-end', gap: 2},
+  price: {color: c.text, fontSize: 20, fontWeight: '700', flexShrink: 1},
   change: {fontSize: 13, fontWeight: '600', flexShrink: 0},
   // Ruled off from the plot as Earn's rows are from each other.
   foot: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},

@@ -39,3 +39,19 @@ test('a wallet not activated yet is asked for with its owner, on the network in 
   assert.equal(asked[1][1], '{"vault":"0x1","owner":"0x2"}');
   assert.equal(hasTestCoins('mainnet'), false);
 });
+
+test('offered on each testnet until the wallet has had some there, then never again', () => {
+  const flags = new Map();
+  const {wantsTestCoins, rememberTestCoins} = load('../src/vault/test-coins.ts', {
+    '@/core/chain': {},
+    '@/core/prefs': {getFlag: (k) => flags.get(k) ?? false, setFlag: (k, v) => flags.set(k, v)},
+  });
+  const at = (network, holds) => ({network, vault: '0xAb', holds});
+  const nets = (list) => wantsTestCoins(list).map((a) => a.network).join();
+  assert.equal(nets([at('sepolia', false), at('base-sepolia', false), at('mainnet', false)]), 'sepolia,base-sepolia');
+  // Held, or not read yet.
+  assert.equal(nets([at('sepolia', true), at('base-sepolia', null)]), '');
+  // Had on one and spent: only the other is left.
+  rememberTestCoins('sepolia', '0xaB');
+  assert.equal(nets([at('sepolia', false), at('base-sepolia', false)]), 'base-sepolia');
+});

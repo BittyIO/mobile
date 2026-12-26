@@ -3734,7 +3734,6 @@ export function TradeScreen() {
           <PriceChart
             symbol={baseSym}
             quote={quoteAsset && quoteAsset.kind !== 'stable' ? quoteSym : undefined}
-            last={pairPrice ?? undefined}
             reload={refreshNonce}
             footerLeft={
               <Pressable
