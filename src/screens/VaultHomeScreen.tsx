@@ -161,23 +161,7 @@ type Row = HoldingData;
 /** Where a position's Earn page is: its network put in front, then the page. */
 type EarnOf = (row: Row, leg: Row['legs'][number]) => {prepare: () => void; open: () => void} | null;
 
-/** The assets card for one category: its rows, or the loading / empty / error state. */
-function AssetList({
-  rows,
-  network,
-  loading,
-  error,
-  showRowsOnError,
-  hidden,
-  onTrade,
-  onDetails,
-  earnOf,
-  onReorder,
-  onDragging,
-  reorder,
-  markets,
-  statOf,
-}: {
+type AssetListProps = {
   rows: Row[];
   /** The network of a row that names none of its own. */
   network: Network;
@@ -215,7 +199,25 @@ function AssetList({
   onReorder: (symbols: string[]) => void;
   /** The parent stops scrolling while a row is in hand. */
   onDragging: (active: boolean) => void;
-}) {
+};
+
+/** The assets card for one category: its rows, or the loading / empty / error state. */
+const AssetList = React.memo(function AssetList({
+  rows,
+  network,
+  loading,
+  error,
+  showRowsOnError,
+  hidden,
+  onTrade,
+  onDetails,
+  earnOf,
+  onReorder,
+  onDragging,
+  reorder,
+  markets,
+  statOf,
+}: AssetListProps) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const c = useColors();
@@ -260,8 +262,30 @@ function AssetList({
       )}
     </View>
   );
-}
+}, sameList);
 
+/**
+ * Whether a list would draw the same again: the Overview renders each time one of its many reads lands,
+ * and most of those change no row. The rows are built afresh each time, so they are compared one by one,
+ * and `statOf` by what it says of them. `onReorder` is left out: the Overview's never goes stale.
+ */
+function sameList(a: AssetListProps, b: AssetListProps): boolean {
+  return (
+    a.network === b.network &&
+    a.loading === b.loading &&
+    a.error === b.error &&
+    a.showRowsOnError === b.showRowsOnError &&
+    a.hidden === b.hidden &&
+    a.markets === b.markets &&
+    a.reorder === b.reorder &&
+    a.onTrade === b.onTrade &&
+    a.onDetails === b.onDetails &&
+    a.earnOf === b.earnOf &&
+    a.onDragging === b.onDragging &&
+    a.rows.length === b.rows.length &&
+    a.rows.every((r, i) => r === b.rows[i] && a.statOf(r.symbol) === b.statOf(r.symbol))
+  );
+}
 
 /**
  * One asset: the name with the unit price under it, and at the right the balance (principal +
@@ -889,6 +913,13 @@ export function VaultHomeScreen() {
       out.splice(at + 1, 0, h);
     }
     return out;
+  };
+  /** Through a ref: a list that did not render again still saves with what is known now (see {sameList}). */
+  const reorderList = React.useRef<(listId: string, symbols: string[]) => void>(() => {});
+  reorderList.current = (listId, symbols) => {
+    // The store writes the list it has in front; make it this one (see `activeId`).
+    if (listId !== watch.activeId) watch.select(listId);
+    saveOrder(withHidden(listId, symbols));
   };
   /** Where this list's rows were dragged to, by asset. Empty until the user has moved one. */
   const rankFor = (listId: string) =>
@@ -1561,11 +1592,7 @@ export function VaultHomeScreen() {
                     onTrade={tradeRow}
                     onDetails={openDetails}
                     earnOf={earnTarget}
-                    onReorder={(symbols) => {
-                      // The store writes the list it has in front; make it this one (see `activeId`).
-                      if (l.id !== watch.activeId) watch.select(l.id);
-                      saveOrder(withHidden(l.id, symbols));
-                    }}
+                    onReorder={(symbols) => reorderList.current(l.id, symbols)}
                     onDragging={setDragging}
                   />
                 </View>
