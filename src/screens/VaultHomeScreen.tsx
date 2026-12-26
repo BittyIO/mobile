@@ -426,6 +426,13 @@ function AssetRow({
   );
 }
 
+/** Whether a testnet's rows have a USDC or USDT in them, earning included; null while that is not read. */
+const holdsDollars = (rows: Row[] | null): boolean | null => {
+  const dollars = rows?.filter((r) => ['USDC', 'USDT'].includes(displaySymbol(r.symbol))) ?? [];
+  if (dollars.some((r) => (r.total ?? 0) > 0)) return true;
+  return rows && dollars.every((r) => r.total != null) ? false : null;
+};
+
 /** Upgrade cards closed since the app opened, by `${network}:${vault}:${version}`. */
 const UPGRADE_TIP_CLOSED = new Set<string>();
 
@@ -1351,11 +1358,19 @@ export function VaultHomeScreen() {
           </Pressable>
         </Pressable>
       ) : null}
-      {walletOn || watching
-        ? null
-        : showsAll
-          ? all.accounts.filter((a) => a.isVault).map((a) => <TestCoinsCard key={a.network} network={a.network} vault={a.address} onGot={all.refresh} />)
-          : bal.vault && <TestCoinsCard network={network} vault={bal.vault} onGot={bal.refresh} />}
+      {walletOn || watching ? null : (
+        <TestCoinsCard
+          key={bal.vault}
+          at={
+            showsAll
+              ? all.accounts.filter((a) => a.isVault).map((a) => ({network: a.network, vault: a.address, holds: holdsDollars(all.slotOf(a.network))}))
+              : bal.vault
+                ? [{network, vault: bal.vault, holds: holdsDollars(ready || showingSnapshot ? rows : null)}]
+                : []
+          }
+          onGot={showsAll ? all.refresh : bal.refresh}
+        />
+      )}
       {showFeeTip ? (
         <View style={styles.feeTip} accessibilityRole="summary">
           <View style={styles.feeTipIcon}>
