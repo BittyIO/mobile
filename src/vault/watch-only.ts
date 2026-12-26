@@ -78,6 +78,12 @@ async function learn(network: Network, address: Address): Promise<boolean> {
   }
 }
 
+/** Who owns a wallet on a network, as {useWatchOnly} read it for the page; undefined until it has. */
+export function useOwnersSeen(): (network: Network, address: string) => {owner: string | null; contract?: boolean} | undefined {
+  const seen = useOwners((s) => s.seen);
+  return (network, address) => seen[keyOf(network, address)];
+}
+
 function saysOf(network: Network, address: string, vaults: VaultRef[], seen: Record<string, Seen>): Says {
   const s = seen[keyOf(network, address)];
   if (!s) return 'unknown';

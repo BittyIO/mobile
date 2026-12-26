@@ -5,7 +5,7 @@
  */
 import {erc20Abi, formatUnits, parseAbi, parseUnits, zeroAddress, type Address} from 'viem';
 import {apiFetch, apiUrl, isTronNetwork, publicClientFor, type Network} from '@/core/chain';
-import {ASSETS, assetMeta, RECEIPT_TOKENS} from '@/core/assets';
+import {ASSETS, assetMeta, hasRetired, RECEIPT_TOKENS} from '@/core/assets';
 import {adapterByName, protocolMeta, type ProtocolCategory} from '@/core/protocols';
 import {fetchYielding} from './yielding';
 
@@ -90,6 +90,17 @@ export function positionsFrom(rows: PositionJson[], network: Network): Position[
     .filter((p) => p.raw > 0n);
 }
 
+const GET_CLONE_ABI = parseAbi(['function getClone(address protocol) view returns (address)']);
+const SKY_ABI = parseAbi(['function usdc() view returns (address)']);
+
+/** Whether the vault's own Sky, if it has used one, takes and pays back `usdc`. Throws when not read. */
+async function paysBackIn(vault: Address, protocol: Address, usdc: Address, network: Network): Promise<boolean> {
+  const client = publicClientFor(network);
+  const clone = await client.readContract({address: vault, abi: GET_CLONE_ABI, functionName: 'getClone', args: [protocol]});
+  if (clone === zeroAddress) return true;
+  return (await client.readContract({address: clone, abi: SKY_ABI, functionName: 'usdc'})).toLowerCase() === usdc.toLowerCase();
+}
+
 /**
  * The vault's Sky savings position, read from the chain rather than the server's cache.
  *
@@ -106,6 +117,8 @@ export async function fetchSkyPosition(vault: Address, network: Network): Promis
   if (!protocol || !usdc) return null;
   const y = await fetchYielding(vault, network);
   if (!y || !(y.usdc > 0)) return null;
+  // Saved from the testnets' earlier USDC, and paid back in it: not the USDC the app shows.
+  if (hasRetired(network, 'USDC') && !(await paysBackIn(vault, protocol, usdc.address, network))) return null;
   const raw = parseUnits(y.usdc.toFixed(usdc.decimals) as `${number}`, usdc.decimals);
   if (raw <= 0n) return null;
   return {
@@ -121,7 +134,6 @@ export async function fetchSkyPosition(vault: Address, network: Network): Promis
   };
 }
 
-const GET_CLONE_ABI = parseAbi(['function getClone(address protocol) view returns (address)']);
 
 /**
  * stETH the vault holds with no Lido clone (see {Position.noClone}), as its Lido position: the
