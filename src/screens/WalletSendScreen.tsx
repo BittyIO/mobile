@@ -3,6 +3,7 @@ import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, V
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import {formatUnits, parseUnits, type Address} from 'viem';
+import {SheetCard} from '@/components/SheetCard';
 import type {RootStackParamList} from '@/App';
 import {isTronNetwork, NATIVE} from '@/core/chain';
 import {ASSETS} from '@/core/assets';
@@ -28,7 +29,7 @@ import {useVaults} from '@/core/vault-store';
 import {actOn, useShowsAll} from '@/core/network-view';
 import {useAllHoldings} from '@/vault/all-holdings';
 import {DUST_USD} from '@/core/prices';
-import {walletRows} from './WalletListScreen';
+import {walletRows} from '@/core/wallet-groups';
 import {ScanButton} from '@/components/ScanIcon';
 import {QrScanner} from '@/components/QrScanner';
 import {Sheet} from '@/components/Sheet';
@@ -340,6 +341,7 @@ export function WalletSendScreen() {
 
       <Sheet visible={picking} title={t('mobile.account.asset')} onClose={() => setPicking(false)}>
         <ScrollView>
+          <SheetCard rows>
           {held.map((h) => (
             <Pressable
               key={h.symbol}
@@ -372,11 +374,13 @@ export function WalletSendScreen() {
               <Text style={styles.sub}>{fmtNum(h.amount)}</Text>
             </Pressable>
           ))}
+          </SheetCard>
         </ScrollView>
       </Sheet>
 
       <Sheet visible={booking} title={t('mobile.account.address_book')} onClose={() => setBooking(false)}>
         <ScrollView>
+          <SheetCard rows>
           {book.map((r) => (
             <Pressable
               key={r.address}
@@ -394,6 +398,7 @@ export function WalletSendScreen() {
               </View>
             </Pressable>
           ))}
+          </SheetCard>
         </ScrollView>
       </Sheet>
 
@@ -439,5 +444,5 @@ const makeStyles = (c: Colors) =>
     noteFee: {color: c.subtext, fontSize: 13, marginTop: 6, paddingHorizontal: 16},
     noteFeeOn: {color: c.text, fontWeight: '600'},
     footer: {paddingHorizontal: 16, paddingTop: 8, paddingBottom: 16},
-    pickRow: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 4},
+    pickRow: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12},
   });

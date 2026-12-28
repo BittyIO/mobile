@@ -6,6 +6,10 @@
  * A write re-reads the key from the Keychain (see {@link WalletState.signer}), so every fund-moving
  * action is individually Face-ID / passcode gated — a single unlock doesn't authorize everything after.
  */
+import {keepWidgetsOf} from '@/core/home-widgets';
+import {useSearchHistory} from '@/core/search-history';
+import {keepNamesOf} from '@/core/user-names';
+import {keepPicturesOf} from '@/core/user-pictures';
 import {create} from 'zustand';
 import {MMKV} from 'react-native-mmkv';
 import type {LocalAccount} from 'viem';
@@ -158,6 +162,19 @@ export async function safeDeviceKey(v: VaultRef, owners: `0x${string}`[], done: 
   return v.signer ? unlockOwnKey(v.signerIndex ?? 0, phraseOf(v), v.signer) : keyring.unlock(v.signerIndex ?? 0, phraseOf(v));
 }
 
+/**
+ * An imported key can be on the phone with nothing on the list (its multisig was taken off it). Before something
+ * is deleted it is listed again: the phone never starts over, losing it, while it is the last thing left.
+ */
+function listUnusedKeys(except?: string): void {
+  const {vaults, activeIndex, addImported} = useVaults.getState();
+  const used = new Set(vaults.filter((v) => v.imported).map((v) => (v.signer ?? v.owner)?.toLowerCase()));
+  const idle = keyring.importedKeys().filter((k) => !used.has(k.toLowerCase()) && k.toLowerCase() !== except?.toLowerCase());
+  if (!idle.length) return;
+  idle.forEach((k) => addImported(k));
+  useVaults.getState().select(activeIndex);
+}
+
 export const useWallet = create<WalletState>((set) => ({
   status: 'unknown',
   lockedBy: 'launch',
@@ -216,6 +233,12 @@ export const useWallet = create<WalletState>((set) => ({
     for (const p of phrases) forgetPhraseVerified(p.id);
     // Every vault on the list was one of the phrases' or keys' just deleted.
     useVaults.getState().reset();
+    keepPicturesOf([]);
+    keepNamesOf([]);
+    keepWidgetsOf([]);
+    useSearchHistory.getState().clear();
+    // Only here: it loads what loads this.
+    (require('@/core/favorites-store') as typeof import('@/core/favorites-store')).keepListsOf([]);
     set({account: null, unlocked: false, address: null, status: 'no-wallet'});
   },
 
@@ -233,7 +256,7 @@ export const useWallet = create<WalletState>((set) => ({
     // The account key at this entry's index (signerIndex for a received vault): never a one-time key.
     const account = keyring.accountAt(root, active());
     // What the page showed is what signs, or nothing does.
-    if (account.address.toLowerCase() !== wallet.toLowerCase()) throw new Error('This phone’s key does not match the wallet on screen');
+    if (account.address.toLowerCase() !== wallet.toLowerCase()) throw new Error('This phone’s key does not match the account on screen');
     return account;
   },
 
@@ -290,9 +313,12 @@ export const useWallet = create<WalletState>((set) => ({
     const v = useVaults.getState().vaults.find((x) => x.index === index);
     if (!v?.owner) return;
     useVaults.getState().select(index);
-    cache.set(ADDRESS_KEY, v.owner);
+    // Its network came with it, and there another entry of the address may have taken its place (core/active-vault).
+    const {vaults, activeIndex} = useVaults.getState();
+    const address = vaults.find((x) => x.index === activeIndex)?.owner ?? v.owner;
+    cache.set(ADDRESS_KEY, address);
     // The account goes, the session does not: the next write re-derives at the new index.
-    set({account: null, address: v.owner});
+    set({account: null, address});
   },
 
   addPhrase: async (mnemonic) => {
@@ -316,6 +342,7 @@ export const useWallet = create<WalletState>((set) => ({
 
   removeKey: async (address) => {
     const signs = (v: VaultRef) => !!v.imported && (v.signer ?? v.owner)?.toLowerCase() === address.toLowerCase();
+    listUnusedKeys(address);
     // Nothing else left on the phone: the wallet goes with it, as deleting the last phrase does.
     if (!useVaults.getState().vaults.some((v) => !v.watch && !signs(v))) {
       await useWallet.getState().wipe();
@@ -327,6 +354,7 @@ export const useWallet = create<WalletState>((set) => ({
   },
 
   removePhrase: async (id) => {
+    listUnusedKeys();
     // Whatever else still holds a vault — another phrase, an imported key — stays; with nothing
     // left, the wallet goes.
     const keeps = useVaults.getState().vaults.some((v) => !v.watch && (v.imported || phraseOf(v) !== id));

@@ -1,5 +1,6 @@
 import React, {useCallback, useState} from 'react';
 import {Alert, StyleSheet, Text, View} from 'react-native';
+import {SheetCard} from '@/components/SheetCard';
 import {Sheet} from '@/components/Sheet';
 import {ConfirmButton} from '@/components/Button';
 import {showToast} from '@/components/Toast';
@@ -80,7 +81,11 @@ export function useConfirmAction(): {ask: (r: ConfirmRequest) => void; sheet: Re
           sheet between the sentence and the control that acts on it. The space below it is left
           empty instead. */}
       <View style={styles.body}>
-        {req?.message ? <Text style={styles.message}>{req.message}</Text> : null}
+        {req?.message ? (
+          <SheetCard>
+            <Text style={styles.message}>{req.message}</Text>
+          </SheetCard>
+        ) : null}
         <ConfirmButton onPress={confirm} gas={req?.gas ?? TYPICAL_RELAY_GAS} otherWallet={req?.otherWallet} style={styles.submit} />
       </View>
     </Sheet>

@@ -2,7 +2,6 @@ import {vaultAddressOf} from '@/core/active-vault';
 import {isTronNetwork, publicClientFor} from '@/core/chain';
 import {entryFor} from '@/core/follow-rule';
 import {useNetwork} from '@/core/network-store';
-import {useServices} from '@/core/services-store';
 import {IMPORTED_SECTION, useVaults} from '@/core/vault-store';
 import {useWallet} from '@/wallet/store';
 import {vaultOwnerOf} from './owned-vaults';
@@ -34,7 +33,7 @@ export async function followOwner(): Promise<void> {
     return;
   }
   // The multisig is on the phone already, for a wallet elsewhere: adding would move that entry here.
-  if (!useServices.getState().on.multisig || useVaults.getState().vaults.some((v) => v.safe?.toLowerCase() === owner.toLowerCase())) return;
+  if (useVaults.getState().vaults.some((v) => v.safe?.toLowerCase() === owner.toLowerCase())) return;
   const code = await publicClientFor(network).getCode({address: owner});
   // A plain key, or one that delegated (EIP-7702): no multisig.
   if (!code || code === '0x' || code.startsWith('0xef0100')) return;
@@ -49,10 +48,30 @@ export async function followOwner(): Promise<void> {
 }
 
 const run = () => void followOwner().catch(() => {});
-/** From the app's start on: now, and each time the network changes. */
+/** The address the app says signs is the entry's in front, however that came to be in front. */
+function keepAddress(): void {
+  const {vaults, activeIndex} = useVaults.getState();
+  const owner = vaults.find((v) => v.index === activeIndex)?.owner;
+  const {address} = useWallet.getState();
+  if (owner && address && address.toLowerCase() !== owner.toLowerCase()) useWallet.setState({account: null, address: owner});
+}
+
+/**
+ * From the app's start on: now, and each time the network or the entry in front changes. The lists of wallets carry
+ * one entry an address, its creator's: chosen there, one a multisig or another key owns here moves on to that entry.
+ */
 export function startFollowingOwner(): () => void {
   run();
-  return useNetwork.subscribe((s, prev) => {
+  const offNetwork = useNetwork.subscribe((s, prev) => {
     if (s.network !== prev.network) run();
   });
+  const offFront = useVaults.subscribe((s, prev) => {
+    if (s.activeIndex === prev.activeIndex) return;
+    keepAddress();
+    run();
+  });
+  return () => {
+    offNetwork();
+    offFront();
+  };
 }

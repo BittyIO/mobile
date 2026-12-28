@@ -1,5 +1,6 @@
 import type {Address, Hex} from 'viem';
 import {apiFetch, apiUrl, type Network} from '@/core/chain';
+import {displaySymbol} from '@/core/format';
 import {getFlag, setFlag} from '@/core/prefs';
 
 /**
@@ -36,6 +37,18 @@ export type TestCoinsAt = {network: Network; vault: Address; holds: boolean | nu
 /** Where they are still to be offered: read, none held, and none ever had. */
 export const wantsTestCoins = (at: TestCoinsAt[]): TestCoinsAt[] =>
   at.filter((a) => hasTestCoins(a.network) && a.holds === false && !hadTestCoins(a.network, a.vault));
+
+type HeldRow = {symbol: string; network?: Network; wallet?: number; free?: number | null};
+/**
+ * Whether the wallet `wallet` has a free USDC or USDT on `network`, by Home's `rows` of all its accounts; null while
+ * that is not read (`read` false). Not what is in Earn: saved rows can still count a deposit of the testnets'
+ * earlier USDC. Coins had and all put in Earn are the server's to know: it gives a wallet some once.
+ */
+export function coinsAt(rows: HeldRow[], network: Network, wallet: number, read: boolean): boolean | null {
+  const dollars = rows.filter((r) => r.network === network && r.wallet === wallet && ['USDC', 'USDT'].includes(displaySymbol(r.symbol)));
+  if (dollars.some((r) => (r.free ?? 0) > 0)) return true;
+  return read && dollars.every((r) => r.free != null) ? false : null;
+}
 
 export async function testCoinsFor(network: Network, vault: Address, owner?: string | null): Promise<TestCoins> {
   const res = await apiFetch(apiUrl(`${PATH}?vault=${vault}${owner ? `&owner=${owner}` : ''}`, network));

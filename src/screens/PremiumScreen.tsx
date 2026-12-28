@@ -2,6 +2,7 @@ import React, {useCallback, useState} from 'react';
 import {ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useFocusEffect, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import {SheetCard} from '@/components/SheetCard';
 import type {RootStackParamList} from '@/App';
 import {networkLabel} from '@/core/network-store';
 import {useT} from '@/i18n';
@@ -12,7 +13,7 @@ import {usePrices} from '@/vault/usePrices';
 import {useAssetCatalog} from '@/core/asset-catalog';
 import {SettingsGroup, SettingsRow as Row} from '@/components/SettingsRow';
 import {TINT} from '@/components/SettingsIcon';
-import {ServiceIcon} from '@/screens/ServicesScreen';
+import {ServiceIcon} from '@/components/ServiceIcon';
 import {Button} from '@/components/Button';
 import {Sheet} from '@/components/Sheet';
 import {useVaultWrite} from '@/components/useVaultWrite';
@@ -174,6 +175,7 @@ export function PremiumScreen() {
       {/* Last, the referral program: both get 3 months once the friend's smart wallet is activated. */}
       {REFERRAL && vault ? <ReferralSection vault={vault} network={network} /> : null}
       <Sheet visible={choosing} title={t('mobile.premium.pay_with')} onClose={() => setChoosing(false)}>
+        <SheetCard style={styles.coins}>
         {coins == null ? (
           <View style={styles.pad}>
             <ActivityIndicator />
@@ -199,6 +201,7 @@ export function PremiumScreen() {
             </Pressable>
           );
         })}
+        </SheetCard>
       </Sheet>
       {sheet}
     </ScrollView>
@@ -211,6 +214,7 @@ const makeStyles = (c: Colors) =>
     center: {alignItems: 'center', justifyContent: 'center'},
     body: {flexGrow: 1, padding: 16, gap: 20},
     pad: {padding: 16},
+    coins: {padding: 0, gap: 0},
     muted: {fontSize: 15, color: c.subtext},
     coin: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 16},
     coinIcon: {width: 28, height: 28, borderRadius: 14},

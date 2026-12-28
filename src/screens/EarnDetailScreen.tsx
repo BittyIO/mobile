@@ -4,6 +4,7 @@ import Svg, {Path, Rect} from 'react-native-svg';
 import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {Address} from 'viem';
+import {SheetCard} from '@/components/SheetCard';
 import type {RootStackParamList} from '@/App';
 import {TokenIcon} from '@/components/TokenIcon';
 import {Amount} from '@/components/Amount';
@@ -609,10 +610,12 @@ export function EarnDetailScreen() {
       {sheet}
       {claim.sheet}
       <Sheet visible={feeInfo} title={t('mobile.trade.bitty_fee')} onClose={() => setFeeInfo(false)}>
+        <SheetCard>
         <Text style={styles.feeSheetText}>
           {t('mobile.earn.fee_what', {pct: feePct})}
           {feeAtWithdraw ? ` ${t('mobile.earn.fee_at_withdraw')}` : ''}
         </Text>
+        </SheetCard>
       </Sheet>
     </ScrollView>
   );
@@ -646,7 +649,7 @@ const makeStyles = (c: Colors) =>
     card: {backgroundColor: c.card, borderRadius: 20, borderCurve: 'continuous', padding: 16, gap: 10},
     row: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12},
     feeValue: {flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1},
-    feeSheetText: {color: c.text, fontSize: 15, lineHeight: 22, paddingHorizontal: 20, paddingBottom: 24},
+    feeSheetText: {color: c.text, fontSize: 15, lineHeight: 22},
     rowLabel: {color: c.subtext, fontSize: 14, flexShrink: 1},
     rowValue: {color: c.text, fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums']},
     rowValueGood: {color: c.success},

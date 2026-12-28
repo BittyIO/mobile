@@ -1,6 +1,6 @@
 {
   "name": "bitty-mobile",
-  "version": "1.3.7",
+  "version": "1.3.8",
   "private": true,
   "license": "GPL-3.0-only",
   "description": "Bitty Wallet — iOS and Android app (React Native, on-device keyring).",
@@ -34,6 +34,7 @@
     "react-native-ble-plx": "3.4.0",
     "react-native-gesture-handler": "^2.30.0",
     "react-native-get-random-values": "^1.11.0",
+    "react-native-image-picker": "8.2.1",
     "react-native-keychain": "^9.2.0",
     "react-native-mmkv": "^3.3.0",
     "react-native-qrcode-svg": "^6.3.2",

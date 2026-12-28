@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useLayoutEffect, useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useFocusEffect, useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
+import {SheetCard} from '@/components/SheetCard';
 import type {RootStackParamList} from '@/App';
 import {getRiskConfig, isOpenRiskVersion, needsLimits, riskBoundsFor, takesShortDelay, updateRiskSettings, useAllowsZeroAllowance, type RiskConfig} from '@/vault/risk';
 import {useCapability, useVaultGate} from '@/vault/gate';
@@ -321,10 +322,10 @@ export function RiskValueScreen() {
         ) : null}
         <Sheet visible={limitInfo !== null} title={limitInfo ? t(RISK_TITLE[limitInfo]) : ''} onClose={() => setLimitInfo(null)}>
           {limitInfo ? (
-            <View style={styles.explain}>
+            <SheetCard>
               <Text style={styles.explainText}>{t(riskWhyKey(limitInfo, bridges))}</Text>
               <Text style={styles.explainSub}>{t(riskHintKey(limitInfo, bridges, open))}</Text>
-            </View>
+            </SheetCard>
           ) : null}
         </Sheet>
         <PickerSheet
@@ -348,11 +349,11 @@ export function RiskValueScreen() {
         {/* What this number is for, put as what it protects against, then its rules and what $0
             does: opened from the ⓘ in the header. */}
         <Sheet visible={explainOpen} title={t(RISK_TITLE[field])} onClose={() => setExplainOpen(false)}>
-          <View style={styles.explain}>
+          <SheetCard>
             <Text style={styles.explainText}>{t(riskWhyKey(field, bridges))}</Text>
             <Text style={styles.explainSub}>{t(riskHintKey(field, bridges, open))}</Text>
             {zeroHint ? <Text style={styles.explainSub}>{t(zeroHint)}</Text> : null}
-          </View>
+          </SheetCard>
         </Sheet>
       </ScrollView>
     </View>
@@ -364,7 +365,6 @@ const makeStyles = (c: Colors) =>
     fill: {flex: 1},
     container: {flex: 1, backgroundColor: c.bg},
     body: {flexGrow: 1, padding: 16, gap: 24},
-    explain: {gap: 12, paddingHorizontal: 4, paddingBottom: 24},
     explainSub: {color: c.subtext, fontSize: 13, lineHeight: 19},
     explainText: {color: c.text, fontSize: 15, lineHeight: 22},
     customRow: {flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10},

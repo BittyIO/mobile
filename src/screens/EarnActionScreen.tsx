@@ -1,4 +1,5 @@
 import React, {useEffect, useMemo, useState} from 'react';
+import {SheetCard, SHEET_CARD_RADIUS} from '@/components/SheetCard';
 import {EarnFeeRate, PremiumIcon, usePremiumCheck} from '@/components/PremiumNudge';
 import {useYieldFeeRates} from '@/components/useYieldFeeRates';
 import {Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View} from 'react-native';
@@ -700,6 +701,7 @@ export function EarnActionScreen() {
           amount per source — over the same inert fee-float row. Edits apply as they are made. */}
       <Sheet visible={picker && multi} title={t('vault.asset')} onClose={() => setPicker(false)} done>
         <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          <SheetCard rows>
           {fundKeys.map((k) => {
             const p = movable.find((x) => x.protocol === k);
             return (
@@ -735,6 +737,7 @@ export function EarnActionScreen() {
               onCommit={() => {}}
             />
           ) : null}
+          </SheetCard>
         </ScrollView>
       </Sheet>
       <PickerSheet
@@ -753,13 +756,13 @@ const makeStyles = (c: Colors) => StyleSheet.create({
     feeLine: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4, marginTop: 8},
     feeLabel: {fontSize: 13, color: c.subtext},
     feeLead: {flexDirection: 'row', alignItems: 'center'},
-    stopAuto: {gap: 6, marginTop: 4},
+    stopAuto: {gap: 6, marginTop: 4, backgroundColor: c.card, borderRadius: SHEET_CARD_RADIUS, padding: 14},
     stopAutoRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12},
     stopAutoLabel: {color: c.text, fontSize: 15, fontWeight: '600', flex: 1},
     stopAutoWhy: {color: c.subtext, fontSize: 12, lineHeight: 17},
   submit: {marginTop: 6},
   // The order sheet's row, verbatim: label left, figure right, controls after it. See {payField}.
-  field: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: c.input, borderRadius: 12, paddingHorizontal: 14, height: 52},
+  field: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: c.card, borderRadius: SHEET_CARD_RADIUS, paddingHorizontal: 14, height: 52},
   fieldLabel: {color: c.subtext, fontSize: 12, fontWeight: '600'},
   fieldRight: {flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, justifyContent: 'flex-end', marginLeft: 12},
   fieldInput: {flex: 1, textAlign: 'right', color: c.text, fontSize: 17, fontVariant: ['tabular-nums'], padding: 0},

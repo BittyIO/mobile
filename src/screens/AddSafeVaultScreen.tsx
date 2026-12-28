@@ -1,6 +1,6 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {ActivityIndicator, Alert, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
-import {StackActions, useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
+import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -8,6 +8,9 @@ import Svg, {Circle, Path} from 'react-native-svg';
 import {getAddress, isAddress, type Address} from 'viem';
 import {useRevealGuard} from '@/core/device-security';
 import {networkLabel, useNetwork} from '@/core/network-store';
+import {afterAdding} from '@/core/new-wallet';
+import {joinAccount} from '@/core/wallet-groups';
+import {actOn} from '@/core/network-view';
 import {planSafeDeploy, SafeReplicateError, type SafeDeploy} from '@/vault/safe-replicate';
 import {deploySafeFromKey} from '@/vault/safe-deploy';
 import {planNewSafe, type NewSafe} from '@/vault/safe-create';
@@ -78,7 +81,7 @@ export function AddSafeVaultScreen() {
   const room = useFormInsets();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   // Import a multisig: only one that exists already. Creating one is Generate a new wallet's.
-  const importOnly = !!useRoute<RouteProp<RootStackParamList, 'AddSafeVault'>>().params?.existing;
+  const {existing: importOnly = false, into} = useRoute<RouteProp<RootStackParamList, 'AddSafeVault'>>().params ?? {};
   const network = useNetwork((s) => s.network);
   const selectVault = useWallet((s) => s.selectVault);
 
@@ -167,9 +170,12 @@ export function AddSafeVaultScreen() {
               const p = plan ?? (await planNewSafe({network, owners, threshold}));
               const info = await deploySafeFromKey({key, network, factory: p.factory, data: p.data, safe: p.address});
               if (!info) return;
+              const before = useVaults.getState().vaults;
               selectVault(useVaults.getState().addSafe(info.address, {address: key}));
+              joinAccount(into, before);
+              actOn(network);
               showToast('success', t('mobile.safe.created'));
-              nav.dispatch(StackActions.popToTop());
+              afterAdding(nav, before, into);
             } catch (e) {
               setError(String((e as Error)?.message ?? e));
             } finally {
@@ -282,8 +288,12 @@ export function AddSafeVaultScreen() {
       if (!info.owners.some((o) => o.toLowerCase() === key.toLowerCase())) return setError(t('mobile.safe.key_not_owner', {address: key}));
       // A vault the Safe was given keeps its first owner's address, on this chain only.
       const at = vault.toLowerCase() === ownerVaultAddress(safe, network).toLowerCase() ? undefined : {vault, network};
+      const before = useVaults.getState().vaults;
       selectVault(useVaults.getState().addSafe(safe, {address: key}, at));
-      nav.dispatch(StackActions.popToTop());
+      joinAccount(into, before);
+      // Where it was found, whatever network it was on before.
+      actOn(network);
+      afterAdding(nav, before, into);
     } finally {
       setBusy(false);
     }

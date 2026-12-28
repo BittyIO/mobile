@@ -7,7 +7,7 @@ import {makeSettingsStyles} from '@/components/SettingsRow';
 import {SettingsIcon} from '@/components/SettingsIcon';
 import {VaultFeeSettings} from '@/components/VaultFeeSettings';
 import {OwnerWalletCard} from '@/components/FeePayer';
-import {useNetwork} from '@/core/network-store';
+import {networkLabel, useNetwork} from '@/core/network-store';
 import {useActiveFeePayer} from '@/vault/useFeePayer';
 import {useVaults} from '@/core/vault-store';
 import {useRotationOn} from '@/wallet/rotation-store';
@@ -105,6 +105,8 @@ export function NetworkFeeScreen() {
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical contentInsetAdjustmentBehavior="automatic" style={styles.container} contentContainerStyle={styles.body}>
+      {/* Which network it is of: the title is every network's. */}
+      <Text style={styles.groupLabel}>{networkLabel(network, t)}</Text>
       <View style={styles.group}>
         {way('vault', t('mobile.fees.payer_vault'), 'NetworkFeeVault')}
         {way('owner', t('mobile.fees.payer_owner'), 'NetworkFeeOwner', true, !canChoose)}

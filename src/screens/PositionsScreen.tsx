@@ -64,7 +64,7 @@ export function PositionsScreen() {
   // Under All networks the same asset on two chains is one position: its amounts, value, cost and P&L
   // summed (see {mergePositions}). One network's list passes through as it is.
   const merged = useMemo(
-    () => mergePositions(lists.filter((l): l is Position[] => !!l)).sort((x, y) => (y.marketValue ?? 0) - (x.marketValue ?? 0)),
+    () => mergePositions(lists.filter((l): l is Position[] => !!l).map((l) => l.filter((p) => p.amount > 0))).sort((x, y) => (y.marketValue ?? 0) - (x.marketValue ?? 0)),
     [lists],
   );
   const iconOf = (symbol: string) => parts.map((p) => p.held.find((h) => h.symbol === symbol)?.icon).find((x) => !!x);

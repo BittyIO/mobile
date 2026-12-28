@@ -2,7 +2,6 @@ import React, {useCallback, useState} from 'react';
 import {RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useFocusEffect, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
-import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
 import {erc20Abi, formatUnits, zeroAddress, type Address} from 'viem';
 import type {RootStackParamList} from '@/App';
 import {NATIVE, publicClientFor} from '@/core/chain';
@@ -14,7 +13,7 @@ import {accountEnergy, accountStake, type TronEnergy, type TronStake} from '@/tr
 import {evmToTron} from '@/tron/address';
 import type {TronChain} from '@/tron/config';
 import {fetchTronStakePosition, getTronUnstake, TRON_STAKE, tronStakeAdapter} from '@/vault/tron-stake';
-import {useTransparentHeaderInset} from '@/components/header-inset';
+import {useBottomRoom, useTransparentHeaderInset} from '@/components/header-inset';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {EarnRow, EarnTable} from './EarnScreen';
@@ -35,7 +34,7 @@ export function TronEnergyScreen() {
   const c = useColors();
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const tabBarHeight = useBottomTabBarHeight();
+  const bottomRoom = useBottomRoom();
   const headerHeight = useTransparentHeaderInset();
   const network = useNetwork((s) => s.network);
   const active = useActiveAccount(network);
@@ -127,7 +126,7 @@ export function TronEnergyScreen() {
         style={styles.container}
         showsVerticalScrollIndicator={false}
         alwaysBounceVertical
-        contentContainerStyle={[styles.content, {paddingTop: 8, paddingBottom: tabBarHeight + 16}]}
+        contentContainerStyle={[styles.content, {paddingTop: 8, paddingBottom: bottomRoom + 16}]}
         contentInset={{top: headerHeight}}
         contentOffset={{x: 0, y: -headerHeight}}
         scrollIndicatorInsets={{top: headerHeight}}

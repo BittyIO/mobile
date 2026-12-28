@@ -1,18 +1,19 @@
 import React, {useEffect, useMemo} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {useNavigation} from '@react-navigation/native';
+import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
+import type {RootStackParamList} from '@/App';
 import {useVaults} from '@/core/vault-store';
 import {useHiddenWallets} from '@/core/account-mode';
 import {asShown} from '@/core/format';
 import {CopyButton} from '@/components/CopyButton';
-import {hiddenGroups} from '@/components/hidden-groups';
+import {hiddenGroups, hiddenIn} from '@/components/hidden-groups';
 import {SettingsGroup} from '@/components/SettingsRow';
 import {useT} from '@/i18n';
 import {MONO, useStyles, type Colors} from '@/theme';
-import {walletRows} from './WalletListScreen';
+import {walletRows} from '@/core/wallet-groups';
 
 /**
- * Manage wallets › Hidden wallets, in wallet mode: the normal wallets hidden from their list, by seed phrase,
+ * Account details › Hidden wallets, in wallet mode: the normal wallets hidden from their list, by seed phrase,
  * each with Restore, as {RemovedVaultsScreen} is for smart ones. Closes itself once there is nothing left on it.
  */
 export function HiddenWalletsScreen() {
@@ -22,7 +23,11 @@ export function HiddenWalletsScreen() {
   const vaults = useVaults((s) => s.vaults);
   const hidden = useHiddenWallets((s) => s.hidden);
   const restore = useHiddenWallets((s) => s.restore);
-  const rows = useMemo(() => walletRows(vaults, hidden, 'hidden'), [vaults, hidden]);
+  const {group} = useRoute<RouteProp<RootStackParamList, 'HiddenWallets'>>().params;
+  const rows = useMemo(() => {
+    const its = hiddenIn(group, vaults);
+    return walletRows(vaults, hidden, 'hidden').filter((r) => its(r.entry));
+  }, [vaults, hidden, group]);
 
   useEffect(() => {
     if (rows.length === 0) nav.goBack();

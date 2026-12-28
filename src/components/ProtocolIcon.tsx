@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Image, Pressable, StyleSheet, Text, View, type ImageSourcePropType} from 'react-native';
+import {SheetCard} from '@/components/SheetCard';
 import {useStyles, type Colors} from '@/theme';
 // Re-exported so the existing callers keep their import; the rule itself lives with the names.
 import {protocolDisplayName} from '@/core/protocols';
@@ -124,7 +125,6 @@ const makeStyles = (c: Colors) =>
     chipText: {color: c.subtext, fontSize: 13, fontWeight: '600'},
     badge: {flexDirection: 'row', alignItems: 'center', gap: 6},
     badgeText: {color: c.subtext, fontSize: 13, fontWeight: '600'},
-    info: {gap: 16, paddingTop: 4, paddingBottom: 24},
     infoHead: {flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1},
     infoName: {color: c.text, fontSize: 18, fontWeight: '700'},
     infoText: {color: c.text, fontSize: 15, lineHeight: 22},
@@ -164,9 +164,9 @@ export function ProtocolChip({name, size = 14, uri}: {name: string; size?: numbe
           </View>
         }
         onClose={() => setOpen(false)}>
-        <View style={styles.info}>
+        <SheetCard>
           <Text style={styles.infoText}>{t(`mobile.protocols.${brand}`)}</Text>
-        </View>
+        </SheetCard>
       </Sheet>
     </>
   );

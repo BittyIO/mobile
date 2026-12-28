@@ -1,0 +1,253 @@
+import React, {useEffect, useState} from 'react';
+import {Animated, BackHandler, Dimensions, Easing, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {GestureHandlerRootView} from 'react-native-gesture-handler';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import Svg, {Path} from 'react-native-svg';
+import {create} from 'zustand';
+import {AddAccountSheet} from '@/components/AddAccountSheet';
+import {SideSwipe, type SideDrag} from '@/components/SideSwipe';
+import {PhraseAvatar, useGroupName} from '@/components/PhraseAvatar';
+import {TabIcon} from '@/components/TabIcon';
+import {WalletStack} from '@/components/WalletStack';
+import {MoreIcon} from '@/components/TradeMenu';
+import {navigationRef} from '@/core/open-link';
+import {keepListsOf} from '@/core/favorites-store';
+import {keepWidgetsOf} from '@/core/home-widgets';
+import {keepNamesOf} from '@/core/user-names';
+import {keepPicturesOf} from '@/core/user-pictures';
+import {useVaults} from '@/core/vault-store';
+import {groupOf, otherUsers, ownGroupOf, pickGroup, useGroup, walletsOf} from '@/core/wallet-groups';
+import {listPhrases, usePhrasesVersion} from '@/wallet/keyring';
+import {useT} from '@/i18n';
+import {useColors, useIsDark, useStyles, type Colors} from '@/theme';
+
+/** Whether the drawer is out, or being pulled out or not by a finger (`dragging`). */
+const useDrawer = create<{open: boolean; dragging: boolean}>(() => ({open: false, dragging: false}));
+/** How far out it is, 0 to 1: moved by the finger, else on its way to where `open` says. */
+const shown = new Animated.Value(0);
+const drawerWidth = () => Math.min(330, Dimensions.get('window').width * 0.84);
+const settle = (open: boolean) => useDrawer.setState({open, dragging: false});
+
+export const openAccounts = () => settle(true);
+const close = () => settle(false);
+
+const drawTo = (at: number) => shown.setValue(Math.max(0, Math.min(1, at)));
+
+/** When Android last took a swipe that began at Home's left edge for its Back. */
+let takenAt = 0;
+/** The longest a finger rests between that and letting go, which is when Back comes. */
+const HELD_MS = 3_000;
+/**
+ * Android's Back on Home: from the left edge it is the swipe that brings the drawer out, which the system took.
+ * The Back button, or a swipe from the right, leaves the app as ever. For a screen's focus effect.
+ */
+export function drawerOnBack(): () => void {
+  const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    const edge = Date.now() - takenAt < HELD_MS;
+    takenAt = 0;
+    if (!edge || useDrawer.getState().open) return false;
+    settle(true);
+    return true;
+  });
+  return () => back.remove();
+}
+
+/** The swipe from the left edge of Home: the drawer comes out with the finger. */
+export const drawerOut: SideDrag = {
+  start: () => useDrawer.setState({dragging: true}),
+  move: (dx) => drawTo(dx / drawerWidth()),
+  end: (dx, vx) => settle(vx > 300 || (vx > -300 && dx > drawerWidth() / 3)),
+  taken: () => {
+    takenAt = Date.now();
+    settle(false);
+  },
+};
+/** And the swipe to the left that puts it back, from anywhere on the screen. */
+const drawerBack: SideDrag = {
+  start: () => useDrawer.setState({dragging: true}),
+  move: (dx) => drawTo(1 + dx / drawerWidth()),
+  end: (dx, vx) => settle(!(vx < -300 || -dx > drawerWidth() / 3)),
+};
+
+/**
+ * The app with the drawer beside it, off the screen to the left: as it comes in, everything here (`children`, bars
+ * included) goes to the right with it, by the avatar at the top left of Home or a swipe from its left edge.
+ * Closed by a tap on what is left of the page, or by pushing it back.
+ */
+export function DrawerFrame({children}: {children: React.ReactNode}) {
+  const {t} = useT();
+  const styles = useStyles(makeStyles);
+  const {open, dragging} = useDrawer();
+  // There through its own exit, so it is seen to go back where it came from.
+  const [mounted, setMounted] = useState(open);
+  useEffect(() => {
+    if (open || dragging) setMounted(true);
+    if (dragging) return;
+    const run = Animated.timing(shown, {toValue: open ? 1 : 0, duration: open ? 240 : 200, easing: Easing.out(Easing.cubic), useNativeDriver: true});
+    run.start(({finished}) => finished && !open && setMounted(false));
+    return () => run.stop();
+  }, [open, dragging]);
+  // The app locked, or the wallet deleted: not open when it is back.
+  useEffect(() => close, []);
+  useEffect(() => {
+    if (!open) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      close();
+      return true;
+    });
+    return () => back.remove();
+  }, [open]);
+
+  const width = drawerWidth();
+  return (
+    <GestureHandlerRootView style={styles.all}>
+      <SideSwipe way="back" drag={drawerBack} enabled={mounted}>
+        <View style={styles.frame}>
+          <Animated.View style={[styles.all, {transform: [{translateX: shown.interpolate({inputRange: [0, 1], outputRange: [0, width]})}]}]}>
+            <View style={styles.all} accessibilityElementsHidden={open} importantForAccessibility={open ? 'no-hide-descendants' : 'auto'}>
+              {children}
+            </View>
+            {mounted ? (
+              <Animated.View style={[StyleSheet.absoluteFill, styles.rest, {opacity: shown}]}>
+                <Pressable style={styles.all} onPress={close} accessibilityRole="button" accessibilityLabel={t('common.cancel')} />
+              </Animated.View>
+            ) : null}
+          </Animated.View>
+          {mounted ? (
+            <Animated.View style={[styles.drawer, {width, transform: [{translateX: shown.interpolate({inputRange: [0, 1], outputRange: [-width, 0]})}]}]}>
+              <Accounts />
+            </Animated.View>
+          ) : null}
+        </View>
+      </SideSwipe>
+    </GestureHandlerRootView>
+  );
+}
+
+/**
+ * Choose account, in the drawer. Every account: the seed phrases, then each imported key, multisig and watched
+ * address. The one in front has its row tinted; tapping another puts it in front; Home is of it. A ⋯ opens an account's
+ * details, the one place its name and picture are changed (AccountDetailScreen). A new one is the plus beside the
+ * title (AddAccountSheet). Last, always in sight, Settings, the whole app's.
+ */
+function Accounts() {
+  const {t} = useT();
+  const c = useColors();
+  const styles = useStyles(makeStyles);
+  const insets = useSafeAreaInsets();
+  const vaults = useVaults((s) => s.vaults);
+  const front = useGroup();
+  const nameOf = useGroupName();
+  usePhrasesVersion();
+  // What was kept for accounts no longer on the phone goes; one moved into another keeps its own, to go back to.
+  useEffect(() => {
+    const all = useVaults.getState().vaults;
+    const ids = [...listPhrases().map((p) => p.id), ...all.flatMap((v) => [groupOf(v, all), ownGroupOf(v, all)])];
+    keepPicturesOf(ids);
+    keepNamesOf(ids);
+    keepWidgetsOf(ids);
+    keepListsOf(ids);
+  }, []);
+
+  const details = (id: string) => {
+    close();
+    if (navigationRef.isReady()) navigationRef.navigate('AccountDetail', {id});
+  };
+
+  const settings = () => {
+    close();
+    if (navigationRef.isReady()) navigationRef.navigate('Settings');
+  };
+  // The sheet comes up over the drawer, which goes once something is chosen on it.
+  const [adding, setAdding] = useState(false);
+
+  // The accent's tint as it is over the drawer's own colour: solid, for the rings between the little icons to match.
+  const chosen = useIsDark() ? '#192F46' : '#E2F0FF';
+
+  const row = (id: string) => {
+    const wallets = walletsOf(id, vaults);
+    const count = wallets.length;
+    const name = nameOf(id);
+    const on = id === front;
+    return (
+      <Pressable
+        key={id}
+        style={({pressed}) => [styles.row, styles.wallet, on && {backgroundColor: chosen}, pressed && styles.pressed]}
+        onPress={() => {
+          // One with every wallet hidden has nothing to put in front.
+          if (!count) return details(id);
+          pickGroup(id);
+          close();
+        }}
+        accessibilityRole="button"
+        accessibilityLabel={`${name}, ${t('mobile.phrases.wallets_count', {count})}`}
+        accessibilityState={{selected: on}}>
+        <PhraseAvatar group={id} size={40} />
+        <View style={styles.text}>
+          <Text style={styles.name} numberOfLines={1}>
+            {name}
+          </Text>
+          {/* Only one goes without saying. */}
+          {count === 1 ? null : <WalletStack wallets={wallets} on={on ? chosen : c.card} />}
+        </View>
+        <Pressable
+          onPress={() => details(id)}
+          // Not towards the name: a tap there chooses the wallet.
+          hitSlop={{top: 14, bottom: 14, left: 4, right: 16}}
+          style={({pressed}) => pressed && styles.pressed}
+          accessibilityRole="button"
+          accessibilityLabel={`${t('mobile.phrases.details')}: ${name}`}>
+          <MoreIcon color={c.subtext} />
+        </Pressable>
+      </Pressable>
+    );
+  };
+
+  const accounts = [...listPhrases().map((p) => p.id), ...otherUsers(vaults)];
+  return (
+    <View style={[styles.all, {paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8}]} accessibilityViewIsModal>
+      <View style={styles.head}>
+        <Text style={styles.title} numberOfLines={1}>
+          {t('mobile.phrases.choose')}
+        </Text>
+        <Pressable
+          onPress={() => setAdding(true)}
+          hitSlop={12}
+          style={({pressed}) => [styles.plus, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel={t('mobile.account.add_account')}>
+          <Svg width={22} height={22} viewBox="0 0 24 24">
+            <Path d="M12 5v14M5 12h14" stroke={c.accent} strokeWidth={2.2} strokeLinecap="round" fill="none" />
+          </Svg>
+        </Pressable>
+      </View>
+      <ScrollView style={styles.all} showsVerticalScrollIndicator={false}>
+        {accounts.map(row)}
+      </ScrollView>
+      <Pressable style={({pressed}) => [styles.row, styles.divider, pressed && styles.pressed]} onPress={settings} accessibilityRole="button">
+        <TabIcon name="Settings" color={c.text} size={24} />
+        <Text style={styles.name}>{t('vault.settings')}</Text>
+      </Pressable>
+      <AddAccountSheet visible={adding} onClose={() => setAdding(false)} onLeave={close} />
+    </View>
+  );
+}
+
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+    all: {flex: 1},
+    frame: {flex: 1, overflow: 'hidden', backgroundColor: c.bg},
+    // What is left of the page in sight: a tap on it is a way back, not a tap on the page.
+    rest: {backgroundColor: c.overlay},
+    drawer: {position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: c.card},
+    head: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingHorizontal: 16, paddingVertical: 10},
+    title: {color: c.text, fontSize: 22, fontWeight: '700', flexShrink: 1},
+    row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 68, paddingVertical: 12, paddingHorizontal: 16},
+    // In from the drawer's sides, for the tint's round corners; what is in it stays in line with the title.
+    wallet: {marginHorizontal: 8, paddingHorizontal: 8, borderRadius: 16},
+    divider: {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
+    text: {flex: 1, gap: 4},
+    name: {color: c.text, fontSize: 16, fontWeight: '600'},
+    plus: {width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bg},
+    pressed: {opacity: 0.6},
+  });

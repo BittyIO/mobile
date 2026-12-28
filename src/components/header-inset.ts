@@ -25,3 +25,16 @@ export function useFormInsets(): {top: number; bottom: number} {
   const {bottom} = useSafeAreaInsets();
   return {top, bottom: Platform.OS === 'ios' ? bottom : 0};
 }
+
+const scrollInsets = (top: number, bottom: number) => ({
+  scroll: {contentInset: {top}, contentOffset: {x: 0, y: -top}, scrollIndicatorInsets: {top}, automaticallyAdjustContentInsets: false},
+  content: {paddingTop: 8, paddingBottom: bottom + 16},
+});
+
+/** What a page's content must clear at the bottom: the home indicator. */
+export const useBottomRoom = (): number => useSafeAreaInsets().bottom;
+
+/** A scrolling page's props: its content starts below the translucent header and ends above the home indicator, and shows through both. */
+export function usePageInsets() {
+  return scrollInsets(useTransparentHeaderInset(), useBottomRoom());
+}

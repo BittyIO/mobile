@@ -49,6 +49,8 @@ const STATS_WAIT_MS = 2_500;
 const SERVER_WAIT_MS = 10_000;
 const SERVER_OFF_MS = 60_000;
 const AGAIN_MS = 5_000;
+/** A seed phrase's wallets are asked for a few at a time. */
+const WALLETS_AT_ONCE = 4;
 
 function savedRows(key: string): HoldingData[] | null {
   try {
@@ -195,7 +197,8 @@ async function fromServer(s: ServedNetwork, network: Network, address: Address, 
 }
 
 const seq = new Map<string, number>();
-type Account = {network: Network; address: Address; isVault: boolean};
+/** `wallet`: its entry, where several wallets are read together. */
+type Account = {network: Network; address: Address; isVault: boolean; wallet?: number};
 /** The settled transactions each slot was last read for: the Overview and Earn both watch for them. */
 const readFor = new Map<string, string>();
 
@@ -263,34 +266,41 @@ async function askServer(address: Address, networks: Network[], fresh: boolean):
 async function loadMany(accounts: Account[], fresh = false, again = true): Promise<void> {
   const groups = new Map<string, Account[]>();
   for (const a of accounts) groups.set(a.address.toLowerCase(), [...(groups.get(a.address.toLowerCase()) ?? []), a]);
+  const queue = [...groups.values()];
+  const next = async (): Promise<void> => {
+    const group = queue.shift();
+    if (!group) return;
+    await loadWallet(group, fresh, again).catch(() => {});
+    return next();
+  };
+  await Promise.all(Array.from({length: WALLETS_AT_ONCE}, next));
+}
+
+async function loadWallet(group: Account[], fresh: boolean, again: boolean): Promise<void> {
+  const runs = group.map((a) => ({a, run: begin(a.network, a.address)}));
+  // Which tokens the phone lists: without the server's own list, one the build does not know would be missing.
+  const lists = Promise.all(group.map((a) => (hasCatalog(a.network) ? void fetchCatalog(a.network) : fetchCatalog(a.network).catch(() => null))));
+  const [served] = await Promise.all([askServer(group[0].address, group.map((a) => a.network), fresh), lists]);
+  const aged: Account[] = [];
   await Promise.all(
-    [...groups.values()].map(async (group) => {
-      const runs = group.map((a) => ({a, run: begin(a.network, a.address)}));
-      // Which tokens the phone lists: without the server's own list, one the build does not know would be missing.
-      const lists = Promise.all(group.map((a) => (hasCatalog(a.network) ? void fetchCatalog(a.network) : fetchCatalog(a.network).catch(() => null))));
-      const [served] = await Promise.all([askServer(group[0].address, group.map((a) => a.network), fresh), lists]);
-      const aged: Account[] = [];
-      await Promise.all(
-        runs.map(async ({a, run}) => {
-          if (!run.current()) return;
-          const s = served.find((x) => x.network === a.network);
-          // Older than what the phone read itself, after a transaction of its own: that one stands.
-          if (s && s.at < (run.slot()?.from ?? 0)) {
-            aged.push(a);
-            return run.end();
-          }
-          const got = s ? await fromServer(s, a.network, a.address, a.isVault, run.slot()?.rows ?? null).catch(() => null) : null;
-          if (!run.current()) return;
-          if (!s || !got) return load(a);
-          run.keep(got, s.at);
-          run.end();
-          if (servedAged(s, Date.now())) aged.push(a);
-        }),
-      );
-      // The server was reading new ones behind that answer: ask once more for them.
-      if (again && aged.length) setTimeout(() => void loadMany(aged, false, false), AGAIN_MS);
+    runs.map(async ({a, run}) => {
+      if (!run.current()) return;
+      const s = served.find((x) => x.network === a.network);
+      // Older than what the phone read itself, after a transaction of its own: that one stands.
+      if (s && s.at < (run.slot()?.from ?? 0)) {
+        aged.push(a);
+        return run.end();
+      }
+      const got = s ? await fromServer(s, a.network, a.address, a.isVault, run.slot()?.rows ?? null).catch(() => null) : null;
+      if (!run.current()) return;
+      if (!s || !got) return load(a);
+      run.keep(got, s.at);
+      run.end();
+      if (servedAged(s, Date.now())) aged.push(a);
     }),
   );
+  // The server was reading new ones behind that answer: ask once more for them.
+  if (again && aged.length) setTimeout(() => void loadMany(aged, false, false), AGAIN_MS);
 }
 
 export type AllHoldings = {
@@ -306,6 +316,8 @@ export type AllHoldings = {
   missing: Network[];
   loading: boolean;
   slotOf: (n: Network) => HoldingData[] | null;
+  /** One wallet's part of the total, by its entry; null when none of its networks has figures. */
+  totalOf: (wallet: number) => number | null;
   refresh: () => void;
 };
 
@@ -329,6 +341,24 @@ export function useAllHoldings(on: boolean): AllHoldings {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [list, at, vaults, front, modes, kind, general, hidden],
   );
+  return useHoldings(accounts, on);
+}
+
+/** The same of several wallets together, on `networks`: each row says whose it is (`wallet`). */
+export function useWalletsHoldings(wallets: {index: number; address: Address}[], networks: Network[], on: boolean): AllHoldings {
+  const list = networks.join(',');
+  const accounts = useMemo(
+    () =>
+      wallets.flatMap((w) =>
+        (list ? (list.split(',') as Network[]) : []).map((network) => ({network, address: w.address, isVault: !isWalletAddress(w.address), wallet: w.index})),
+      ),
+    [wallets, list],
+  );
+  return useHoldings(accounts, on);
+}
+
+function useHoldings(accounts: Account[], on: boolean): AllHoldings {
+  const vaults = useVaults((s) => s.vaults);
   const sig = accounts.map((a) => keyOf(a.network, a.address)).join(',');
   const byKey = useSlots((s) => s.byKey);
   // Later keys learnt after an unlock or an import: whose the wallet is on each network is asked again.
@@ -381,7 +411,7 @@ export function useAllHoldings(on: boolean): AllHoldings {
       accounts.map((a) => {
         const key = keyOf(a.network, a.address);
         const slot = byKey[key] ?? {rows: savedRows(key), stale: true, loading: true, at: 0, from: 0};
-        return {network: a.network as string, ...slot, rows: slot.rows && markViewOnly(slot.rows, ownerOnPhone)};
+        return {network: a.network as string, wallet: a.wallet, ...slot, rows: slot.rows && markViewOnly(a.wallet == null ? slot.rows : slot.rows.map((r) => ({...r, wallet: a.wallet})), ownerOnPhone)};
       }),
     // What ownerOnPhone reads: the wallets on the phone and the later keys known.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -404,9 +434,13 @@ export function useAllHoldings(on: boolean): AllHoldings {
     total: joined.total,
     ready,
     known: joined.known || accounts.length === 0,
-    missing: joined.missing.filter((n) => late.has(n)) as Network[],
+    missing: [...new Set(joined.missing)].filter((n) => late.has(n)) as Network[],
     loading: slots.some((s) => s.loading),
     slotOf: (n) => slots.find((s) => s.network === n)?.rows ?? null,
+    totalOf: (wallet) => {
+      const its = joinNetworks(slots.filter((s) => s.wallet === wallet));
+      return its.known ? its.total : null;
+    },
     refresh: () => loadAll(0, true),
   };
 }

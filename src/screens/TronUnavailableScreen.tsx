@@ -1,9 +1,8 @@
 import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
-import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
 import {useT} from '@/i18n';
 import {useStyles, type Colors} from '@/theme';
-import {useTransparentHeaderInset} from '@/components/header-inset';
+import {useBottomRoom, useTransparentHeaderInset} from '@/components/header-inset';
 import {NetworkIcon} from '@/components/NetworkSwitcher';
 import {networkLabel, useNetwork} from '@/core/network-store';
 
@@ -16,11 +15,11 @@ export function TronUnavailableScreen({feature}: {feature: 'earn' | 'trade' | 'b
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const headerHeight = useTransparentHeaderInset();
-  const tabBarHeight = useBottomTabBarHeight();
+  const bottomRoom = useBottomRoom();
   // A vault network with no protocol on it.
   const net = useNetwork((s) => s.network);
   return (
-    <View style={[styles.container, {paddingTop: headerHeight, paddingBottom: tabBarHeight}]}>
+    <View style={[styles.container, {paddingTop: headerHeight, paddingBottom: bottomRoom}]}>
       <NetworkIcon network={net} size={56} />
       <Text style={styles.title}>
         {feature === 'bridge'

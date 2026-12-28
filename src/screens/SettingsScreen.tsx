@@ -1,9 +1,6 @@
-import {useTransparentHeaderInset} from '@/components/header-inset';
-import {useWalletMode} from '@/core/account-mode';
-import {useNetwork} from '@/core/network-store';
-import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
+import {usePageInsets} from '@/components/header-inset';
 import React, {useState} from 'react';
-import {Alert, Platform, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Alert, Platform, ScrollView, StyleSheet, View} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
@@ -14,7 +11,6 @@ import {useCurrency, useDisplayCurrency, CURRENCIES, currencyLabel, type Currenc
 import Svg, {Circle, Path, Rect} from 'react-native-svg';
 import {useAppearance, APPEARANCES, useColors, useStyles, type Colors} from '@/theme';
 import {SettingsRow as Row, makeSettingsStyles} from '@/components/SettingsRow';
-import {useActiveVaultAddress} from '@/core/active-vault';
 import {APP_VERSION} from '@/core/app-version';
 import {fetchUpdateInfo, isNewer, promptUpdate} from '@/core/app-update';
 import {LegalSheet} from '@/components/LegalSheet';
@@ -52,10 +48,10 @@ function AppearanceIcon({name, color}: {name: string; color: string}) {
 }
 
 /**
- * Settings tab. Three cards, in this order: the vault's own configuration (each row pushes its
- * page), then the app itself — language and appearance — then the links.
+ * Settings, from the drawer: the whole app's, of no wallet in particular. Three cards: the app itself — language, appearance, networks — which kinds of wallet it lists, then the links. What is set
+ * on a smart wallet itself is on its own page ({WalletSettingsScreen}).
  *
- * The cards carry no headings. Three words over three obvious lists named what the rows below
+ * The cards carry no headings. Words over obvious lists named what the rows below
  * already said, and the first one sat directly under a header that said "Me" — so the page opened
  * with two labels and no content. The gap between cards is the grouping.
  */
@@ -63,12 +59,8 @@ export function SettingsScreen() {
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const {t} = useT();
   const {language, setLanguage} = useLanguage();
-  const headerHeight = useTransparentHeaderInset();
-  const tabBarHeight = useBottomTabBarHeight();
+  const insets = usePageInsets();
   const styles = useStyles(makeStyles);
-  const network = useNetwork((s) => s.network);
-  const walletOn = useWalletMode(network);
-  const vault = useActiveVaultAddress(network);
   const {appearance, setAppearance} = useAppearance();
   const c = useColors();
 
@@ -93,6 +85,7 @@ export function SettingsScreen() {
    * a pull on it offers to reload a page that only ever changes when the user changes it, and the
    * one row with a lag has a spinner of its own while the upgrade is in flight.
    */
+
   const pickLanguage = () => setPicker('language');
 
   const pickAppearance = () => setPicker('appearance');
@@ -112,42 +105,15 @@ export function SettingsScreen() {
       // The header's height as a content INSET, not as top padding — the same as Overview and
       // Earn. The bar is translucent and the list runs under it, so the inset is what keeps the
       // first row clear of it while still letting the content show through on a scroll.
-      contentContainerStyle={[styles.body, {paddingTop: 8, paddingBottom: tabBarHeight + 16}]}
-      contentInset={{top: headerHeight}}
-      contentOffset={{x: 0, y: -headerHeight}}
-      scrollIndicatorInsets={{top: headerHeight}}
-      automaticallyAdjustContentInsets={false}>
-      {/* The vault's own settings. None in wallet mode: a wallet pays its own fee in the chain's coin
-          and has no guard, so neither page has anything to say about it. */}
-      {walletOn ? null : (
-      <View style={styles.group}>
-        {/* One row for the whole subject: which coins a fee may be billed to, and the float
-            that is never spent. They were two rows opening two sheets, and each left the
-            other's question hanging. */}
-        <Row icon="stableCoinAsGas" title={t('mobile.settings.network_fee')} onPress={() => nav.navigate('NetworkFee')} />
-        {/* The vault's guardrails — how long a loosening has to wait, and how much may leave —
-            behind one row. They were two, which was two ways of saying "open the security page":
-            both already pushed the same screen, and splitting it only asked the user to decide
-            which half they wanted before they could see either. The row now carries the page's
-            own title, so the label they tap is the heading they land on. */}
-        <Row icon="security" title={t('mobile.app.security')} onPress={() => nav.navigate('VaultSecurity')} />
-        {/* The smart contracts' versions — the vault's and each protocol adapter's — and their
-            auto-upgrade switches, after Security. No number on the row: there is more than one. */}
-        <Row icon="upgrade" title={t('mobile.settings.contract_upgrade')} onPress={() => nav.navigate('VaultUpgrade')} last />
-      </View>
-      )}
-
+      contentContainerStyle={[styles.body, insets.content]}
+      {...insets.scroll}>
       <View style={styles.group}>
         <Row icon="language" title={t('mobile.settings.language')} value={languageLabel(language)} onPress={pickLanguage} />
         <Row icon="currency" title={t('mobile.settings.currency')} value={currency} onPress={() => setPicker('currency')} />
         <Row icon="appearance" title={t('mobile.settings.appearance')} value={t(`mobile.settings.appearance_${appearance}`)} onPress={pickAppearance} />
-        {/* Which nodes this phone reads the chain from, and which networks the picker lists. With the
-            app's settings, not the vault's: it is this phone's, the same for every vault, and needs
-            no signature. */}
+        {/* Which nodes this phone reads the chain from, and which networks the picker lists. The
+            same for every wallet, like every setting here, and needs no signature. */}
         <Row icon="network" title={t('mobile.settings.network')} onPress={() => nav.navigate('NetworkSettings')} />
-        {/* Which parts of the app show at all — the general wallet, Bridge, Earn, Trade, and crypto
-            and stock assets. All on by default; see {ServicesScreen}. */}
-        <Row icon="services" title={t('mobile.services.title')} onPress={() => nav.navigate('Services')} />
         {/* Not finished: in a debug build on Android only, where it is tried over the USB cable. */}
         {__DEV__ && Platform.OS === 'android' ? <Row icon="wallet" title={t('mobile.hardware.title')} onPress={() => nav.navigate('HardwareWallets')} /> : null}
         {/* Which build this is — the first thing asked when something looks wrong — and a tap to ask
@@ -156,6 +122,8 @@ export function SettingsScreen() {
       </View>
 
       <View style={styles.group}>
+        {/* The contracts' audit reports, in the public repo: the folder, so a newer one is there too. */}
+        <Row icon="audit" title={t('mobile.settings.audit')} onPress={() => openLink('https://github.com/BittyIO/vault/tree/develop/audits/verilog', 'GitHub')} />
         <Row icon="follow" title={t('mobile.settings.follow_us')} onPress={() => openLink('https://x.com/bitty_io', 'X')} />
         {/* Both ship with the app and open in a sheet, offline, in this build's version. */}
         <Row icon="terms" title={t('mobile.settings.terms_of_use')} onPress={() => setLegal('terms')} />

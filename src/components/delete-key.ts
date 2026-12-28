@@ -3,13 +3,20 @@ import {showToast} from '@/components/Toast';
 import {useVaults, vaultLabel, type VaultRef} from '@/core/vault-store';
 import type {useT} from '@/i18n';
 import {multisigsOwnedBy} from '@/vault/safe-owners';
-import {unlockImported} from '@/wallet/keyring';
+import {importedKeys, unlockImported} from '@/wallet/keyring';
 import {useWallet} from '@/wallet/store';
 
 /** Whether imported key `key` is what this phone signs for `v` with. */
 export const signedBy = (v: VaultRef, key: string): boolean => !!v.imported && (v.signer ?? v.owner)?.toLowerCase() === key.toLowerCase();
 
-type T = ReturnType<typeof useT>['t'];
+export type T = ReturnType<typeof useT>['t'];
+
+/** The second of two confirmations. `secret`: what is deleted is the only thing that opens the money. */
+export const sure = (t: T, go: () => void, secret = true): void =>
+  Alert.alert(t('mobile.phrases.delete_sure'), secret ? t('mobile.phrases.delete_sure_body') : undefined, [
+    {text: t('common.cancel'), style: 'cancel'},
+    {text: t('mobile.phrases.delete_wallet'), style: 'destructive', onPress: go},
+  ]);
 
 /** Multisigs by the names the lists give them. */
 export const multisigNames = (refs: VaultRef[], t: T): string =>
@@ -19,12 +26,12 @@ export const multisigNames = (refs: VaultRef[], t: T): string =>
  * Delete an imported private key from this phone, with every wallet it signs for: after a warning
  * that says how many, and which multisigs it is another owner of (read from the chain first), and
  * Face ID, since only the key itself brings them back. `onDeleted` runs once it is gone, except when
- * it was the last thing on the phone: the app then starts over by itself.
+ * it was the last thing on the phone: the app then starts over by itself. `twice`: asked a second time.
  */
-export async function confirmDeleteKey(key: `0x${string}`, t: T, onDeleted: () => void): Promise<void> {
+export async function confirmDeleteKey(key: `0x${string}`, t: T, onDeleted: () => void, twice = false): Promise<void> {
   const {owned, unknown} = await multisigsOwnedBy(key);
   const {vaults} = useVaults.getState();
-  const last = !vaults.some((v) => !signedBy(v, key));
+  const last = !vaults.some((v) => !v.watch && !signedBy(v, key)) && !importedKeys().some((k) => k.toLowerCase() !== key.toLowerCase());
   const count = vaults.filter((v) => signedBy(v, key)).length;
   const names = multisigNames(owned, t);
   const body = [
@@ -32,22 +39,23 @@ export async function confirmDeleteKey(key: `0x${string}`, t: T, onDeleted: () =
     names ? t('mobile.phrases.key_delete_owner_body', {names}) : null,
     unknown ? t('mobile.phrases.key_delete_unchecked_body') : null,
   ].filter(Boolean);
+  const go = async () => {
+    if (!(await unlockImported(key).catch(() => null))) return;
+    try {
+      await useWallet.getState().removeKey(key);
+    } catch (e) {
+      Alert.alert(t('vault.failed'), String((e as Error)?.message ?? e));
+      return;
+    }
+    showToast('success', t('mobile.phrases.key_deleted'));
+    if (!last) onDeleted();
+  };
   Alert.alert(t('mobile.phrases.key_delete_title'), body.join('\n\n') || t('mobile.phrases.key_delete_unused_body'), [
     {text: t('common.cancel'), style: 'cancel'},
     {
       text: t('mobile.phrases.delete_confirm'),
       style: 'destructive',
-      onPress: async () => {
-        if (!(await unlockImported(key).catch(() => null))) return;
-        try {
-          await useWallet.getState().removeKey(key);
-        } catch (e) {
-          Alert.alert(t('vault.failed'), String((e as Error)?.message ?? e));
-          return;
-        }
-        showToast('success', t('mobile.phrases.key_deleted'));
-        if (!last) onDeleted();
-      },
+      onPress: () => (twice ? sure(t, go) : void go()),
     },
   ]);
 }

@@ -16,3 +16,13 @@ export function onlyWatched(says: Says[]): boolean {
   if (!says.length || says.includes('mine') || says.includes('unknown')) return false;
   return says.includes('not') || says.every((s) => s === 'none');
 }
+
+/**
+ * Of an account's wallets, the ones to choose from for Earn, Trade or Bridge: all but those added by their address alone, unless
+ * there are no others. Never by what a network says: empty, not activated, or another's on one network, a wallet
+ * can still be used on the next, and its page says where it cannot.
+ */
+export function toChoose<T extends {watch?: boolean}>(all: T[]): T[] {
+  const own = all.filter((w) => !w.watch);
+  return own.length ? own : all;
+}

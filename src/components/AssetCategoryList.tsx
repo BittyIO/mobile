@@ -1,4 +1,3 @@
-import {useShownAssets} from '@/core/services-store';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle} from 'react-native';
 import Svg, {Circle, Line} from 'react-native-svg';
@@ -23,8 +22,7 @@ import {useT} from '@/i18n';
  * others, and the component never grows a mode flag.
  */
 export function AssetCategoryList({
-  assets: allAssets,
-  keep,
+  assets,
   renderItem,
   /** What the search field says when empty. Defaults to "Search assets". */
   placeholder,
@@ -83,8 +81,6 @@ export function AssetCategoryList({
   selectedSet,
 }: {
   assets: Asset[];
-  /** Listed even when its service is off in Settings › Services: what the account holds. */
-  keep?: (a: Asset) => boolean;
   renderItem: (asset: Asset, index: number, last: boolean, query: string) => React.ReactNode;
   placeholder?: string;
   empty?: string;
@@ -97,8 +93,6 @@ export function AssetCategoryList({
   selectedSet?: Set<string>;
 }) {
   const {t, company} = useT();
-  // Without crypto or stock assets switched off in Settings › Services.
-  const assets = useShownAssets(allAssets, keep);
   const c = useColors();
   const styles = useStyles(makeStyles);
   type Tab = AssetCategory | 'selected';

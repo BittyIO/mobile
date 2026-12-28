@@ -1,37 +1,40 @@
 import React, {useLayoutEffect, useState} from 'react';
-import {Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Keyboard, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
-import {useNavigation} from '@react-navigation/native';
+import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {getAddress, isAddress} from 'viem';
 import type {RootStackParamList} from '@/App';
 import {publicClientFor} from '@/core/chain';
 import {useNetworks} from '@/core/network-store';
+import {afterAdding} from '@/core/new-wallet';
 import {useVaults} from '@/core/vault-store';
 import {AddressInput} from '@/components/AddressInput';
 import {Button} from '@/components/Button';
 import {QrScanner} from '@/components/QrScanner';
 import {ScanButton} from '@/components/ScanIcon';
 import {showToast} from '@/components/Toast';
+import {joinAccount} from '@/core/wallet-groups';
 import {useWallet} from '@/wallet/store';
 import {useT} from '@/i18n';
-import {MONO, useColors, useStyles, type Colors} from '@/theme';
+import {MONO, useStyles, type Colors} from '@/theme';
 
 /** The longest adding waits to learn whether the address is a plain one. */
 const LOOK_MS = 5_000;
 
 /**
  * Add a new wallet › Watch a wallet: any address, looked at without its key. Typed, pasted or scanned;
- * nothing secret is asked for. One already on this phone is put in front instead.
+ * nothing secret is asked for. One already on this phone is put in front instead, as it was named there.
+ *
+ * Its name and its look are given on the page after ({afterAdding}).
  */
 export function WatchWalletScreen() {
   const {t} = useT();
   const styles = useStyles(makeStyles);
-  const c = useColors();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const into = useRoute<RouteProp<RootStackParamList, 'WatchWallet'>>().params?.into;
   const networks = useNetworks();
   const [draft, setDraft] = useState('');
-  const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -58,10 +61,12 @@ export function WatchWalletScreen() {
         ),
         new Promise<boolean>((done) => setTimeout(() => done(false), LOOK_MS)),
       ]);
-      const {index, existing} = useVaults.getState().addWatch(address, plain, name);
+      const before = useVaults.getState().vaults;
+      const {index, existing} = useVaults.getState().addWatch(address, plain, '');
       useWallet.getState().selectVault(index);
+      joinAccount(into, before);
       showToast('success', t(existing ? 'mobile.watch.already' : 'mobile.watch.added'));
-      nav.popToTop();
+      afterAdding(nav, before, into);
     } finally {
       setBusy(false);
     }
@@ -84,20 +89,6 @@ export function WatchWalletScreen() {
         )}
       </View>
       {error ? <Text style={styles.warn}>{error}</Text> : null}
-      {/* Left empty, it is numbered as the others are ("Watch-only wallet 1"). */}
-      <View style={styles.field}>
-        <TextInput
-          value={name}
-          onChangeText={setName}
-          placeholder={t('mobile.payments.recipient_name')}
-          placeholderTextColor={c.subtext}
-          maxLength={40}
-          autoCorrect={false}
-          returnKeyType="done"
-          editable={!busy}
-          style={styles.name}
-        />
-      </View>
       <Button title={t('vault.add')} onPress={onAdd} loading={busy} disabled={busy || !draft} />
       <QrScanner
         visible={scanning}
@@ -118,7 +109,6 @@ const makeStyles = (c: Colors) =>
     field: {flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 56, backgroundColor: c.input, borderRadius: 14, paddingLeft: 14, paddingRight: 10, borderWidth: 1, borderColor: 'transparent'},
     fieldError: {borderColor: c.danger},
     input: {flex: 1, color: c.text, fontSize: 14, fontFamily: MONO, paddingVertical: 16},
-    name: {flex: 1, color: c.text, fontSize: 15, paddingVertical: 16},
     pill: {paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: c.accentSoft},
     pillText: {color: c.accent, fontSize: 13, fontWeight: '600'},
     warn: {color: c.danger, fontSize: 13, lineHeight: 18},

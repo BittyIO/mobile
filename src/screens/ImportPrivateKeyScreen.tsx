@@ -5,6 +5,7 @@ import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {privateKeyToAddress} from 'viem/accounts';
 import type {RootStackParamList} from '@/App';
 import {Button} from '@/components/Button';
+import {ImportedKeys} from '@/components/ImportedKeys';
 import {QrScanner} from '@/components/QrScanner';
 import {ScanButton} from '@/components/ScanIcon';
 import {SecretKeyInput} from '@/components/SecretKeyInput';
@@ -15,6 +16,8 @@ import {parsePrivateKey} from '@/wallet/keyring';
 import {hideOwnerWallets} from '@/vault/owner-wallets';
 import {multisigNames} from '@/components/delete-key';
 import {useVaults, type VaultRef} from '@/core/vault-store';
+import {afterAdding} from '@/core/new-wallet';
+import {joinAccount} from '@/core/wallet-groups';
 import {useWallet} from '@/wallet/store';
 import {useT} from '@/i18n';
 import {useStyles, type Colors, MONO} from '@/theme';
@@ -22,7 +25,7 @@ import {useStyles, type Colors, MONO} from '@/theme';
 /**
  * Vaults › Import a private key: a key from another wallet, kept on this phone behind Face ID like a
  * recovery phrase, and the vault it owns (the one the factory derives from it) put in front, listed
- * under Imported private keys.
+ * under Imported private keys. Below, the ones imported before ({ImportedKeys}).
  *
  * The key is typed, pasted or scanned (the header's button) into a hidden field and lives in this
  * page's state only until it is stored. A scanned key is filled in, not imported: that takes the button.
@@ -31,7 +34,7 @@ export function ImportPrivateKeyScreen() {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const stay = !!useRoute<RouteProp<RootStackParamList, 'ImportPrivateKey'>>().params?.stay;
+  const {into} = useRoute<RouteProp<RootStackParamList, 'ImportPrivateKey'>>().params ?? {};
   const importKey = useWallet((s) => s.importKey);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -50,20 +53,18 @@ export function ImportPrivateKeyScreen() {
     if (!key) return setError(t('mobile.safe.invalid_key'));
     setBusy(true);
     try {
-      const front = useVaults.getState().activeIndex;
+      const {vaults: before} = useVaults.getState();
       await importKey(key);
+      joinAccount(into, before);
       // An owner of a multisig here: its own wallet is not listed. Slow network: the list does it later.
       const multisigs = await Promise.race([
         hideOwnerWallets(privateKeyToAddress(key)).catch(() => []),
         new Promise<VaultRef[]>((done) => setTimeout(() => done([]), 8000)),
       ]);
-      if (stay && useVaults.getState().vaults.some((v) => v.index === front && !v.hidden)) useWallet.getState().selectVault(front);
       Keyboard.dismiss();
       setDraft('');
       showToast('success', multisigs.length ? t('mobile.phrases.key_owner_of', {names: multisigNames(multisigs, t)}) : t('mobile.phrases.key_added'));
-      // Back to the vault now in front, as choosing one on the list does.
-      if (stay) nav.goBack();
-      else nav.popToTop();
+      afterAdding(nav, before, into);
     } catch (e) {
       if (alertIfBiometricsRequired(e, t)) return;
       setError(String((e as Error)?.message ?? e));
@@ -95,6 +96,7 @@ export function ImportPrivateKeyScreen() {
       )}
       {error ? <Text style={styles.warn}>{error}</Text> : null}
       <Button title={t('mobile.phrases.import_key_btn')} onPress={onImport} loading={busy} disabled={busy || !draft || reveal.captured} />
+      <ImportedKeys />
       {/* The camera would show the key's code, so it closes when a recording starts. */}
       {scanning && !captured ? (
         <QrScanner
@@ -116,7 +118,7 @@ export function ImportPrivateKeyScreen() {
 const makeStyles = (c: Colors) =>
   StyleSheet.create({
     container: {flex: 1, backgroundColor: c.bg},
-    body: {padding: 16, gap: 16},
+    body: {padding: 16, gap: 16, paddingBottom: 32},
     warn: {color: c.danger, fontSize: 13, lineHeight: 18},
     inputWrap: {flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.input, borderRadius: 12, paddingHorizontal: 14, borderWidth: 1, borderColor: 'transparent'},
     inputError: {borderColor: c.danger},

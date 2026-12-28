@@ -3,6 +3,7 @@ import {ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Te
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useFocusEffect, useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import {SheetCard} from '@/components/SheetCard';
 import type {RootStackParamList} from '@/App';
 import {formatUnits, parseUnits, zeroAddress, type Address, type Hex} from 'viem';
 import Svg, {Path} from 'react-native-svg';
@@ -899,7 +900,10 @@ export function BridgeScreen() {
   const emptyNote = fresh && info === 'failed' ? t('mobile.bridge.load_failed') : null;
 
   const payeeName = (b: WhitelistedRecipient) =>
-    recipientName(names, to ?? network, b.recipientAddress) ?? t('mobile.payments.recipient_n', {n: b.id});
+    recipientName(names, to ?? network, b.recipientAddress) ??
+    // One on every EVM network was named where it was added.
+    (b.chain === 'evm' ? recipientName(names, network, b.recipientAddress) : undefined) ??
+    t('mobile.payments.recipient_n', {n: b.id});
   const ownName = () => t(walletOn ? 'mobile.bridge.my_wallet' : 'mobile.bridge.my_smart_wallet');
   const destName = () =>
     dest.kind === 'mine' ? (ownOk ? ownName() : t('mobile.bridge.choose_recipient')) : dest.kind === 'address' ? t('mobile.bridge.an_address') : payee ? payeeName(payee) : '…';
@@ -1189,26 +1193,27 @@ export function BridgeScreen() {
         height={Math.round(screenHeight * (picker === 'source' ? 0.8 : 0.5))}>
         <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           {picker === 'from'
-            ? fromChoices.map((n) => (
+            ? <SheetCard rows>{fromChoices.map((n) => (
                 <Pressable key={n} style={styles.pickRow} onPress={() => (pickFrom(n), setPicker(null))}>
                   <NetworkIcon network={n} size={30} />
                   <Text style={styles.pickLabel}>{label(n)}</Text>
                   {n === network ? <Check color={c.accent} /> : null}
                 </Pressable>
-              ))
+              ))}</SheetCard>
             : picker === 'to'
-            ? destinations.map((n) => (
+            ? <SheetCard rows>{destinations.map((n) => (
                 <Pressable key={n} style={styles.pickRow} onPress={() => (setTo(n), setPicker(null))}>
                   <NetworkIcon network={n} size={30} />
                   <Text style={styles.pickLabel}>{label(n)}</Text>
                   {n === to ? <Check color={c.accent} /> : null}
                 </Pressable>
-              ))
+              ))}</SheetCard>
             : picker === 'recipient' && to
             ? (
                 <>
                   {/* Two sections: the owner's smart wallets (this one, then the others), and payees. */}
                   {ownOk ? <Text style={styles.pickSection}>{t('mobile.payments.my_vaults')}</Text> : null}
+                  {ownOk || otherVaults.length > 0 ? <SheetCard rows>
                   {ownOk ? (
                     <Pressable style={styles.pickRow} onPress={() => (setDest({kind: 'mine'}), setMineChosen(true), setAddrText(''), setPicker(null))}>
                       <NetworkIcon network={to} size={30} />
@@ -1251,8 +1256,9 @@ export function BridgeScreen() {
                       </Pressable>
                     );
                   })}
+                  </SheetCard> : null}
                   {payeesTo.length > 0 ? <Text style={styles.pickSection}>{t('mobile.payments.whitelisted_book')}</Text> : null}
-                  {payeesTo.map((b) => {
+                  {payeesTo.length > 0 ? <SheetCard rows>{payeesTo.map((b) => {
                     const ok = payeeNow(b);
                     return (
                       <Pressable
@@ -1274,12 +1280,12 @@ export function BridgeScreen() {
                         {dest.kind === 'payee' && dest.id === b.id ? <Check color={c.accent} /> : null}
                       </Pressable>
                     );
-                  })}
+                  })}</SheetCard> : null}
                 </>
               )
             : picker === 'source' && route
             ? (
-                <>
+                <SheetCard rows>
                   {/* Where it comes from, as Trade's funding sheet: a tick per source, the fractions and
                       the amount under a ticked one. The reserve is the last row and, unlike Trade's,
                       can be ticked: all of it but this bridge's own fee then crosses too. */}
@@ -1328,7 +1334,7 @@ export function BridgeScreen() {
                         <Text style={styles.pickSub}>{balanceReadFailed(bal.balances, r.asset.symbol) ? '—' : fmtNum(totalOf(r))}</Text>
                       </Pressable>
                     ))}
-                </>
+                </SheetCard>
               )
             : null}
         </ScrollView>
@@ -1492,7 +1498,7 @@ const makeStyles = (c: Colors) =>
     footer: {gap: 14, alignItems: 'stretch'},
     offLink: {alignSelf: 'center', paddingVertical: 4},
     offLinkText: {color: c.danger, fontSize: 15, fontWeight: '600'},
-    pickRow: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 4},
+    pickRow: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12},
     pickLabel: {color: c.text, fontSize: 16, fontWeight: '600', flex: 1},
     pickSub: {color: c.subtext, fontSize: 14, fontVariant: ['tabular-nums']},
     pickCol: {flex: 1, minWidth: 0, gap: 2},

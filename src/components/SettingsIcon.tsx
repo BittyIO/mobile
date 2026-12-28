@@ -10,7 +10,6 @@ export type SettingsIconName =
   | 'appearance'
   | 'assets'
   | 'protocols'
-  | 'services'
   | 'security'
   | 'recovery'
   | 'lock'
@@ -33,6 +32,7 @@ export type SettingsIconName =
   | 'allowlist'
   | 'whitelist'
   | 'follow'
+  | 'audit'
   | 'terms'
   | 'privacy'
   | 'newKey'
@@ -41,13 +41,14 @@ export type SettingsIconName =
   | 'referral'
   | 'friend'
   | 'rate'
-  | 'keys'
   | 'phrases'
   | 'importKey'
   | 'importPhrase'
   | 'importMultisig'
   | 'hidden'
   | 'watch'
+  | 'activity'
+  | 'actions'
   | 'bluetooth';
 
 // iOS Settings row icons: a white glyph on a small rounded square, one tint per row. Glyphs follow
@@ -62,7 +63,6 @@ export const TINT: Record<SettingsIconName, string> = {
   appearance: '#5E5CE6',
   assets: '#F5A623',
   protocols: '#5AC8FA',
-  services: '#8E8E93',
   security: '#34C759',
   recovery: '#FF9500',
   lock: '#FF3B30',
@@ -90,6 +90,7 @@ export const TINT: Record<SettingsIconName, string> = {
   allowlist: '#30B0C7',
   whitelist: '#34C759',
   follow: '#0E85FF',
+  audit: '#34C759',
   terms: '#8E8E93',
   privacy: '#5856D6',
   newKey: '#32ADE6',
@@ -103,13 +104,14 @@ export const TINT: Record<SettingsIconName, string> = {
   friend: '#32ADE6',
   // Rate the app in its store: a star.
   rate: '#FF9F0A',
-  // Choose wallet › Manage wallets: a colour each.
-  keys: '#FF2D55',
+  // Seed phrases, keys and the ways to add a wallet: a colour each.
   phrases: '#FF9500',
   importKey: '#0E85FF',
   importPhrase: '#AF52DE',
   importMultisig: '#34C759',
   watch: '#5856D6',
+  activity: '#FF3B30',
+  actions: '#5E5CE6',
   bluetooth: '#0A84FF',
   hidden: '#5856D6',
 };
@@ -158,8 +160,6 @@ export function SettingsIcon({name, size = 29, round = false}: {name: SettingsIc
             <Rect x={14} y={3} width={7} height={7} rx={1} {...c} />
             <Path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3" {...c} />
           </>
-        ) : name === 'services' ? (
-          <Path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z" {...c} />
         ) : name === 'security' ? (
           <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" {...c} />
         ) : name === 'recovery' ? (
@@ -223,6 +223,12 @@ export function SettingsIcon({name, size = 29, round = false}: {name: SettingsIc
             <Path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" {...c} />
             <Path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" {...c} />
           </>
+        ) : name === 'actions' ? (
+          // lucide Zap: Quick actions.
+          <Path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" {...c} />
+        ) : name === 'activity' ? (
+          // lucide Activity.
+          <Path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" {...c} />
         ) : name === 'rate' ? (
           // lucide Star: rate Bitty in the App Store or Google Play.
           <Path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" {...c} />
@@ -252,6 +258,12 @@ export function SettingsIcon({name, size = 29, round = false}: {name: SettingsIc
           </>
         ) : name === 'autoYield' ? (
           <Path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" {...c} />
+        ) : name === 'audit' ? (
+          <>
+            {/* A page, checked: the contracts' audit report. */}
+            <Path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" {...c} />
+            <Path d="M14 3v5h5M9 14.5l2 2 4-4" {...c} />
+          </>
         ) : name === 'follow' ? (
           <>
             {/* X's own mark, drawn rather than fetched.
@@ -278,13 +290,6 @@ export function SettingsIcon({name, size = 29, round = false}: {name: SettingsIc
             <Rect x={3} y={7} width={18} height={13} rx={2.5} {...c} />
             <Path d="M17 7V5.5a1.5 1.5 0 0 0-1.9-1.45L6 6.5" {...c} />
             <Path d="M21 11h-4a2 2 0 0 0 0 4h4" {...c} />
-          </>
-        ) : name === 'keys' ? (
-          <>
-            {/* lucide KeySquare: the private keys on this phone. */}
-            <Path d="M12.4 2.7a2.5 2.5 0 0 1 3.4 0l5.5 5.5a2.5 2.5 0 0 1 0 3.4l-3.7 3.7a2.5 2.5 0 0 1-3.4 0L8.7 9.8a2.5 2.5 0 0 1 0-3.4z" {...c} />
-            <Path d="m14 7 3 3" {...c} />
-            <Path d="m9.4 10.6-6.814 6.814A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814" {...c} />
           </>
         ) : name === 'phrases' ? (
           <>

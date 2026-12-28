@@ -1,5 +1,6 @@
 import React from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {SHEET_CARD_RADIUS} from '@/components/SheetCard';
 import {Sheet} from '@/components/Sheet';
 import Svg, {Path} from 'react-native-svg';
 import {TokenIcon} from '@/components/TokenIcon';
@@ -23,6 +24,8 @@ export type PickerItem = {
    * would accept; making it selectable offered a source that funds nothing.
    */
   disabled?: boolean;
+  /** Beside the label: a multisig's "2/3". */
+  after?: React.ReactNode;
 };
 
 /**
@@ -125,7 +128,10 @@ export function PickerList({
             {/* Dimmed as a whole, icon included: it is the one row here that is not an answer. */}
             <View style={it.disabled ? styles.inert : undefined}>{it.icon ?? null}</View>
             <View style={styles.rowText}>
-              <Text style={[styles.sym, it.disabled && styles.inertText]}>{it.label}</Text>
+              <View style={styles.named}>
+                <Text style={[styles.sym, it.disabled && styles.inertText]}>{it.label}</Text>
+                {it.after ?? null}
+              </View>
               {it.sub ? <Text style={styles.name}>{it.sub}</Text> : null}
             </View>
             {it.value ? <Text style={[styles.val, it.disabled && styles.inertText]}>{it.value}</Text> : null}
@@ -145,7 +151,7 @@ const makeStyles = (c: Colors) =>
   StyleSheet.create({
     // The sheet is a fixed height now, so the list takes whatever is left under the title.
     listWrap: {flex: 1},
-    list: {backgroundColor: c.card, borderRadius: 20, paddingHorizontal: 16},
+    list: {backgroundColor: c.card, borderRadius: SHEET_CARD_RADIUS, paddingHorizontal: 16},
     row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
     rowFirst: {borderTopWidth: 0, paddingTop: 16},
     rowLast: {paddingBottom: 16},
@@ -153,7 +159,8 @@ const makeStyles = (c: Colors) =>
     inert: {opacity: 0.45},
     inertText: {color: c.subtext},
     rowText: {flex: 1},
-    sym: {color: c.text, fontSize: 16, fontWeight: '600'},
+    named: {flexDirection: 'row', alignItems: 'center', gap: 6},
+    sym: {flexShrink: 1, color: c.text, fontSize: 16, fontWeight: '600'},
     name: {color: c.subtext, fontSize: 12, marginTop: 1},
     // Tabular, so a column of balances lines up on the decimal point.
     val: {color: c.text, fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums']},

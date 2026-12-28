@@ -14,5 +14,9 @@ export function timesOf(rows: Row[]): number[] {
   });
 }
 
+const DAY_MS = 86_400_000;
+/** Only the rows of the last `days` days. */
+export const ofLastDays = <T extends {at: number}>(rows: T[], days: number, now = Date.now()): T[] => rows.filter((r) => r.at >= now - days * DAY_MS);
+
 /** Rows of several networks as one list, newest first; rows of the same moment keep their order. */
 export const newestFirst = <T extends {at: number}>(lists: T[][]): T[] => lists.flat().sort((a, b) => b.at - a.at);

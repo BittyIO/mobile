@@ -1,9 +1,9 @@
 import React, {useState} from 'react';
 import {Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {SHEET_CARD_RADIUS} from '@/components/SheetCard';
 import {Sheet} from '@/components/Sheet';
 import {useT} from '@/i18n';
 import {kindOf, useNetwork, useNetworks, networkLabel, type NetworkKind} from '@/core/network-store';
-import {useNetworkView, useShowsAll} from '@/core/network-view';
 import Svg, {Circle, G, Path, Rect} from 'react-native-svg';
 import {useColors, useIsDark} from '@/theme';
 import type {Network} from '@/core/chain';
@@ -126,36 +126,28 @@ export function AllNetworksIcon({size, kind}: {size: number; kind: NetworkKind})
 
 /**
  * Network selector for the nav header — the current chain's icon, opening the same picker sheet as the asset selectors.
- * `home`: the Overview's and Earn's, which offer every network at once too (core/network-view).
  */
-export function NetworkSwitcher({stack = false, home = false}: {stack?: boolean; home?: boolean} = {}) {
+export function NetworkSwitcher({stack = false}: {stack?: boolean} = {}) {
   const {t} = useT();
   const network = useNetwork((s) => s.network);
   const setNetwork = useNetwork((s) => s.setNetwork);
   const [open, setOpen] = useState(false);
   // Nile last, beside the other testnets (see {NETWORKS}).
   const networks = useNetworks();
-  const showsAll = useShowsAll();
-  const {setAll, setOne} = useNetworkView.getState();
-  const all = home && showsAll;
 
   return (
     <>
       {/* 22, not 26. It sits opposite a 17pt vault name, and at 26 the chain's logo was taller
           than the text's cap height — the loudest thing in a bar whose job is to be quiet. The
           hit area is unchanged: hitSlop carries it past 44. */}
-      <Pressable onPress={() => setOpen(true)} style={stack ? styles.stack : styles.pill} hitSlop={12}>
-        {all ? <AllNetworksIcon size={22} kind={kindOf(network)} /> : <NetworkIcon network={network} size={22} />}
+      <Pressable onPress={() => setOpen(true)} style={stack ? styles.stack : styles.pill} hitSlop={12} accessibilityRole="button" accessibilityLabel={`${t('mobile.settings.choose_network')}: ${networkLabel(network, t)}`}>
+        <NetworkIcon network={network} size={22} />
       </Pressable>
       <NetworkSheet
         visible={open}
         networks={networks}
         front={network}
-        all={home ? {on: all, onSelect: setAll} : undefined}
-        onSelect={(n) => {
-          if (home) setOne();
-          setNetwork(n);
-        }}
+        onSelect={setNetwork}
         onClose={() => setOpen(false)}
       />
     </>
@@ -179,15 +171,12 @@ function NetworkSheet({
   visible,
   networks,
   front,
-  all,
   onSelect,
   onClose,
 }: {
   visible: boolean;
   networks: Network[];
   front: Network;
-  /** On the Overview and Earn: every network at once, a row above the mainnets and one above the testnets. */
-  all?: {on: boolean; onSelect: (kind: NetworkKind) => void};
   onSelect: (n: Network) => void;
   onClose: () => void;
 }) {
@@ -206,25 +195,11 @@ function NetworkSheet({
   const line = {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border};
 
   return (
-    <Sheet visible={visible} title={t('mobile.settings.choose_network')} onClose={onClose} bare>
+    <Sheet visible={visible} title={t('mobile.settings.choose_network')} onClose={onClose}>
       <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={styles.sheetBody}>
         <View style={styles.columns}>
           {columns.map(({kind, those}) => (
             <View key={kind} style={[styles.list, {backgroundColor: c.card}]}>
-              {all ? (
-                <Pressable
-                  onPress={() => {
-                    all.onSelect(kind);
-                    onClose();
-                  }}
-                  style={({pressed}) => [row, pressed && styles.pressed]}>
-                  <AllNetworksIcon size={icon} kind={kind} />
-                  <Text style={label} numberOfLines={narrow ? 2 : 1}>
-                    {t(ALL_LABEL[kind])}
-                  </Text>
-                  {all.on && kindOf(front) === kind ? <Tick color={c.accent} /> : null}
-                </Pressable>
-              ) : null}
               {those.map((n, i) => (
                 <Pressable
                   key={n}
@@ -232,12 +207,12 @@ function NetworkSheet({
                     onSelect(n);
                     onClose();
                   }}
-                  style={({pressed}) => [row, (i > 0 || !!all) && line, pressed && styles.pressed]}>
+                  style={({pressed}) => [row, i > 0 && line, pressed && styles.pressed]}>
                   <NetworkIcon network={n} size={icon} />
                   <Text style={label} numberOfLines={narrow ? 2 : 1}>
                     {networkLabel(n, t)}
                   </Text>
-                  {n === front && !all?.on ? <Tick color={c.accent} /> : null}
+                  {n === front ? <Tick color={c.accent} /> : null}
                 </Pressable>
               ))}
             </View>
@@ -280,7 +255,7 @@ const styles = StyleSheet.create({
   stack: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
   sheetBody: {gap: 8, paddingBottom: 8},
   // The picker's card and 56pt rows (see {PickerList}).
-  list: {flex: 1, borderRadius: 20, overflow: 'hidden'},
+  list: {flex: 1, borderRadius: SHEET_CARD_RADIUS, overflow: 'hidden'},
   /** Each column as tall as its own rows. */
   columns: {flexDirection: 'row', alignItems: 'flex-start', gap: 10},
   row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 12, paddingHorizontal: 16},

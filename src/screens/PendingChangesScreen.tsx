@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {ActivityIndicator, Animated, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {SheetCard} from '@/components/SheetCard';
 import {CategoryTabs} from '@/components/ui';
 import {PendingRow} from '@/components/PendingRow';
 import {ProgressRing} from '@/components/ProgressRing';
@@ -570,9 +571,9 @@ export function PendingChangesScreen() {
       </View>
       {/* Why these wait: the timelock, said without the word. */}
       <Sheet visible={aboutOpen} title={t('mobile.vault.timelock_page_title')} onClose={() => setAboutOpen(false)}>
-        <View style={styles.about}>
+        <SheetCard>
           <Text style={styles.notMeIntro}>{t('mobile.vault.timelock_intro')}</Text>
-        </View>
+        </SheetCard>
       </Sheet>
       <Sheet visible={notMe !== null} title={t('mobile.vault.not_me_title')} onClose={() => setNotMe(null)}
         onClosed={() => {
@@ -581,15 +582,15 @@ export function PendingChangesScreen() {
           if (action) nav.navigate('VaultLockAction', {action});
         }}>
         <View style={styles.notMeBody}>
-          <Text style={styles.notMeIntro}>{t('mobile.vault.not_me_intro')}</Text>
-          <View style={styles.notMeOption}>
+          <Text style={[styles.notMeIntro, styles.notMeLead]}>{t('mobile.vault.not_me_intro')}</Text>
+          <SheetCard>
             <Text style={styles.notMeHint}>{t('mobile.vault.emergency_lock_hint')}</Text>
             <Button title={t('mobile.vault.emergency_lock')} onPress={() => lockWith('emergency')} />
-          </View>
-          <View style={styles.notMeOption}>
+          </SheetCard>
+          <SheetCard>
             <Text style={styles.notMeHint}>{t('mobile.vault.forever_lock_hint')}</Text>
             <Button title={t('mobile.vault.forever_lock')} variant="danger" onPress={() => lockWith('forever')} />
-          </View>
+          </SheetCard>
         </View>
       </Sheet>
       <Sheet visible={permsOf !== null} title={t('mobile.vault.permissions')} onClose={() => setPermsOf(null)}>
@@ -609,15 +610,14 @@ const makeStyles = (c: Colors) =>
     shieldWait: {width: 29, height: 29, alignItems: 'center', justifyContent: 'center'},
     container: {flex: 1, backgroundColor: c.bg},
     body: {flexGrow: 1, padding: 16, gap: 24},
-    about: {paddingHorizontal: 4, paddingBottom: 24},
     emptyRow: {paddingVertical: 22, paddingHorizontal: 16, alignItems: 'center'},
     empty: {color: c.subtext, fontSize: 15, textAlign: 'center'},
     // Sized to the bar's 44 like the trade menu's: the native bar anchors a custom view by its bottom.
     notMe: {minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16},
     notMeText: {color: c.danger, fontSize: 16, fontWeight: '600'},
-    notMeBody: {gap: 20, paddingTop: 4},
+    notMeBody: {gap: 14},
     notMeIntro: {color: c.text, fontSize: 15, lineHeight: 21},
-    notMeOption: {gap: 10},
+    notMeLead: {paddingHorizontal: 4},
     notMeHint: {color: c.subtext, fontSize: 13, lineHeight: 19},
     pressed: {opacity: 0.6},
     done: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 16, backgroundColor: c.card},

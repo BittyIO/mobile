@@ -93,7 +93,7 @@ export const useAccountModes = create<State>((set, get) => ({
 
 /**
  * Wallets taken off this phone's Choose wallet list (by address, lowercase). Only the list: the key,
- * its money and its vault are untouched, and a hidden wallet comes back from Manage wallets › Hidden wallets. A
+ * its money and its vault are untouched, and a hidden wallet comes back from Accounts › Hidden wallets. A
  * hidden wallet is not offered by the vault / wallet switch either — it is not on the phone's list.
  */
 const hiddenStore = new MMKV({id: 'bitty.hidden-wallets'});
@@ -176,18 +176,14 @@ const activeRef = (s: ReturnType<typeof useVaults.getState>) => s.vaults.find((v
 
 /** The kind in front for `v` on `network`: what was chosen, or the chain's default — never a wallet it has not got. */
 /**
- * Settings › Services › General wallet: whether the general wallet is offered at all. Off by
- * default; with it off the app is the smart wallet alone — no switch
- * on the Overview, and a phone left on the general wallet opens on the smart one. Turned on, the
- * switch is back and the app stays on the smart wallet: going to the general one is the user's tap.
+ * Whether the general wallet, a key's own address, is offered at all. It no longer is (2026-12-27): the app is the smart
+ * wallet alone, whatever a phone had chosen before. Its key and any money there are untouched, and nothing turns this on.
  */
-const GENERAL_KEY = 'generalWallet';
 export const useGeneralWallet = create<{enabled: boolean; set: (on: boolean) => void}>((set) => ({
-  enabled: defaultStore.getBoolean(GENERAL_KEY) ?? false,
+  enabled: false,
   set: (enabled) => {
     // Before it is offered: whatever was in front when it was last switched off must not come back.
     if (enabled) useDefaultAccount.getState().set('vault');
-    defaultStore.set(GENERAL_KEY, enabled);
     set({enabled});
   },
 }));

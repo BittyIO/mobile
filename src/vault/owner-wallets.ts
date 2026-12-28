@@ -1,6 +1,5 @@
 import type {Address} from 'viem';
 import {getPref, setPref} from '@/core/prefs';
-import {useServices} from '@/core/services-store';
 import {sameWalletAs, useVaults, type VaultRef} from '@/core/vault-store';
 import {useWallet} from '@/wallet/store';
 import {walletsToTuck} from './owner-wallets-rule';
@@ -27,8 +26,6 @@ const done = (): string[] => {
  * them, the multisig takes its place. Returns the multisigs `justImported` is an owner of.
  */
 export async function hideOwnerWallets(justImported?: Address): Promise<VaultRef[]> {
-  // With multisig wallets switched off, the multisig is not on the list to stand in for it.
-  if (!useServices.getState().on.multisig) return [];
   const at = justImported?.toLowerCase();
   const keyOf = (v: VaultRef) => (v.signer ?? v.owner)?.toLowerCase();
   const keys = [...new Set(useVaults.getState().vaults.filter((v) => v.imported && !v.safe && !v.vault && !v.hidden).map(keyOf))].filter((k): k is Address => !!k && (!at || k === at));

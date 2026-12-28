@@ -11,9 +11,6 @@ import {useColors, useStyles, type Colors, MONO} from '@/theme';
  *
  * `label` overrides what is shown (a shortened form, or a sentence containing the address); the full
  * `address` is what gets copied.
- *
- * With `onPressText`, the text does that instead (the Overview opens its Receive sheet) and only the
- * copy icon copies.
  */
 export function CopyAddress({
   address,
@@ -21,10 +18,8 @@ export function CopyAddress({
   textStyle,
   iconSize = 14,
   numberOfLines,
-  onPressText,
 }: {
   address: string;
-  onPressText?: () => void;
   label?: string;
   textStyle?: StyleProp<TextStyle>;
   iconSize?: number;
@@ -61,18 +56,6 @@ export function CopyAddress({
           )}
         </Svg>
   );
-  if (onPressText) {
-    return (
-      <View style={styles.row}>
-        <Pressable onPress={onPressText} hitSlop={6} style={styles.textHit} accessibilityRole="button" accessibilityLabel={address}>
-          {text}
-        </Pressable>
-        <Pressable onPress={copy} hitSlop={8} style={styles.icon} accessibilityRole="button" accessibilityLabel="Copy">
-          {icon}
-        </Pressable>
-      </View>
-    );
-  }
   return (
     <Pressable onPress={copy} hitSlop={6} style={styles.row} accessibilityRole="button" accessibilityLabel={address}>
       {text}
@@ -86,5 +69,4 @@ const makeStyles = (c: Colors) =>
     row: {flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1},
     text: {color: c.text, fontSize: 14, fontFamily: MONO, flexShrink: 1},
     icon: {flexShrink: 0},
-    textHit: {flexShrink: 1},
   });

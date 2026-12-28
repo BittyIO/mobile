@@ -125,6 +125,8 @@ export function useReorder<T>({
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdFrom = useRef<{x: number; y: number} | null>(null);
   const armHold = (i: number, e: GestureResponderEvent) => {
+    // Already in hand, by its handle.
+    if (live.current.from != null) return;
     holdFrom.current = {x: e.nativeEvent.pageX, y: e.nativeEvent.pageY};
     holdTimer.current = setTimeout(() => begin(i), HOLD_MS);
   };
@@ -175,6 +177,10 @@ export function useReorder<T>({
 
   return {
     from,
+    /** For a handle's own onTouchStart: the row is in hand at once. */
+    grab: (i: number) => {
+      if (enabled) begin(i);
+    },
     rowProps: (i: number) => ({
       onLayout: (e: LayoutChangeEvent) => measure(i, e.nativeEvent.layout.height),
       style: {transform: [{translateY: from === i ? dy : shiftFor(i)}]},

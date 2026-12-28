@@ -15,8 +15,8 @@ function load(path, deps = {}) {
 const shared = load('../src/core/shared-lists.ts');
 const display = (s) => (s === 'WETH' ? 'ETH' : s);
 
-/** The store, over a phone's storage and the wallets on it. `at`: the address of each entry. */
-function phone(saved, at, activeIndex = 0) {
+/** The store, over a phone's storage and the wallets on it. `at`: the address of each entry; `account`: whose it is, else its own. */
+function phone(saved, at, activeIndex = 0, account = {}) {
   const disk = new Map(Object.entries(saved));
   const make = (init) => {
     let state;
@@ -41,10 +41,13 @@ function phone(saved, at, activeIndex = 0) {
         getBoolean = (k) => disk.get(k) === true;
         contains = (k) => disk.has(k);
         set = (k, v) => disk.set(k, v);
+        delete = (k) => disk.delete(k);
+        getAllKeys = () => [...disk.keys()];
       },
     },
     '@/core/assets': {ASSETS: {mainnet: assets('USDC', 'USDT', 'WETH', 'WBTC', 'NVDA'), base: assets('USDC', 'WETH', 'cbBTC', 'NVDA'), bsc: assets('USDC', 'ETH', 'BTCB')}},
     '@/core/vault-store': {useVaults, walletKeyOf: key, sameWalletAs: (i) => Object.keys(at).filter((x) => key(x) === key(i)).map((x) => ({index: Number(x)}))},
+    '@/core/wallet-groups': {groupOf: (v) => account[v.index] ?? `one:${key(v.index)}`},
     '@/core/format': {displaySymbol: display},
     '@/core/shared-lists': shared,
   });
@@ -114,4 +117,51 @@ test('Stocks: made once, added to only where none of it trades, never put back o
   const q = phone({'seeded:stocks2:mainnet:v0': true, 'lists:mainnet:v0': JSON.stringify([list('default', '', ['USDC'])])}, {0: '0xaa'});
   q.store().seedStocks('base', ['NVDA']);
   assert.equal(q.lists().length, 1);
+});
+
+test('watch lists moved: Assets stays first, and an unnamed list keeps the name it read as', () => {
+  const p = phone({'lists:mainnet:v0': JSON.stringify([list('default', '', ['USDC']), list('a', '', ['WETH']), list('s', '', ['NVDA'], {preset: 'stocks'}), list('b', 'DeFi', ['WBTC'])])}, {0: '0xaa'});
+  p.store().arrange(['b', 's', 'a'], {b: 'DeFi', s: 'Stocks', a: 'Watch list #1'});
+  assert.deepEqual(p.lists().map((l) => [l.id, l.name]), [['default', ''], ['b', 'DeFi'], ['s', ''], ['a', 'Watch list #1']]);
+});
+
+test('a drag of the assets on show keeps the ones not on show behind the one they followed', () => {
+  const p = phone({}, {0: '0xaa'});
+  assert.deepEqual(plain(p.mod.withHidden(['WBTC', 'UNI', 'AAVE'], ['WBTC', 'UNI', 'AAVE'], ['AAVE', 'WBTC'])), ['AAVE', 'WBTC', 'UNI']);
+});
+
+test('an account has one set of lists: its wallets\u2019 from before put together, the same whichever is in front', () => {
+  const at = {0: '0xaa', 1: '0xbb', 2: '0xcc'};
+  const p = phone(
+    {
+      'all:0xaa': JSON.stringify({lists: [list('default', '', ['USDC']), list('a', 'DeFi', ['AAVE']), list('s', '', ['NVDA'], {preset: 'stocks'})], order: {}}),
+      'all:0xbb': JSON.stringify({lists: [list('default', '', ['USDC']), list('a', 'defi', ['UNI']), list('b', 'Majors', ['WBTC'])], order: {}}),
+      'all:0xcc': JSON.stringify({lists: [list('default', '', ['USDC']), list('c', 'Other', ['WETH'])], order: {}}),
+      'all:seeded:mainnet:0xbb': true,
+    },
+    at,
+    0,
+    {0: 'main', 1: 'main', 2: 'second'},
+  );
+  const own = () => p.lists().slice(1).map((l) => [l.name, l.symbols]);
+  const mine = [['DeFi', ['AAVE', 'UNI']], ['', ['NVDA']], ['Majors', ['WBTC']]];
+  assert.deepEqual(own(), mine);
+  p.useVaults.setState({activeIndex: 1});
+  assert.deepEqual(own(), mine);
+  // So Home shows the Watch list; for Stocks alone too, not for Assets or an empty one.
+  assert.equal(p.mod.hasWatchList(p.store().lists), true);
+  assert.equal(p.mod.hasWatchList([list('default', '', ['USDC']), list('s', '', ['NVDA'], {preset: 'stocks'})]), true);
+  assert.equal(p.mod.hasWatchList([list('default', '', ['USDC']), list('e', 'Empty', [])]), false);
+  p.store().rename('b', 'Big');
+  p.useVaults.setState({activeIndex: 2});
+  assert.deepEqual(own(), [['Other', ['WETH']]]);
+  assert.deepEqual(plain(p.mod.storedLists('main').map((l) => l.name)), ['', 'DeFi', '', 'Big']);
+  p.useVaults.setState({activeIndex: 0});
+  assert.equal(own()[2][0], 'Big');
+  // Offered to one of its wallets before: deleted since, it is not put back.
+  p.store().remove('s');
+  p.store().seedStocks('mainnet', ['NVDA']);
+  assert.equal(own().length, 2);
+  p.mod.keepListsOf(['main']);
+  assert.deepEqual([p.disk.has('account:main'), p.disk.has('account:second'), p.disk.has('all:0xcc')], [true, false, true]);
 });

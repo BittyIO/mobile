@@ -2,12 +2,13 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View} from 'react-native';
 import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import {SheetCard} from '@/components/SheetCard';
 import type {RootStackParamList} from '@/App';
 import {CHAIN_ID} from '@/core/chain';
 import {BUILTIN_RPC, isRpcUrl, probeRpc, rpcHost, useRpcNodes, type NodeChain, type RpcProbe} from '@/core/rpc-store';
 import {SettingsGroup, SettingsRow, makeSettingsStyles} from '@/components/SettingsRow';
 import {NetworkIcon} from '@/components/NetworkSwitcher';
-import {NETWORKS, networkLabel} from '@/core/network-store';
+import {kindOf, NETWORKS, networkLabel} from '@/core/network-store';
 import {Sheet} from '@/components/Sheet';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
@@ -56,28 +57,29 @@ function NodeRow({
 }
 
 /**
- * Settings › Network › RPC nodes: every network, each opening its own nodes (see {RpcNetworkScreen}).
+ * Settings › Network › RPC nodes: every network, mainnets and testnets apart as on the page before, each opening its own nodes (see {RpcNetworkScreen}).
  * All of them, not only those the picker lists: a network's nodes can be set before it is shown.
  */
 export function RpcNodesListScreen() {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const chains: NodeChain[] = NETWORKS;
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.body} contentInsetAdjustmentBehavior="automatic">
-      <SettingsGroup>
-        {chains.map((n, i) => (
-          <SettingsRow
-            key={n}
-            icon="network"
-            leading={<NetworkIcon network={n} size={29} />}
-            title={networkLabel(n, t)}
-            onPress={() => nav.navigate('RpcNetwork', {network: n})}
-            last={i === chains.length - 1}
-          />
-        ))}
-      </SettingsGroup>
+      {(['mainnets', 'testnets'] as const).map((kind) => (
+        <SettingsGroup key={kind} label={t(`mobile.settings.${kind}`)}>
+          {NETWORKS.filter((n) => kindOf(n) === kind).map((n, i, rows) => (
+            <SettingsRow
+              key={n}
+              icon="network"
+              leading={<NetworkIcon network={n} size={29} />}
+              title={networkLabel(n, t)}
+              onPress={() => nav.navigate('RpcNetwork', {network: n})}
+              last={i === rows.length - 1}
+            />
+          ))}
+        </SettingsGroup>
+      ))}
     </ScrollView>
   );
 }
@@ -242,10 +244,10 @@ export function RpcNetworkScreen() {
       {/* What to know before adding one — who to trust, and that it stays on this phone — behind the
           ⓘ after "Custom nodes", so the page itself is just the nodes. */}
       <Sheet visible={infoOpen} title={t('mobile.rpc.custom')} onClose={() => setInfoOpen(false)}>
-        <View style={styles.info}>
+        <SheetCard>
           <Text style={styles.infoText}>{t('mobile.rpc.custom_warning')}</Text>
           <Text style={styles.infoText}>{t('mobile.rpc.local_only')}</Text>
-        </View>
+        </SheetCard>
       </Sheet>
 
       {changed ? (
@@ -282,7 +284,6 @@ const makeStyles = (c: Colors) =>
     addText: {color: c.accent, fontSize: 14, fontWeight: '700'},
     addTextOff: {color: c.subtext},
     error: {color: c.danger, fontSize: 13, lineHeight: 18, paddingHorizontal: 16, paddingBottom: 12},
-    info: {gap: 12, paddingHorizontal: 4, paddingBottom: 24},
     infoText: {color: c.text, fontSize: 15, lineHeight: 22},
     resetBtn: {alignSelf: 'center', paddingVertical: 10, paddingHorizontal: 16},
     resetText: {color: c.danger, fontSize: 15, fontWeight: '600'},

@@ -1,3 +1,4 @@
+import {SheetCard, SHEET_CARD_RADIUS} from '@/components/SheetCard';
 import {displayAddress, parseAddress} from '@/core/address';
 import React, {useCallback, useEffect, useState} from 'react';
 import {ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
@@ -173,9 +174,9 @@ function KeyOwnership() {
       )}
 
       <Sheet visible={info} title={t('mobile.vault.ownership_info_title')} onClose={() => setInfo(false)}>
-        <View style={styles.sheetBody}>
+        <SheetCard>
           <Text style={styles.explainText}>{t('mobile.vault.ownership_info')}</Text>
-        </View>
+        </SheetCard>
       </Sheet>
 
       <Sheet visible={form} title={t('mobile.vault.transfer_ownership')} onClose={() => setForm(false)}>
@@ -212,9 +213,9 @@ const makeStyles = (c: Colors) =>
     address: {color: c.text, fontSize: 15, lineHeight: 22, fontFamily: MONO},
     loading: {alignSelf: 'flex-start', paddingVertical: 2},
     missing: {color: c.subtext, fontSize: 15},
-    sheetBody: {paddingTop: 4, paddingBottom: 24, gap: 14},
+    sheetBody: {paddingBottom: 24, gap: 14},
     explainText: {color: c.text, fontSize: 15, lineHeight: 22},
-    input: {minHeight: 52, paddingHorizontal: 16, paddingVertical: 14, color: c.text, fontSize: 15, backgroundColor: c.cardAlt, borderRadius: 14},
+    input: {minHeight: 52, paddingHorizontal: 16, paddingVertical: 14, color: c.text, fontSize: 15, backgroundColor: c.card, borderRadius: SHEET_CARD_RADIUS},
     inputBad: {color: c.danger},
     err: {color: c.danger, fontSize: 12, lineHeight: 17, paddingHorizontal: 4},
     warn: {color: c.subtext, fontSize: 14, lineHeight: 20, paddingHorizontal: 4},

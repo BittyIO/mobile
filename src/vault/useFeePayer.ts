@@ -1,10 +1,12 @@
 import type {Address} from 'viem';
 import {useWallet} from '@/wallet/store';
+import {accountOn} from '@/core/account-mode';
+import {useNetwork} from '@/core/network-store';
 import {useVaults} from '@/core/vault-store';
-import {useFeePayer, type FeePayer} from '@/core/fee-payer-store';
-import {useActiveVaultAddress} from '@/core/active-vault';
+import {feePayerFor, useFeePayer, useFeePayerStore, type FeePayer} from '@/core/fee-payer-store';
+import {activeEntryOn, useActiveVaultAddress} from '@/core/active-vault';
 import type {Network} from '@/core/chain';
-import {useRotationOn} from '@/wallet/rotation-store';
+import {rotationOn, useRotationOn, useRotationStore} from '@/wallet/rotation-store';
 
 /**
  * Who pays the network fee for the vault in front, and whether that is the owner's to choose.
@@ -26,4 +28,19 @@ export function useActiveFeePayer(network: Network): {
   const chosen = useFeePayer(network, vault);
   const rotating = useRotationOn(network, vault);
   return {owner, vault, payer: isSafe || rotating ? 'vault' : chosen, canChoose: !isSafe && !rotating && !!owner};
+}
+
+/** Who pays for the wallet in front on any network, as {useActiveFeePayer} says it once that one is in front. */
+export function useFeePayers(): (network: Network) => FeePayer {
+  // What it reads.
+  const front = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex));
+  useNetwork();
+  useFeePayerStore();
+  useRotationStore();
+  return (network) => {
+    // Another entry may hold the same address there, and be a multisig's.
+    const safe = (activeEntryOn(network) ?? front)?.safe;
+    const vault = accountOn(network).address;
+    return !vault || safe || rotationOn(network, vault) ? 'vault' : feePayerFor(network, vault);
+  };
 }

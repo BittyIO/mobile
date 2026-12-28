@@ -105,6 +105,8 @@ export async function sendWithWhitelist(o: {
   rows: SendRow[];
   /** Write the recipient into the book in the same transaction. */
   addToWhitelist: boolean;
+  /** Written as a payee on every EVM network (vault 1.2.1), not on this one only. */
+  everyEvm?: boolean;
   stableCoin: Address;
   /** Bill exactly `stableCoin`: see {relayVaultWrite}. */
   pinFee?: boolean;
@@ -116,6 +118,21 @@ export async function sendWithWhitelist(o: {
   }
 
   const row = o.rows[0];
+  // No one call pays and saves an entry for every network, so it is the two in a multicall: still
+  // one signature and one fee, and both land or neither does.
+  if (o.everyEvm) {
+    const pay: VaultCall =
+      o.rows.length === 1
+        ? {
+            abi: VAULT_PAYMENTS_ABI,
+            functionName: 'send',
+            args: [o.recipient, row.asset, parseUnits(row.amount, row.decimals ?? assetMeta(o.network, row.asset).decimals), row.withdrawProtocols ?? [], row.withdrawAmounts ?? []],
+          }
+        : batchSendCall(o.network, o.recipient, o.rows);
+    const add: VaultCall = {abi: VAULT_PAYEE_ON_ABI, functionName: 'addWhitelistedRecipientOn', args: [ANY_EVM_CHAIN, recipientB32(o.recipient)]};
+    const {hash} = await relayVaultMulticall({account: o.account, vault: o.vault, network: o.network, calls: [pay, add], stableCoin: o.stableCoin, pinFee: o.pinFee});
+    return hash;
+  }
   const call: VaultCall =
     o.rows.length === 1
       ? {

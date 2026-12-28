@@ -1,8 +1,17 @@
 import React from 'react';
 import {Pressable, StyleSheet, Text} from 'react-native';
-import Svg, {Circle, Path} from 'react-native-svg';
+import Svg, {Path} from 'react-native-svg';
 import {MoreIcon} from '@/components/TradeMenu';
 import {useColors} from '@/theme';
+import {useNavigation} from '@react-navigation/native';
+import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import type {RootStackParamList} from '@/App';
+import {useGeneralWallet, useHiddenWallets, useWalletMode} from '@/core/account-mode';
+import {useNetwork} from '@/core/network-store';
+import {useVaults} from '@/core/vault-store';
+import {walletRows} from '@/core/wallet-groups';
+import {hiddenIn} from '@/components/hidden-groups';
+import {usePhrasesVersion} from '@/wallet/keyring';
 import {useT} from '@/i18n';
 
 /** The ⋯ at the right of a wallet's card on Choose wallet: opens its details (WalletDetailScreen). */
@@ -39,43 +48,34 @@ export function PinMark() {
   );
 }
 
-/** The lists' header button: a cog (lucide Settings) that opens Manage wallets. */
-export function ManageWalletsButton({onPress}: {onPress: () => void}) {
+/**
+ * Account details, last: Hidden wallets, once the account has one to bring back. On a seed phrase's, also those
+ * of an account with nothing else to show, which the drawer leaves out (see {hiddenIn}).
+ */
+export function HiddenWalletsLink({group}: {group: string}) {
   const {t} = useT();
   const c = useColors();
-  const st = {stroke: c.text, strokeWidth: 2, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const};
-  return (
-    <Pressable
-      onPress={onPress}
-      hitSlop={6}
-      style={({pressed}) => [{width: 36, height: 36, alignItems: 'center', justifyContent: 'center'}, pressed && {opacity: 0.5}]}
-      accessibilityRole="button"
-      accessibilityLabel={t('mobile.account.manage_wallets')}>
-      <Svg width={22} height={22} viewBox="0 0 24 24">
-        <Path
-          d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
-          {...st}
-        />
-        <Circle cx={12} cy={12} r={3} {...st} />
-      </Svg>
+  const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const vaults = useVaults((s) => s.vaults);
+  const hidden = useHiddenWallets((s) => s.hidden);
+  const wallet = useWalletMode(useNetwork((s) => s.network));
+  const general = useGeneralWallet((s) => s.enabled);
+  usePhrasesVersion();
+  const its = hiddenIn(group, vaults);
+  const walletsHidden = walletRows(vaults, hidden, 'hidden').some((r) => its(r.entry));
+  const link = (title: string, to: 'RemovedVaults' | 'HiddenWallets') => (
+    <Pressable onPress={() => nav.navigate(to, {group})} hitSlop={8} style={({pressed}) => [{alignSelf: 'center', padding: 8}, pressed && styles.pressed]} accessibilityRole="button">
+      <Text style={{color: c.subtext, fontSize: 15, fontWeight: '600'}}>{title}</Text>
     </Pressable>
   );
-}
-
-/** The lists' last card: Add a new wallet, large and centred. Opens every way to get one. */
-export function AddWalletButton({onPress}: {onPress: () => void}) {
-  const {t} = useT();
-  const c = useColors();
+  const name = t('mobile.vaults.hidden_wallets');
+  if (wallet) return walletsHidden ? link(name, 'HiddenWallets') : null;
   return (
-    <Pressable
-      style={({pressed}) => [
-        {minHeight: 64, paddingVertical: 18, paddingHorizontal: 16, borderRadius: 20, backgroundColor: c.card, alignItems: 'center', justifyContent: 'center'},
-        pressed && {opacity: 0.6},
-      ]}
-      onPress={onPress}
-      accessibilityRole="button">
-      <Text style={{color: c.accent, fontSize: 17, fontWeight: '600', textAlign: 'center'}}>{t('mobile.account.add_wallet')}</Text>
-    </Pressable>
+    <>
+      {vaults.some((v) => v.hidden && its(v)) ? link(name, 'RemovedVaults') : null}
+      {/* With every normal wallet hidden there is no switching to their list, so they are offered here too. */}
+      {general && walletsHidden && !walletRows(vaults, hidden, 'shown').length ? link(`${name} · ${t('mobile.account.wallet')}`, 'HiddenWallets') : null}
+    </>
   );
 }
 

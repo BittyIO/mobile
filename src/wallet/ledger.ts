@@ -137,7 +137,7 @@ export async function parityFor(address: Address, hash: Hex, sig: RS): Promise<0
     const who = await recoverAddress({hash, signature: {...sig, yParity}}).catch(() => null);
     if (who?.toLowerCase() === address.toLowerCase()) return yParity;
   }
-  throw new LedgerError('This Ledger does not hold the wallet on screen', 'WrongDevice');
+  throw new LedgerError('This Ledger does not hold the account on screen', 'WrongDevice');
 }
 
 /** The Ledger's key at `path` as an account. `signer` is the kit's, or a stand-in in tests. */

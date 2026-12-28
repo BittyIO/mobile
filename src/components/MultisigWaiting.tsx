@@ -242,20 +242,20 @@ function markFinished(network: Network, s: Row) {
 const REFRESH_MS = 20_000;
 
 /**
- * Keeps what waits for `safe` read while the page is in view: on arriving, on coming back to the app,
+ * Keeps what waits for `safes` read while the page is in view: on arriving, on coming back to the app,
  * when a transaction sent from here settles, and every so often — another owner signs, finishes or
  * refuses on a phone of their own, and nothing tells this one.
  */
-function useWaitingRefresh(safe: Address | undefined, networks: Network[], nonce: number): {network: Network; error: string}[] {
+function useWaitingRefresh(safes: Address[], networks: Network[], nonce: number): {network: Network; error: string}[] {
   const [failed, setFailed] = useState<{network: Network; error: string}[]>([]);
   const focused = useIsFocused();
   const sending = usePending((s) => s.txs.filter((x) => x.status === 'pending').length);
-  const list = networks.join(',');
+  const list = `${safes.join(',')}|${networks.join(',')}`;
   useEffect(() => {
-    if (!safe || !focused) return;
+    if (!safes.length || !focused) return;
     let live = true;
     const read = () => {
-      if (AppState.currentState === 'active') void refreshWaiting(safe, networks).then((f) => live && setFailed(f));
+      if (AppState.currentState === 'active') void Promise.all(safes.map((safe) => refreshWaiting(safe, networks))).then((f) => live && setFailed(f.flat()));
     };
     read();
     const timer = setInterval(read, REFRESH_MS);
@@ -265,9 +265,9 @@ function useWaitingRefresh(safe: Address | undefined, networks: Network[], nonce
       clearInterval(timer);
       sub.remove();
     };
-    // `list` is what `networks` is, made anew on every render.
+    // `list` is what `safes` and `networks` are, made anew on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [safe, list, focused, sending, nonce]);
+  }, [list, focused, sending, nonce]);
   return failed;
 }
 
@@ -278,14 +278,22 @@ function useWaitingRefresh(safe: Address | undefined, networks: Network[], nonce
  * there is nothing to do about it. 0 for a vault that is not a multisig.
  */
 export function useMultisigToSign(vault: VaultRef | undefined, networks: Network[], nonce = 0): number {
-  const safe = vault?.safe;
-  useWaitingRefresh(safe, networks, nonce);
+  return useMultisigsWaiting(vault ? [vault] : [], networks, nonce)[0]?.toSign ?? 0;
+}
+
+/**
+ * Of each of `entries` that is a multisig's: how many requests wait on this phone (`toSign`, as
+ * {useMultisigToSign} counts), and how many wait at all, on it or on the other owners.
+ */
+export function useMultisigsWaiting(entries: VaultRef[], networks: Network[], nonce = 0): {entry: VaultRef; toSign: number; waiting: number}[] {
+  const its = entries.flatMap((entry) => (entry.safe ? [{entry, safe: entry.safe as Address}] : []));
+  useWaitingRefresh(its.map((x) => x.safe), networks, nonce);
   const rows = useWaitingStore((s) => s.rows);
-  if (!safe) return 0;
-  return networks.reduce((n, network) => {
-    const key = keyOf(safe, network);
-    return n + ((rows[key] && onThisPhone(rows[key])) ?? counted.getNumber(key) ?? 0);
-  }, 0);
+  return its.map(({entry, safe}) => {
+    const keys = networks.map((n) => keyOf(safe, n));
+    const toSign = keys.reduce((n, key) => n + ((rows[key] && onThisPhone(rows[key])) ?? counted.getNumber(key) ?? 0), 0);
+    return {entry, toSign, waiting: Math.max(toSign, keys.reduce((n, key) => n + (rows[key]?.length ?? 0), 0))};
+  });
 }
 
 /**
@@ -304,7 +312,7 @@ export function MultisigWaiting({vault, networks, reload}: {vault: VaultRef; net
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const safe = vault.safe!;
-  const failed = useWaitingRefresh(safe, networks, reload);
+  const failed = useWaitingRefresh([safe], networks, reload);
   const known = useWaitingStore((s) => s.rows);
   const read = networks.filter((n) => known[keyOf(safe, n)]);
   const rows: WaitingRow[] = read.flatMap((network) => known[keyOf(safe, network)].map((r) => ({...r, network})));

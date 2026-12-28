@@ -7,6 +7,7 @@
  */
 import {parseAbi, type Address} from 'viem';
 import {apiFetch, apiUrl, publicClientFor, type Network} from '@/core/chain';
+import {contractSaidNo} from '@/core/rates';
 
 const SECONDS_PER_YEAR = 31_536_000;
 
@@ -75,10 +76,10 @@ export async function fetchProtocolApy(o: {
           // getReserveData returns 12 separate outputs → viem decodes them as an array; liquidityRate is [5].
           const apy = aaveSupplyApy((r.result as readonly bigint[])[5]);
           if (Number.isFinite(apy)) assetApy.set(a.toLowerCase(), apy);
-        } else {
+        } else if (contractSaidNo(r.error)) {
           // The batch answered but this reserve reverted: the asset is not listed on this Aave
           // market (USDT on Base), so it takes no deposit. Recorded as {@link NOT_LISTED} rather than left
-          // unknown, so the Earn tab can hide it, on a testnet too, where a real 0% is shown; a failure of the whole batch stays unknown (see catch).
+          // unknown, so the Earn tab can hide it, on a testnet too, where a real 0% is shown; a failure of the whole batch stays unknown.
           assetApy.set(a.toLowerCase(), NOT_LISTED);
         }
       });

@@ -1,11 +1,14 @@
 import React, {useMemo, useState} from 'react';
 import {Keyboard, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View} from 'react-native';
 import Svg, {Circle, Path} from 'react-native-svg';
+import {SHEET_CARD_RADIUS} from '@/components/SheetCard';
 import {Sheet} from '@/components/Sheet';
 import {displaySymbol} from '@/core/format';
 import {useNetwork, NETWORKS, NETWORK_LABEL, networkLabel} from '@/core/network-store';
 import {isAssetsList, storedLists, unnamedListLabel, watchListLabel} from '@/core/favorites-store';
-import {eachWallet, useVaults, vaultLabel, walletKeyOf} from '@/core/vault-store';
+import {useVaults} from '@/core/vault-store';
+import {groupOf, useGroup} from '@/core/wallet-groups';
+import {useGroupName} from '@/components/PhraseAvatar';
 import {LANGUAGES} from '@/core/language-store';
 import {translate} from '@/i18n';
 import type {Network} from '@/core/chain';
@@ -198,7 +201,7 @@ export function WatchlistMenu({
    * Which face of the sheet is showing.
    *
    * `source` is the fork: a list can be imported from a message someone sent, or from a list
-   * already on this device under another vault. The two were one screen for a while — the paste
+   * already on this device under another account. The two were one screen for a while — the paste
    * field with the local lists stacked above it — and that made the quick answer compete with the
    * keyboard. Asking first costs one tap and leaves each half the whole sheet.
    */
@@ -207,41 +210,30 @@ export function WatchlistMenu({
   const [error, setError] = useState<string | null>(null);
 
   /**
-   * The same list, already made on another vault.
-   *
-   * Lists are per vault (see {favorites-store}), which is right — a vault is its own portfolio —
-   * but it means someone running a second vault has to rebuild by hand the list they already
-   * curated on the first. Every other vault's lists are read straight from storage, so the one
-   * being copied from does not have to be switched to and back.
-   *
-   * Only lists with something ON them, and only ones this device has actually written down: a
-   * vault nobody has opened has no lists to offer, and offering it the defaults would be offering
-   * the user their own app's guess as if they had made it.
+   * The same list, already made in another account: lists are per account (see {favorites-store}), and one with a
+   * second account would have to make by hand the list it already has in the first. Only lists with something ON
+   * them, and only ones this device has written down: the app's own defaults are not a list someone made.
    */
   const vaults = useVaults((st) => st.vaults);
-  const activeVault = useVaults((st) => st.activeIndex);
-  const fromVaults = useMemo(() => {
+  const account = useGroup();
+  const nameOf = useGroupName();
+  const fromAccounts = useMemo(() => {
     if (!open) return [];
-    const name = (n: number) => t('mobile.app.vault_n', {n});
-    return eachWallet(vaults)
-      .filter((v) => walletKeyOf(v.index, vaults) !== walletKeyOf(activeVault, vaults))
-      .flatMap((v) => {
-        const lists = storedLists(v.index);
+    return [...new Set(vaults.map((v) => groupOf(v, vaults)))]
+      .filter((id) => id !== account)
+      .flatMap((id) => {
+        const lists = storedLists(id);
         return lists
           .filter((l) => l.symbols.length > 0)
           .map((l) => ({
-            key: `${v.index}:${l.id}`,
-            // "<list> # <vault>": the list is what is being chosen, the vault is which one it is.
-            label: `${
-              isAssetsList(l.id)
-                ? t('mobile.home.all_assets')
-                : watchListLabel(l, unnamedListLabel(lists, l, t))
-            } # ${vaultLabel(v, name)}`,
+            key: `${id}:${l.id}`,
+            // "<list> # <account>": the list is what is being chosen, the account is which one it is.
+            label: `${isAssetsList(l.id) ? t('mobile.home.all_assets') : watchListLabel(l, unnamedListLabel(lists, l, t))} # ${nameOf(id)}`,
             symbols: l.symbols,
           }));
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, vaults, activeVault]);
+  }, [open, vaults, account]);
 
   /** Move between the sheet's faces, leaving no message from the last one behind. */
   const go = (next: 'source' | 'shared' | 'local') => {
@@ -413,23 +405,23 @@ export function WatchlistMenu({
             </View>
           ) : mode === 'local' ? (
             /**
-             * The lists this device already holds, under the vaults they belong to.
+             * The lists this device already holds, under the accounts they belong to.
              *
-             * Named "<list> # <vault>", list first: the question being answered is which LIST to
-             * copy, and the vault is which of them it is. Nothing is offered from the vault in
+             * Named "<list> # <account>", list first: the question being answered is which LIST to
+             * copy, and the account is which of them it is. Nothing is offered from the account in
              * front — copying a list onto itself is a no-op — and an empty list has nothing to
              * bring across, so it is left out too.
              */
-            fromVaults.length === 0 ? (
+            fromAccounts.length === 0 ? (
               <View style={styles.card}>
                 <Text style={styles.empty}>{t('mobile.home.import_local_none')}</Text>
               </View>
             ) : (
               <View style={styles.card}>
-                {fromVaults.map((r, i) => (
+                {fromAccounts.map((r, i) => (
                   <Pressable
                     key={r.key}
-                    style={({pressed}) => [styles.row, i === 0 && styles.rowFirst, i === fromVaults.length - 1 && styles.rowLast, pressed && styles.pressed]}
+                    style={({pressed}) => [styles.row, i === 0 && styles.rowFirst, i === fromAccounts.length - 1 && styles.rowLast, pressed && styles.pressed]}
                     onPress={() => {
                       if (onImport(r.symbols) === 0) {
                         setError(t('mobile.home.import_none'));
@@ -446,7 +438,7 @@ export function WatchlistMenu({
                 ))}
                 {/* Under the rows rather than inside one: nothing here can tell WHICH row failed
                     apart from the one just tapped, and a message indented into a row pushed the
-                    others down. In practice it cannot happen — a list from another vault on this
+                    others down. In practice it cannot happen — a list from another account on this
                     network is made of this network's own tickers — so it is a backstop, not a
                     part of the layout. */}
                 {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -513,7 +505,7 @@ const makeStyles = (c: Colors) =>
 
     scroll: {flexGrow: 0},
     // The same card and row metrics the asset picker uses, so a sheet is a sheet.
-    card: {backgroundColor: c.card, borderRadius: 20, paddingHorizontal: 16},
+    card: {backgroundColor: c.card, borderRadius: SHEET_CARD_RADIUS, paddingHorizontal: 16},
     row: {
       flexDirection: 'row',
       alignItems: 'center',

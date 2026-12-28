@@ -1,19 +1,20 @@
 import React, {useEffect} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {useNavigation} from '@react-navigation/native';
+import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
+import type {RootStackParamList} from '@/App';
 import {eachWallet, useVaults, vaultLabel} from '@/core/vault-store';
 import {vaultAddressOf} from '@/core/active-vault';
 import {networkLabel, useNetwork} from '@/core/network-store';
 import type {Network} from '@/core/chain';
 import {asShown} from '@/core/format';
 import {CopyButton} from '@/components/CopyButton';
-import {hiddenGroups} from '@/components/hidden-groups';
+import {hiddenGroups, hiddenIn} from '@/components/hidden-groups';
 import {SettingsGroup} from '@/components/SettingsRow';
 import {useT} from '@/i18n';
 import {useStyles, type Colors, MONO} from '@/theme';
 
 /**
- * Manage wallets › Hidden wallets: what was hidden from the list, by seed phrase, each with Restore.
+ * Account details › Hidden wallets: what was hidden from the list, by seed phrase, each with Restore.
  *
  * Removing only ever hid an entry (see {VaultRef.hidden}), so a restore brings it back exactly as it
  * was — its name, its number, the key that signs for it — under the owner it was listed under. The
@@ -26,7 +27,9 @@ export function RemovedVaultsScreen() {
   const network = useNetwork((s) => s.network);
   const all = useVaults((s) => s.vaults);
   const restore = useVaults((s) => s.restore);
-  const removed = eachWallet(all.filter((v) => v.hidden));
+  const {group} = useRoute<RouteProp<RootStackParamList, 'RemovedVaults'>>().params;
+  const its = hiddenIn(group, all);
+  const removed = eachWallet(all.filter((v) => v.hidden)).filter(its);
   const label = (n: number) => t('mobile.app.vault_n', {n});
 
   useEffect(() => {

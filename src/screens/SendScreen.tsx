@@ -1,6 +1,7 @@
+import {SheetCard} from '@/components/SheetCard';
 import {displayAddress, parseAddress} from '@/core/address';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View} from 'react-native';
+import {Alert, Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View} from 'react-native';
 import {ScanButton} from '@/components/ScanIcon';
 import {QrScanner} from '@/components/QrScanner';
 import {fmtAllowance, fmtWait} from '@/components/riskFormat';
@@ -27,14 +28,19 @@ import {useWallet} from '@/wallet/store';
 import {networkLabel, useNetwork} from '@/core/network-store';
 import {actOn, useShowsAll} from '@/core/network-view';
 import {useAllHoldings} from '@/vault/all-holdings';
-import type {Network} from '@/core/chain';
+import {isTronNetwork, type Network} from '@/core/chain';
 import {useVaultBalances} from '@/vault/useVaultBalances';
 import {useVaultPositions} from '@/vault/useVaultPositions';
 import {balanceOfSymbol, balanceReadFailed} from '@/vault/read';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {fetchWhitelist, sendToWhitelisted, sendWithWhitelist, type WhitelistedRecipient} from '@/vault/payments';
 import {getRiskConfig, readSentToday, RISK_BOUNDS, useAllowancesOff} from '@/vault/risk';
-import {NO_LIMIT} from '@/vault/capabilities';
+import {BRIDGE_TO_SINCE, NO_LIMIT, versionAtLeast} from '@/vault/capabilities';
+import {runningVaultVersion} from '@/vault/vault-abi';
+import {plannedVaultUpgrade} from '@/vault/auto-upgrade';
+import {PickerSheet} from '@/components/AssetPicker';
+import {NetworkIcon} from '@/components/NetworkSwitcher';
+import {AllNetsIcon} from '@/screens/NewRecipientScreen';
 import {useCustomTokens} from '@/vault/custom-tokens';
 import {collectFeeFirst, fetchPositionTokens, FeeCollectionFailed, type PositionToken} from '@/vault/position-send';
 import {WHITELIST_STATUS} from '@/core/abi';
@@ -277,6 +283,32 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
   const savedName = useRecipientName(network, recipient.to || null);
   const setName = useRecipientNames((st) => st.setName);
   const toName = savedName ?? recipient.label;
+  /** Send to anyone, saved as a payee: the name typed for it, null until one is. Kept on this phone, once the payment is signed. */
+  const [payeeName, setPayeeName] = useState<string | null>(null);
+  /**
+   * Where the saved payee may be paid: this network only, or the same address on every EVM network
+   * (vault 1.2.1, or an upgrade to it riding in front). Not from Tron, whose addresses are its own.
+   */
+  const [everyEvm, setEveryEvm] = useState(false);
+  const [netPicker, setNetPicker] = useState(false);
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    setVersion(null);
+    if (!anyone || !vault) return;
+    let live = true;
+    runningVaultVersion(vault, network).then((v) => live && setVersion(v), () => {});
+    return () => {
+      live = false;
+    };
+  }, [anyone, vault, network]);
+  const planned = anyone && vault ? plannedVaultUpgrade(vault, network) : null;
+  const canEvery = anyone && !isTronNetwork(network) && (versionAtLeast(version, BRIDGE_TO_SINCE) || (!!planned && versionAtLeast(planned, BRIDGE_TO_SINCE)));
+  const onEvery = canEvery && everyEvm;
+  const keepName = () => {
+    if (anyone && recipient.needsWhitelist && payeeName != null) setName(network, recipient.to, payeeName);
+    setPayeeName(null);
+    setEveryEvm(false);
+  };
   /** Name the payee on this phone only: no signature, no fee. Saved empty, the name is cleared. */
   const renameTo = () =>
     Alert.prompt(
@@ -691,12 +723,14 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
               recipient: recipient.to as Address,
               rows,
               addToWhitelist: !!recipient.needsWhitelist,
+              everyEvm: onEvery,
               stableCoin: billCoin,
               pinFee,
             });
       tx.success(h);
       // Saved as a payee with the payment: the Overview's "no payees" dot can go now.
       if (recipient.needsWhitelist && vault) usePayeeAdding.getState().mark(vault);
+      keepName();
       setStatus('done');
       // The payee stays: it was chosen before this page, which has no picker of its own now.
       setRecipient((r) => ({...r, needsWhitelist: false, lines: defaultLines}));
@@ -718,6 +752,7 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
       tx.error(msg);
       // Signed for a multisig and waiting for the other owners: not an error on this page either.
       if (softMessage(msg)) {
+        keepName();
         setStatus('done');
         if (nav.canGoBack()) nav.goBack();
         return;
@@ -770,7 +805,33 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
               </View>
               <Switch value={!!recipient.needsWhitelist && addGate.allowed} disabled={!addGate.allowed} onValueChange={(v) => patchR({needsWhitelist: v})} />
             </View>
+            {/* As on New payee: a name for it on this phone, if wanted. One it has already is there to change. */}
+            {recipient.needsWhitelist && addGate.allowed ? (
+              <TextInput
+                style={styles.nameInput}
+                placeholder={`${t('mobile.payments.recipient_name')} · ${t('mobile.payments.name_local_only')}`}
+                placeholderTextColor={c.subtext}
+                accessibilityLabel={t('mobile.payments.recipient_name')}
+                autoCapitalize="words"
+                autoCorrect={false}
+                returnKeyType="done"
+                value={payeeName ?? savedName ?? ''}
+                onChangeText={setPayeeName}
+              />
+            ) : null}
+            {recipient.needsWhitelist && addGate.allowed && canEvery ? (
+              <Pressable style={({pressed}) => [styles.netRow, pressed && styles.pressed]} onPress={() => (Keyboard.dismiss(), setNetPicker(true))} accessibilityRole="button">
+                <Text style={[styles.saveLabel, styles.netLabel]}>{t('mobile.payments.payee_network')}</Text>
+                <Text style={styles.netValue} numberOfLines={1}>
+                  {onEvery ? t('mobile.payments.chain_all_evm') : networkLabel(network, t)}
+                </Text>
+                <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+                  <Path d="M9 6l6 6-6 6" stroke={c.subtext} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+                </Svg>
+              </Pressable>
+            ) : null}
           </SettingsGroup>
+          {recipient.needsWhitelist && addGate.allowed && onEvery ? <Text style={styles.anyoneLimit}>{t('mobile.payments.chain_all_evm_note')}</Text> : null}
           {/* The limit a send to anyone is held to, here rather than under the Payees button. */}
           {limitText ? <Text style={styles.anyoneLimit}>{limitText}</Text> : null}
           </>
@@ -926,6 +987,7 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
         onClose={() => setPicker(null)}
         height={Math.round(screenHeight * 0.618)}>
         <ScrollView showsVerticalScrollIndicator={false}>
+          <SheetCard rows>
           {picker == null
             ? null
             : pickableFor(picker.k).map((o) => {
@@ -997,6 +1059,7 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
               else choose(picker.k, x.address, 'free');
             }}
           />
+          </SheetCard>
         </ScrollView>
       </Sheet>
       {anyone ? (
@@ -1007,6 +1070,22 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
             typeAddress(displayAddress(network, a));
           }}
           onClose={() => setScanning(false)}
+        />
+      ) : null}
+      {canEvery ? (
+        <PickerSheet
+          visible={netPicker}
+          title={t('mobile.payments.payee_network')}
+          items={[
+            {key: 'here', label: networkLabel(network, t), sub: t('mobile.payments.chain_here_sub'), icon: <NetworkIcon network={network} size={30} />},
+            {key: 'evm', label: t('mobile.payments.chain_all_evm'), icon: <AllNetsIcon color={c.subtext} bg={c.neutralSoft} />},
+          ]}
+          selected={onEvery ? 'evm' : 'here'}
+          onSelect={(k) => {
+            setEveryEvm(k === 'evm');
+            setNetPicker(false);
+          }}
+          onClose={() => setNetPicker(false)}
         />
       ) : null}
     </SafeAreaView>
@@ -1023,6 +1102,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   addrInput: {flex: 1, minWidth: 0, minHeight: 56, color: c.text, paddingHorizontal: 16, paddingVertical: 14, fontSize: 15},
   addrErr: {color: c.danger},
   addrClear: {justifyContent: 'center', paddingLeft: 4, paddingRight: 8},
+  nameInput: {minHeight: 52, color: c.text, paddingHorizontal: 16, paddingVertical: 14, fontSize: 15, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
   saveRow: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 10, paddingHorizontal: 16},
   saveLabel: {color: c.text, fontSize: 15, fontWeight: '600'},
   toField: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 12, paddingHorizontal: 16},
@@ -1035,6 +1115,9 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   toNameAdd: {color: c.accent, fontSize: 14, fontWeight: '600', flexShrink: 1},
   toAddr: {color: c.text, fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums']},
   toAddrMuted: {color: c.subtext, fontSize: 13, fontVariant: ['tabular-nums']},
+  netRow: {flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
+  netLabel: {flex: 1},
+  netValue: {color: c.subtext, fontSize: 14, flexShrink: 1},
   anyoneLimit: {color: c.subtext, fontSize: 13, marginTop: -8, paddingHorizontal: 16},
   toPlaceholder: {color: c.subtext, fontSize: 15, flex: 1},
   chev: {color: c.subtext, fontSize: 20, fontWeight: '300'},

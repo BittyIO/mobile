@@ -1,40 +1,22 @@
-import {create} from 'zustand';
 import {keepKindOn} from '@/core/account-mode';
 import type {Network} from '@/core/chain';
-import {getPref, setPref} from '@/core/prefs';
-import {isShown, kindOf, NETWORKS, TESTNETS, useNetwork, useNetworks, type NetworkKind} from '@/core/network-store';
+import {kindOf, networkOfWallet, NETWORKS, TESTNETS, useNetwork, useNetworks} from '@/core/network-store';
 
 /**
- * What the Overview is of: every network at once (the default), or the one in front. "Every" is of the
- * kind in front, mainnets or testnets: a testnet's coins are worth nothing and never join the others'.
+ * Home and a wallet's own page are of every network at once. "Every" is of the kind the app is on, mainnets or
+ * testnets: a testnet's coins are worth nothing and never join the others'.
  *
- * Only what is SHOWN. The network in front (core/network-store) is still where the app acts, and with
- * every network shown it follows the asset: tapping USDC on Base puts Base in front, then opens the
- * page (see {actOn}). So the signer, the wallet's owner there and its settings all follow as they do
- * when a network is picked by hand, and no page acts on one network while naming another.
+ * Only what is SHOWN. The network in front (core/network-store) is still where the app acts, and it follows the
+ * asset: tapping USDC on Base puts Base in front, then opens the page (see {actOn}). So the signer, the wallet's
+ * owner there and its settings all follow as they do when a network is picked by hand (on Trade, or on the wallet's
+ * settings), and no page acts on one network while naming another.
  */
-const KEY = 'overview.network';
-const saved = getPref(KEY);
 
-export const useNetworkView = create<{all: boolean; setOne: () => void; setAll: (kind: NetworkKind) => void}>((set) => ({
-  // Never chosen: every network, unless the phone was left on a testnet.
-  all: saved ? saved === 'all' : !TESTNETS.has(useNetwork.getState().network),
-  setOne: () => {
-    setPref(KEY, 'one');
-    set({all: false});
-  },
-  setAll: (kind) => {
-    setPref(KEY, 'all');
-    set({all: true});
-    const {network, shown, setNetwork} = useNetwork.getState();
-    if (kindOf(network) === kind) return;
-    // One of that kind comes in front: one the picker lists, if there is any.
-    const those = NETWORKS.filter((n) => kindOf(n) === kind);
-    const next = those.find((n) => isShown(shown, n)) ?? those[0];
-    keepKindOn(next);
-    setNetwork(next);
-  },
-}));
+/** Settings › Network › All testnets: the whole app on every testnet, or back on the networks it was on. */
+export function setTestnets(on: boolean): void {
+  if (on) for (const n of NETWORKS) if (TESTNETS.has(n)) useNetwork.getState().setShown(n, true);
+  actOn(networkOfWallet(on ? 'testnets' : 'mainnets'));
+}
 
 /** The networks "all" stands for now: those the picker lists, of the kind in front. */
 export function useAllNetworks(): Network[] {
@@ -42,8 +24,8 @@ export function useAllNetworks(): Network[] {
   return useNetworks().filter((n) => kindOf(n) === kind);
 }
 
-/** Every network of the kind in front is on show. */
-export const useShowsAll = (): boolean => useNetworkView((s) => s.all);
+/** Every network of the kind in front is on show: always, since there is no button to pick one of them alone. */
+export const useShowsAll = (): boolean => true;
 
 /** Whether `network` needs its mark: not where it is the one network chosen, which the header names. */
 export function useNamesNetwork(network: Network | undefined): boolean {
