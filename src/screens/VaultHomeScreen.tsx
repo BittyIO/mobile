@@ -849,7 +849,7 @@ export function VaultHomeScreen() {
             <Text style={styles.feeTipBody}>
               {t(upgradeDue!.from ? 'mobile.home.upgrade_tip_body' : 'mobile.home.upgrade_tip_body_short', {from: upgradeDue!.from ?? '', to: upgradeDue!.to!})}
             </Text>
-            <Text style={styles.upgradeTipLink}>{t(upgradeRow.confirming ? 'mobile.settings.vault_upgrading' : 'mobile.home.upgrade_tip_action')}</Text>
+            <Text style={styles.upgradeTipLink}>{upgradeRow.confirming ? upgradeRow.value : t('mobile.home.upgrade_tip_action')}</Text>
           </View>
           <Pressable onPress={closeUpgrade} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('common.close')} style={styles.feeTipClose}>
             <Svg width={14} height={14} viewBox="0 0 24 24">
