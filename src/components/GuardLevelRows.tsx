@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Animated, Easing, StyleSheet, Text, View} from 'react-native';
+import {SheetCard} from '@/components/SheetCard';
 import {OptionRow, SettingsGroup, SettingsRow} from '@/components/SettingsRow';
 import {Sheet} from '@/components/Sheet';
 import {useVaultGate} from '@/vault/gate';
@@ -172,10 +173,10 @@ export function GuardParams({values, onEdit}: {values: GuardValues; onEdit?: (fi
     <>
       <Sheet visible={about !== null} title={about ? t(RISK_TITLE[about]) : ''} onClose={() => setAbout(null)}>
         {about ? (
-          <View style={styles.about}>
+          <SheetCard>
             <Text style={styles.aboutText}>{t(riskWhyKey(about, bridges))}</Text>
             <Text style={styles.aboutSub}>{t(riskHintKey(about, bridges, open))}</Text>
-          </View>
+          </SheetCard>
         ) : null}
       </Sheet>
       <SettingsGroup>
@@ -206,7 +207,6 @@ const makeStyles = (c: Colors) =>
     valueLine: {flexDirection: 'row', justifyContent: 'space-between', gap: 8},
     valueLabel: {color: c.subtext, fontSize: 12, flexShrink: 1},
     valueText: {color: c.text, fontSize: 12, fontWeight: '600', textAlign: 'right'},
-    about: {gap: 12, paddingHorizontal: 4, paddingBottom: 24},
     aboutText: {color: c.text, fontSize: 15, lineHeight: 22},
     aboutSub: {color: c.subtext, fontSize: 13, lineHeight: 19},
   });

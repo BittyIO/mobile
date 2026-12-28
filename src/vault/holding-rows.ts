@@ -33,7 +33,9 @@ export type HoldingData = {
   owner?: string;
   /** The network it is on, where the list holds several. */
   network?: Network;
-  /** The same asset on each network it is held on, where this row is all of them (core/all-networks). */
+  /** The entry of the wallet it is in, where the list holds several wallets'. */
+  wallet?: number;
+  /** The same asset on each network (and in each wallet) it is held on, where this row is all of them (core/all-networks). */
   parts?: HoldingData[];
 };
 

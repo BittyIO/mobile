@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useFocusEffect, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import {SheetCard} from '@/components/SheetCard';
 import type {RootStackParamList} from '@/App';
 import {cancelPendingAssetManager, getAssetManager, revokeAssetManager, type AssetManagerSettings} from '@/vault/delegate';
 import {getRiskConfig} from '@/vault/risk';
@@ -175,9 +176,9 @@ export function AssetManagerScreen() {
       </Sheet>
       {/* What a delegate is and, as the contract has it, what it can never do. */}
       <Sheet visible={info} title={t('mobile.vault.delegate_info_title')} onClose={() => setInfo(false)}>
-        <View style={styles.explain}>
+        <SheetCard>
           <Text style={styles.explainText}>{t('mobile.vault.delegate_info')}</Text>
-        </View>
+        </SheetCard>
       </Sheet>
       {sheet}
     </ScrollView>
@@ -189,7 +190,6 @@ const makeStyles = (c: Colors) =>
     container: {flex: 1, backgroundColor: c.bg},
     body: {flexGrow: 1, padding: 16, gap: 20},
     sheetBody: {gap: 12},
-    explain: {paddingTop: 4, paddingBottom: 24},
     explainText: {color: c.text, fontSize: 15, lineHeight: 22},
     action: {minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16},
     actionDivider: {borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.border},

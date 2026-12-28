@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Animated, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
+import {InSheet, SHEET_RADIUS} from '@/components/SheetCard';
 import {useSheetAnim} from '@/components/useSheetAnim';
 import {useT} from '@/i18n';
 import {useStyles, type Colors} from '@/theme';
@@ -10,6 +11,8 @@ import {useStyles, type Colors} from '@/theme';
  * order form is the exception and sets its own, because it carries a whole form.
  */
 export const SHEET_HEIGHT_RATIO = 0.618;
+/** Over the first line of every popup sheet, this one, {FormSheet} and {LegalSheet}. */
+export const SHEET_TOP = 30;
 
 /**
  * The app's bottom sheet: a dimmed backdrop, a card that slides up from the bottom, and a title row
@@ -143,7 +146,8 @@ export function Sheet({
   }, [mounted, lift]);
 
   // 72 leaves a strip of backdrop above the card, so it never reads as a full-screen page.
-  const wanted = height ?? Math.round(screenHeight * SHEET_HEIGHT_RATIO);
+  // A height of its own is of what is in it, reckoned before what is under the title was in a card.
+  const wanted = height != null ? height + SHEET_TOP + 20 : Math.round(screenHeight * SHEET_HEIGHT_RATIO);
   const sheetHeight = Math.min(wanted, screenHeight - keyboard - 72);
   return (
     <Modal transparent visible={mounted} animationType="none" onRequestClose={requestClose}>
@@ -152,6 +156,7 @@ export function Sheet({
         <Animated.View style={{marginBottom: lift}}>
           <Animated.View style={[{height: sheetHeight}, sheetStyle]} {...panHandlers}>
             <Pressable style={styles.sheet} onPress={() => {}}>
+              <InSheet.Provider value>
               {bare ? null : (
                 <View style={styles.head}>
                   {titleNode ?? <Text style={styles.title}>{title}</Text>}
@@ -162,7 +167,8 @@ export function Sheet({
                   )}
                 </View>
               )}
-              {children}
+              <View style={[styles.body, bare && styles.bare]}>{children}</View>
+              </InSheet.Provider>
             </Pressable>
           </Animated.View>
         </Animated.View>
@@ -179,14 +185,14 @@ const makeStyles = (c: Colors) =>
     backdrop: {flex: 1, justifyContent: 'flex-end'},
     sheet: {
       flex: 1,
-      backgroundColor: c.elevated,
-      borderTopLeftRadius: 24,
-      borderTopRightRadius: 24,
-      padding: 20,
-      paddingBottom: 34,
-      gap: 12,
+      backgroundColor: c.bg,
+      borderTopLeftRadius: SHEET_RADIUS,
+      borderTopRightRadius: SHEET_RADIUS,
+      overflow: 'hidden',
     },
-    head: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
+    head: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingHorizontal: 24, paddingTop: SHEET_TOP - 4, paddingBottom: 4},
+    body: {flex: 1, padding: 16, paddingBottom: 34, gap: 12},
+    bare: {paddingTop: SHEET_TOP},
     title: {color: c.text, fontSize: 18, fontWeight: '700'},
     close: {color: c.subtext, fontSize: 18},
     done: {color: c.accent, fontSize: 16, fontWeight: '600'},

@@ -43,6 +43,8 @@ export type VaultRef = {
   phrase?: string;
   /** The BIP-44 account index on `phrase`, for a vault created from a phrase other than the main one. */
   account?: number;
+  /** The account it was added to (an id of core/wallet-groups), when that is not its own. */
+  under?: string;
   /** What the user calls it. Empty means "not named", and the UI falls back to Vault {n}. */
   name: string;
   /** The owner address at that index, cached so a switch costs no biometric prompt. */
@@ -85,6 +87,8 @@ export type VaultRef = {
   hidden?: boolean;
   /** Kept at the top of the choose-wallet list by the user (its details page). */
   pinned?: boolean;
+  /** The mark its owner gave it (core/wallet-icons); none, the first of them. */
+  icon?: string;
   /**
    * Watched only: added by its address alone, with no key here to sign for it. `vault` and `owner` are
    * both that address, which is the same on every EVM chain, and `network` means nothing.
@@ -112,6 +116,13 @@ export function sameWalletAs(index: number, vaults: VaultRef[] = useVaults.getSt
   const it = vaults.find((v) => v.index === index);
   return it ? sameWallet(vaults, it, addressOf) : [];
 }
+
+/**
+ * The multisig's entry of the wallet entry `index` is, if one has it: the key that created the wallet can be on
+ * this phone too, and its own entry, which knows of no multisig, is the one the lists go by.
+ */
+export const multisigEntryOf = (index: number, vaults: VaultRef[] = useVaults.getState().vaults): (VaultRef & {safe: `0x${string}`}) | undefined =>
+  sameWalletAs(index, vaults).find((v): v is VaultRef & {safe: `0x${string}`} => !!v.safe && !v.watch);
 
 /** One name for the wallet entry `index` is, the same on every network; its number until its address is known. */
 export function walletKeyOf(index: number, vaults: VaultRef[] = useVaults.getState().vaults): string {
@@ -141,6 +152,7 @@ type State = {
   /** Record the owner address for an index, the first time it is derived. */
   setOwner: (index: number, owner: `0x${string}`) => void;
   rename: (index: number, name: string) => void;
+  setIcon: (index: number, icon: string) => void;
   /** Keep a smart wallet at the top of the list, or let it go back to its place. */
   pin: (index: number, on: boolean) => void;
   select: (index: number) => void;
@@ -175,6 +187,8 @@ type State = {
    * Adding one already listed only refreshes its key. Returns its index; does not select it.
    */
   addReceived: (vault: `0x${string}`, network: string, signerIndex: number, owner: `0x${string}`, phrase?: string) => number;
+  /** Which account each of these entries was added to; undefined, its own (core/wallet-groups `joinAccount`). */
+  setUnder: (of: Map<number, string | undefined>) => void;
   /** Take a vault off this device's list. Nothing changes on chain. The last one stays. */
   remove: (index: number) => void;
   /**
@@ -217,10 +231,24 @@ export const useVaults = create<State>((set, get) => ({
     set({vaults});
   },
 
+  setIcon: (index, icon) => {
+    // The wallet's, like its name.
+    const same = sameWalletAs(index, get().vaults);
+    const vaults = get().vaults.map((v) => (same.includes(v) ? {...v, icon} : v));
+    store.set(KEY, JSON.stringify(vaults));
+    set({vaults});
+  },
+
   pin: (index, on) => {
     // The wallet's pin, on every network: each entry of its address takes it.
     const same = sameWalletAs(index, get().vaults);
     const vaults = get().vaults.map((v) => (same.includes(v) ? {...v, pinned: on || undefined} : v));
+    store.set(KEY, JSON.stringify(vaults));
+    set({vaults});
+  },
+
+  setUnder: (of) => {
+    const vaults = get().vaults.map((v) => (of.has(v.index) ? {...v, under: of.get(v.index)} : v));
     store.set(KEY, JSON.stringify(vaults));
     set({vaults});
   },
@@ -311,7 +339,7 @@ export const useVaults = create<State>((set, get) => ({
     const vaults = get().vaults.filter((v) => !signs(v));
     if (vaults.length === 0) return;
     store.set(KEY, JSON.stringify(vaults));
-    const activeIndex = vaults.some((v) => v.index === get().activeIndex) ? get().activeIndex : vaults[0].index;
+    const activeIndex = vaults.some((v) => v.index === get().activeIndex) ? get().activeIndex : (vaults.find((v) => !v.hidden) ?? vaults[0]).index;
     store.set(ACTIVE, activeIndex);
     set({vaults, activeIndex});
   },
@@ -320,7 +348,7 @@ export const useVaults = create<State>((set, get) => ({
     const vaults = get().vaults.filter((v) => v.imported || phraseOf(v) !== phrase);
     if (vaults.length === 0) return;
     store.set(KEY, JSON.stringify(vaults));
-    const activeIndex = vaults.some((v) => v.index === get().activeIndex) ? get().activeIndex : vaults[0].index;
+    const activeIndex = vaults.some((v) => v.index === get().activeIndex) ? get().activeIndex : (vaults.find((v) => !v.hidden) ?? vaults[0]).index;
     store.set(ACTIVE, activeIndex);
     set({vaults, activeIndex});
   },

@@ -3,6 +3,7 @@ import {ActivityIndicator, Linking, Platform, Pressable, ScrollView, Share, Styl
 import {useFocusEffect} from '@react-navigation/native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import Svg, {Circle, Path, Rect} from 'react-native-svg';
+import {SheetCard} from '@/components/SheetCard';
 import {useT} from '@/i18n';
 import {useLanguage} from '@/core/language-store';
 import {useNetwork} from '@/core/network-store';
@@ -185,7 +186,9 @@ export function ReferralScreen() {
         ))}
       </SettingsGroup>
       <Sheet visible={about} title={t('mobile.premium.ref_invites')} onClose={() => setAbout(false)}>
+        <SheetCard>
         <Text style={styles.about}>{t('mobile.premium.ref_offer', {cap: String(status.cap), months})}</Text>
+        </SheetCard>
       </Sheet>
     </ScrollView>
   );
@@ -205,7 +208,7 @@ const makeStyles = (c: Colors) =>
     socialName: {fontSize: 12, color: c.text},
     pressed: {opacity: 0.6},
     note: {fontSize: 13, lineHeight: 18, color: c.subtext},
-    about: {fontSize: 15, lineHeight: 22, color: c.text, paddingHorizontal: 4, paddingBottom: 24},
+    about: {fontSize: 15, lineHeight: 22, color: c.text},
   });
 
 const stroke = (color: string) => ({stroke: color, strokeWidth: 2, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const});

@@ -91,3 +91,35 @@ test('two protocols on one coin stay apart, and a network not read yet does not 
   assert.equal(assets[0].amount, 7);
   assert.equal(mod.earnAssets(mod.earnAllRows([on('mainnet', [sky], null)], 0.05), (s) => s)[0].amount, null);
 });
+
+test('an asset says the best rate its idle part could be paid where it is, else the one it earns', () => {
+  const part = (id, free, o = {}) => ({id, free, total: free, price: 2, stable: false, ...o});
+  const rates = {a: [3, 4.24], b: [5], c: [9], d: [null, 0.05], e: []};
+  const best = (...parts) => {
+    const b = mod.bestRate(parts, (p) => rates[p.id], (_p, r) => r, (p, r) => p.in === r);
+    return b && [b.part.id, b.apy];
+  };
+  assert.deepEqual(best(part('a', 10), part('b', 1)), ['b', 5]);
+  assert.deepEqual(best(part('a', 10)), ['a', 4.24]);
+  // Not what cannot be moved from here.
+  assert.equal(best(part('c', 10, {viewOnly: true})), null);
+  // With next to nothing, or nothing: what money put in would be paid.
+  assert.deepEqual(best(part('b', 0.004)), ['b', 5]);
+  assert.deepEqual(best(part('b', 0), part('a', 0)), ['b', 5]);
+  assert.deepEqual(best(part('c', 10, {price: null, stable: true})), ['c', 9]);
+  // All of it earning: the rate it is at, not a better one beside it. Some idle: the best for that.
+  assert.deepEqual(best(part('a', 0, {total: 10, in: 3})), ['a', 3]);
+  assert.deepEqual(best(part('a', 0.1, {total: 10, in: 3}), part('b', 0)), ['a', 3]);
+  assert.deepEqual(best(part('a', 5, {total: 10, in: 3})), ['a', 4.24]);
+  assert.deepEqual(best(part('a', 0, {total: 0.004, in: 3})), ['a', 4.24]);
+  // Cents here and there, some idle and some earning: still said, by what it earns first.
+  assert.deepEqual(best(part('b', 0.2), part('a', 0.1, {total: 0.4, in: 3})), ['a', 3]);
+  assert.deepEqual(best(part('b', 0.2), part('a', 0.1)), ['b', 5]);
+  // Idle where nothing pays, earning elsewhere.
+  assert.deepEqual(best(part('e', 10), part('a', 0, {total: 10, in: 3})), ['a', 3]);
+  // No market, none read yet, or next to nothing.
+  assert.equal(best(part('d', 10), part('e', 10)), null);
+  // The same rate twice: where more of it lies.
+  const same = mod.bestRate([part('b', 1), part('b', 7)], () => [5], (_p, r) => r, () => false);
+  assert.equal(same.part.free, 7);
+});

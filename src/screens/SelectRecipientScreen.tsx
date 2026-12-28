@@ -1,3 +1,4 @@
+import {SheetCard} from '@/components/SheetCard';
 import {asShown} from '@/core/format';
 import {Button} from '@/components/Button';
 import {Sheet} from '@/components/Sheet';
@@ -612,7 +613,9 @@ export function SelectRecipientScreen({manage = false, payees = false}: {manage?
       ) : null}
       {sheet}
       <Sheet visible={whyOpen} title={t('mobile.payments.send_to_payee')} onClose={() => setWhyOpen(false)}>
-        <Text style={styles.whyText}>{t('mobile.payments.payees_why')}</Text>
+        <SheetCard>
+          <Text style={styles.whyText}>{t('mobile.payments.payees_why')}</Text>
+        </SheetCard>
       </Sheet>
     </ScrollView>
   );
@@ -656,7 +659,7 @@ const makeStyles = (c: Colors) =>
     headerText: {minHeight: 44, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center'},
     // The + after the Payees title: the title's line, not the header's 44.
     sectionAdd: {alignSelf: 'center', marginVertical: -4},
-    whyText: {color: c.text, fontSize: 15, lineHeight: 22, paddingHorizontal: 4, paddingBottom: 24},
+    whyText: {color: c.text, fontSize: 15, lineHeight: 22},
     flexText: {flex: 1},
     link: {color: c.accent, fontSize: 15, fontWeight: '600'},
     addrMuted: {color: c.subtext, fontSize: 13, fontVariant: ['tabular-nums']},

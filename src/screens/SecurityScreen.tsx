@@ -74,7 +74,7 @@ export function SecurityScreen() {
       {/* What the vault may touch and pay. Its contract's version is on Settings, after Security. */}
       <SettingsGroup>
         <SettingsRow icon="allowlist" title={t('mobile.settings.allow_list')} onPress={() => nav.navigate('VaultAssets')} />
-        {/* No Guard row: the Overview's Guard button opens the same page, one tap from home. */}
+        {/* No Guard row: it is first on the wallet's settings, a page back. */}
         <SettingsRow icon="whitelist" title={t('mobile.settings.whitelisted_addresses')} onPress={() => nav.navigate('VaultWhitelist')} last />
       </SettingsGroup>
       {/* Who else may act for it, and handing it to another key. */}

@@ -7,6 +7,7 @@ import {backupChoices, markPhraseVerified} from '@/wallet/phrase-backup';
 import {generateNewMnemonic} from '@/wallet/keyring';
 import {alertIfBiometricsRequired} from '@/components/biometrics-alert';
 import {showToast} from '@/components/Toast';
+import {nameFirstWallet} from '@/core/new-wallet';
 import {useRevealGuard} from '@/core/device-security';
 import {PhraseInput} from '@/components/PhraseInput';
 import {validateMnemonic} from '@scure/bip39';
@@ -48,7 +49,7 @@ function randomPositions(): number[] {
  * beside the others, with its first vault put in front. It is then a page like any other: under the
  * app's header, which has its title and Back, and laid out from the top rather than centred.
  */
-export function OnboardingScreen({add}: {add?: {mode: 'create' | 'import'; onDone: () => void; room: {top: number; bottom: number}}} = {}) {
+export function OnboardingScreen({add}: {add?: {mode: 'create' | 'import'; onDone: (added: {id: string; existing: boolean}) => void; room: {top: number; bottom: number}}} = {}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const createWallet = useWallet((s) => s.createWallet);
@@ -56,13 +57,20 @@ export function OnboardingScreen({add}: {add?: {mode: 'create' | 'import'; onDon
   /** Store the phrase: the wallet's first, or one more beside it. */
   const keep = async (words: string) => {
     if (!add) {
-      await createWallet(words);
+      // Its name and picture are asked for once it is in: this page goes with the wallet made.
+      nameFirstWallet(true);
+      try {
+        await createWallet(words);
+      } catch (e) {
+        nameFirstWallet(false);
+        throw e;
+      }
       markPhraseVerified();
       return;
     }
-    const {existing} = await addPhrase(words);
-    showToast('success', t(existing ? 'mobile.phrases.already_added' : 'mobile.phrases.added'));
-    add.onDone();
+    const added = await addPhrase(words);
+    showToast('success', t(added.existing ? 'mobile.phrases.already_added' : 'mobile.phrases.added'));
+    add.onDone(added);
   };
   /** Back from the first step of a flow, to the choice. Adding has the header's Back instead. */
   const leave = (reset: () => void) => {

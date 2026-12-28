@@ -114,6 +114,19 @@ function putServed(s: GuardSource, g: Served) {
   }));
 }
 
+/** One request for two that ask the same at once: Home's wallets and its Quick actions. */
+const asking = new Map<string, Promise<Served[]>>();
+function fetchGuard(url: string): Promise<Served[]> {
+  const out = asking.get(url);
+  if (out) return out;
+  const got = (async () => {
+    const res = await apiFetch(url, undefined, WAIT_MS);
+    return res.ok ? (((await res.json()) as {networks?: Served[]}).networks ?? []) : [];
+  })().finally(() => asking.delete(url));
+  asking.set(url, got);
+  return got;
+}
+
 /** Ask the server for all of them; the ones it answered. One request an address: nearly always one. */
 async function askServer(sources: GuardSource[], fresh: boolean): Promise<Map<GuardSource, Served>> {
   const got = new Map<GuardSource, Served>();
@@ -126,9 +139,7 @@ async function askServer(sources: GuardSource[], fresh: boolean): Promise<Map<Gu
   await Promise.all(
     [...byAddress].map(async ([address, on]) => {
       try {
-        const res = await apiFetch(`${API_BASE}/api/guard?address=${address}&networks=${on.map((s) => s.network).join(',')}${fresh ? '&fresh=1' : ''}`, undefined, WAIT_MS);
-        if (!res.ok) return;
-        for (const g of ((await res.json()) as {networks?: Served[]}).networks ?? []) {
+        for (const g of await fetchGuard(`${API_BASE}/api/guard?address=${address}&networks=${on.map((s) => s.network).join(',')}${fresh ? '&fresh=1' : ''}`)) {
           const s = on.find((x) => x.network === g.network);
           if (!s) continue;
           got.set(s, g);
@@ -169,44 +180,60 @@ function useSources(sources: GuardSource[]) {
   return useMemo(() => sources, [sig]);
 }
 
-/** Guard on each of `sources`, for its page, and `load` to read them all again. */
-export function useGuards(sources: GuardSource[]): {guards: (GuardSource & NetworkGuard)[]; load: (fresh?: boolean) => Promise<void>} {
+/**
+ * Guard on each of `sources`, for its page, and `load` to read them all again. `brief`: many wallets' at once, without
+ * the histories, and read here only where there is a wallet or the server did not say.
+ */
+export function useGuards(sources: GuardSource[], brief = false): {guards: (GuardSource & NetworkGuard)[]; load: (fresh?: boolean) => Promise<void>} {
   const list = useSources(sources);
   const byKey = useGuardStore((s) => s.byKey);
   const load = useCallback(
     async (fresh = false) => {
+      if (brief) {
+        const got = await askServer(list, fresh);
+        await Promise.all(list.filter((s) => got.get(s)?.active !== false).map(readHere));
+        return;
+      }
       await Promise.all([
         askServer(list, fresh).then((got) => Promise.all(list.map((s) => readHistories(s, got.get(s))))),
         ...list.map(readHere),
       ]);
     },
-    [list],
+    [list, brief],
   );
   return {guards: useMemo(() => list.map((s) => ({...s, ...(byKey[keyOf(s)] ?? NEW)})), [list, byKey]), load};
+}
+
+export type GuardSummary = {weakest: ShieldKind; waiting: number};
+
+function summed(list: GuardSource[], byKey: Record<string, NetworkGuard>): GuardSummary | null {
+  const there = list.map((s) => byKey[keyOf(s)]).filter((g): g is NetworkGuard => !!g?.active);
+  const levels = there.flatMap((g) => (g.risk ? [guardShieldOf(g.risk)] : []));
+  if (!levels.length) return null;
+  const now = Date.now() / 1000;
+  return {
+    weakest: Math.min(...levels) as ShieldKind,
+    waiting: there.reduce((n, g) => n + (g.pending ?? []).filter((p) => Number(p.at) > now).length, 0),
+  };
+}
+
+/** Asks the server as the page comes into view, and again on a pull (`nonce`). */
+function useAsked(sources: GuardSource[], on: boolean, nonce: number) {
+  const list = useSources(sources);
+  const ask = useCallback(() => {
+    if (on) void askServer(list, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on, list, nonce]);
+  useFocusEffect(ask);
+  return list;
 }
 
 /**
  * For Overview's Guard button: the weakest shield among the networks the wallet is activated on, and
  * how many changes are waiting on them all. Null until the server has said (or while `on` is false).
  */
-export function useGuardSummary(sources: GuardSource[], on: boolean, nonce: number): {weakest: ShieldKind; waiting: number} | null {
-  const list = useSources(sources);
+export function useGuardSummary(sources: GuardSource[], on: boolean, nonce: number): GuardSummary | null {
+  const list = useAsked(sources, on, nonce);
   const byKey = useGuardStore((s) => s.byKey);
-  const ask = useCallback(() => {
-    if (on) void askServer(list, false);
-    // `nonce`: a pull.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [on, list, nonce]);
-  useFocusEffect(ask);
-  return useMemo(() => {
-    if (!on) return null;
-    const there = list.map((s) => byKey[keyOf(s)]).filter((g): g is NetworkGuard => !!g?.active);
-    const levels = there.flatMap((g) => (g.risk ? [guardShieldOf(g.risk)] : []));
-    if (!levels.length) return null;
-    const now = Date.now() / 1000;
-    return {
-      weakest: Math.min(...levels) as ShieldKind,
-      waiting: there.reduce((n, g) => n + (g.pending ?? []).filter((p) => Number(p.at) > now).length, 0),
-    };
-  }, [on, list, byKey]);
+  return useMemo(() => (on ? summed(list, byKey) : null), [on, list, byKey]);
 }

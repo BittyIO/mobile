@@ -1,7 +1,10 @@
 import React from 'react';
 import {Animated, Keyboard, Modal, Pressable, StyleSheet, Text, View} from 'react-native';
 import {initialWindowMetrics, useSafeAreaInsets} from 'react-native-safe-area-context';
+import {InSheet, SHEET_RADIUS} from '@/components/SheetCard';
+import {SHEET_TOP} from '@/components/Sheet';
 import {useSheetAnim} from '@/components/useSheetAnim';
+import {useT} from '@/i18n';
 import {useStyles, type Colors} from '@/theme';
 
 /**
@@ -22,6 +25,8 @@ export const FORM_SHEET_BODY = {gap: 10, paddingBottom: 34} as const;
 
 export function FormSheet({
   visible,
+  bare = false,
+  title,
   onClose,
   children,
   closable = true,
@@ -29,6 +34,10 @@ export function FormSheet({
   ownModal = true,
 }: {
   visible: boolean;
+  /** No ✕: closed by pulling it down, or by a tap on the page behind it. */
+  bare?: boolean;
+  /** At the top, in the middle, with Done at the right in place of the ✕: for a sheet whose changes are already kept. */
+  title?: string;
   /** Run when the sheet has finished leaving — pop the route, clear the state, whatever opened it. */
   onClose: () => void;
   children: React.ReactNode;
@@ -56,6 +65,7 @@ export function FormSheet({
    */
   ownModal?: boolean;
 }) {
+  const {t} = useT();
   const styles = useStyles(makeStyles);
   const insets = useSafeAreaInsets();
   /**
@@ -84,15 +94,27 @@ export function FormSheet({
       <Animated.View style={[styles.card, {marginTop: top + 8}, sheet.sheetStyle]} {...(closable ? sheet.panHandlers : {})}>
         {/* The way out, and nothing else. What the sheet is FOR is said by the control that opened
             it and by the button that commits it; a title between them is a third telling. */}
-        <View style={styles.head}>
-          <Pressable onPress={close} hitSlop={10}>
-            <Text style={styles.close}>✕</Text>
-          </Pressable>
-        </View>
+        {title ? (
+          <View style={styles.titleRow}>
+            <View style={styles.side} />
+            <Text style={styles.title} accessibilityRole="header">
+              {title}
+            </Text>
+            <Pressable onPress={close} hitSlop={12} style={({pressed}) => [styles.side, pressed && styles.pressed]} accessibilityRole="button">
+              <Text style={styles.done}>{t('vault.done')}</Text>
+            </Pressable>
+          </View>
+        ) : bare ? null : (
+          <View style={styles.head}>
+            <Pressable onPress={close} hitSlop={10}>
+              <Text style={styles.close}>✕</Text>
+            </Pressable>
+          </View>
+        )}
         {/* Tapping the card's own ground puts the keyboard away. The form's controls are nested
             pressables and still win their taps. */}
-        <Pressable style={styles.fill} onPress={() => Keyboard.dismiss()}>
-          {children}
+        <Pressable style={[styles.ground, bare && !title && styles.bare]} onPress={() => Keyboard.dismiss()}>
+          <InSheet.Provider value>{children}</InSheet.Provider>
         </Pressable>
       </Animated.View>
       {overlay}
@@ -116,23 +138,21 @@ const makeStyles = (c: Colors) =>
     fill: {flex: 1},
     card: {
       flex: 1,
-      backgroundColor: c.elevated,
-      borderTopLeftRadius: 24,
-      borderTopRightRadius: 24,
-      paddingHorizontal: 20,
-      paddingTop: 12,
+      backgroundColor: c.bg,
+      borderTopLeftRadius: SHEET_RADIUS,
+      borderTopRightRadius: SHEET_RADIUS,
+      overflow: 'hidden',
     },
-    /**
-     * 12 under the ✕, not 4.
-     *
-     * The order sheet's first row is its mode strip, whose buttons carry 6 points of their own
-     * padding, so its content has always sat about ten points below the close control. A form
-     * whose first row is a field or a chip has no such padding and came up hard against it — the
-     * amount looked like it was trying to get out from under the button. The gap belongs to the
-     * chrome, so both get it and neither caller has to know the number.
-     */
-    head: {flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', marginBottom: 12},
+    ground: {flex: 1, paddingHorizontal: 16, paddingTop: 16},
+    bare: {paddingTop: SHEET_TOP},
+    head: {flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', paddingHorizontal: 24, paddingTop: SHEET_TOP - 6},
     close: {color: c.subtext, fontSize: 18},
+    titleRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingHorizontal: 24, paddingTop: SHEET_TOP - 4, paddingBottom: 4},
+    title: {color: c.text, fontSize: 18, fontWeight: '700', flexShrink: 1, textAlign: 'center'},
+    // As much on either side, however long "Done" is in the language: the title is in the middle.
+    side: {flexGrow: 1, flexBasis: 0, minWidth: 'auto'},
+    done: {color: c.accent, fontSize: 16, fontWeight: '600', textAlign: 'right'},
+    pressed: {opacity: 0.6},
     /**
      * What a form's own content wants: the order sheet's rhythm, exported so a caller does not
      * have to know it. The 34 clears the home indicator, since the card runs to the very bottom.

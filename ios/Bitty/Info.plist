@@ -61,7 +61,9 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Bitty uses Bluetooth to connect to your Ledger, so you can approve transactions on it.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Bitty uses the camera to scan QR codes: an address to send to, or a private key to import.</string>
+	<string>Bitty uses the camera to scan QR codes: an address to send to, or a private key to import. And to take a photo for a wallet&apos;s picture, if you choose to.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Bitty uses only the photo you choose, as a wallet&apos;s picture.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock your Bitty Wallet and approve each signature with Face ID.</string>
 	<key>RCTNewArchEnabled</key>

@@ -55,3 +55,17 @@ test('offered on each testnet until the wallet has had some there, then never ag
   rememberTestCoins('sepolia', '0xaB');
   assert.equal(nets([at('sepolia', false), at('base-sepolia', false)]), 'base-sepolia');
 });
+
+test('an account holds coins only by its own free ones, and is unread until all is', () => {
+  const {coinsAt} = load('../src/vault/test-coins.ts', {'@/core/format': {displaySymbol: (x) => x}});
+  const rows = [
+    {symbol: 'USDC', network: 'sepolia', wallet: 1, free: 5},
+    {symbol: 'USDT', network: 'sepolia', wallet: 2, free: 0},
+    {symbol: 'USDC', network: 'base-sepolia', wallet: 2},
+  ];
+  assert.equal(coinsAt(rows, 'sepolia', 1, false), true);
+  assert.equal(coinsAt(rows, 'sepolia', 2, true), false);
+  assert.equal(coinsAt(rows, 'sepolia', 2, false), null);
+  // Its free part not known.
+  assert.equal(coinsAt(rows, 'base-sepolia', 2, true), null);
+});

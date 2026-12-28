@@ -1,4 +1,5 @@
 import {IMPORTED_SECTION, sectionOf, WATCH_SECTION, type VaultRef} from '@/core/vault-store';
+import {groupOf, otherUsers, userKind} from '@/core/wallet-groups';
 import type {useT} from '@/i18n';
 import {listPhrases, phraseLabel} from '@/wallet/keyring';
 
@@ -21,4 +22,18 @@ export function hiddenGroups<T>(items: T[], entryOf: (x: T) => VaultRef, t: Retu
     // Never dropped: nothing else could bring one back.
     {id: 'other', label: undefined, items: items.filter((x) => !known.has(idOf(x)))},
   ].filter((g) => g.items.length);
+}
+
+/**
+ * Whose hidden wallets account `group`'s details offer: its own; and, on a seed phrase's (any account's, on a
+ * phone with none), those of an account whose every wallet is hidden, so that nothing is out of reach.
+ */
+export function hiddenIn(group: string, vaults: VaultRef[]): (v: VaultRef) => boolean {
+  const phrases = listPhrases().map((p) => p.id);
+  const listed = new Set([...phrases, ...otherUsers(vaults)]);
+  const takesRest = userKind(group) === 'phrase' || !phrases.length;
+  return (v) => {
+    const its = groupOf(v, vaults);
+    return its === group || (takesRest && !listed.has(its));
+  };
 }

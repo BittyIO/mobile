@@ -1,5 +1,6 @@
 import React from 'react';
 import {ActivityIndicator, Pressable, StyleSheet, Switch, Text, View} from 'react-native';
+import {SHEET_CARD_RADIUS, useInSheet} from '@/components/SheetCard';
 import {SettingsIcon, type SettingsIconName} from '@/components/SettingsIcon';
 import {InfoIcon} from '@/components/TradeMenu';
 import {useColors, useStyles, type Colors} from '@/theme';
@@ -203,6 +204,7 @@ export function SettingsGroup({
   footerInfo?: () => void;
   children: React.ReactNode;
 }) {
+  const inSheet = useInSheet();
   const styles = useStyles(makeStyles);
   const c = useColors();
   return (
@@ -217,7 +219,7 @@ export function SettingsGroup({
       ) : label ? (
         <Text style={styles.groupLabel}>{label}</Text>
       ) : null}
-      <View style={styles.group}>{children}</View>
+      <View style={[styles.group, inSheet && styles.groupInSheet]}>{children}</View>
       {footer && footerInfo ? (
         <View style={styles.groupFooterLine}>
           <Text style={[styles.groupFooter, styles.groupFooterShrink]}>{footer}</Text>
@@ -242,6 +244,7 @@ export const makeSettingsStyles = (c: Colors) =>
     groupFooterShrink: {flexShrink: 1, paddingRight: 0, marginTop: 0},
     section: {gap: 0},
     group: {backgroundColor: c.card, borderRadius: 20, overflow: 'hidden'},
+    groupInSheet: {borderRadius: SHEET_CARD_RADIUS},
     row: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 15, paddingHorizontal: 16, gap: 12},
     optionWrap: {paddingVertical: 15, paddingHorizontal: 16},
     optionLine: {flexDirection: 'row', alignItems: 'center', gap: 12},

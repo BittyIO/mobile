@@ -23,10 +23,11 @@ import {tron} from './tron';
 import {rpc} from './rpc';
 import {bridge} from './bridge';
 import {phrases} from './phrases';
+import {widgets} from './widgets';
+import {walleticon} from './walleticon';
 import {safemode} from './safemode';
 import {multisigsetup} from './multisigsetup';
 import {account} from './account';
-import {services} from './services';
 import {hardware} from './hardware';
 import {walletdetail} from './walletdetail';
 import {premium} from './premium';
@@ -52,10 +53,11 @@ export const MOBILE_STRINGS: Record<string, MobileTable> = {
   rpc,
   bridge,
   phrases,
+  widgets,
+  walleticon,
   safemode,
   multisigsetup,
   account,
-  services,
   hardware,
   walletdetail,
   premium,

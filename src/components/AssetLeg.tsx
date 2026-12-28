@@ -83,12 +83,15 @@ export function PositionLeg({
   symbol,
   hidden,
   small,
+  where,
   onPress,
 }: {
   leg: HoldingData['legs'][number];
   symbol: string;
   hidden: boolean;
   small?: boolean;
+  /** The network it is on, where the lines are of several. */
+  where?: string;
   onPress?: () => void;
 }) {
   const {t} = useT();
@@ -102,7 +105,7 @@ export function PositionLeg({
       onPress={onPress}>
       <Leg
         icon={<ProtocolIcon name={leg.protocol} size={small ? 20 : 28} />}
-        sub={protocolDisplayName(leg.protocol)}
+        sub={where ? `${protocolDisplayName(leg.protocol)} · ${where}` : protocolDisplayName(leg.protocol)}
         label={t(leg.kind === 'staked' ? 'vault.yielding' : leg.kind === 'unstaking' ? 'vault.unstaking' : 'vault.lending')}
         amount={leg.amount}
         earned={leg.earned}

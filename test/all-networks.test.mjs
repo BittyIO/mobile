@@ -79,3 +79,28 @@ test('one protocol on several networks is one line; lending and yielding there s
   ]);
   assert.deepEqual(plain(mod.mergeLegs([], (p) => p)), []);
 });
+
+test('Trade opens where the most of the asset is, of what this phone can move', () => {
+  const at = (network, usd, o = {}) => ({network, usd, total: usd, ...o});
+  const place = (parts, can = () => true, front = 'mainnet') => mod.placeToTrade(parts, can, front)?.network ?? null;
+  assert.equal(place([at('mainnet', 1), at('base', 9), at('arbitrum', 3)]), 'base');
+  assert.equal(place([at('mainnet', 1), at('base', 9)], (r) => r.network !== 'base'), 'mainnet');
+  assert.equal(place([at('mainnet', 1), at('base', 9, {viewOnly: true})]), 'mainnet');
+  // Without a price, by how much there is; with none at all, where the app is.
+  assert.equal(place([at('mainnet', null, {total: 2}), at('base', null, {total: 5})]), 'base');
+  assert.equal(place([at('mainnet', 0), at('base', 0)], undefined, 'base'), 'base');
+  assert.equal(place([at('mainnet', 1)], () => false), null);
+});
+
+test('of several wallets, Trade opens in the one with the most of it on all its networks', () => {
+  const at = (wallet, network, usd, o = {}) => ({wallet, network, usd, total: usd, ...o});
+  const place = (parts, can = () => true) => {
+    const p = mod.placeToTrade(parts, can, 'mainnet');
+    return p && [p.wallet, p.network];
+  };
+  assert.deepEqual(place([at(1, 'base', 10), at(2, 'base', 6), at(2, 'bsc', 7)]), [2, 'bsc']);
+  assert.deepEqual(place([at(1, 'base', 10), at(2, 'base', 6), at(2, 'bsc', 3)]), [1, 'base']);
+  // What cannot be moved or traded from here does not count.
+  assert.deepEqual(place([at(1, 'base', 10), at(2, 'base', 90, {viewOnly: true})]), [1, 'base']);
+  assert.deepEqual(place([at(1, 'base', 10), at(2, 'base', 6), at(2, 'bsc', 7)], (p) => p.network !== 'bsc'), [1, 'base']);
+});

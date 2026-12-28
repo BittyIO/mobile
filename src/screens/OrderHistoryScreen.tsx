@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useLayoutEffect, useMemo, useState} from 
 import {ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {formatUnits, type Address} from 'viem';
 import Svg, {Path} from 'react-native-svg';
+import {SheetCard} from '@/components/SheetCard';
 import {TokenIcon} from '@/components/TokenIcon';
 import {PickerList} from '@/components/AssetPicker';
 import {Sheet} from '@/components/Sheet';
@@ -802,7 +803,9 @@ export function OrderHistoryScreen() {
         height={260}
         right={<Text style={styles.positionValue}>{position?.marketValue != null ? fmtValue(position.marketValue) : ''}</Text>}>
         {position ? (
-          <PositionPanel position={position} bare noPercent />
+          <SheetCard>
+            <PositionPanel position={position} bare noPercent />
+          </SheetCard>
         ) : position === undefined ? (
           <ActivityIndicator color={c.accent} style={styles.spinner} />
         ) : (
@@ -812,7 +815,9 @@ export function OrderHistoryScreen() {
 
       {/* A schedule's terms, the way the Trade tab shows them: a tap away, not under every row. */}
       <Sheet visible={details != null} title={t('mobile.trade.details')} onClose={() => setDetails(null)} height={420}>
-        <OrderDetailLines lines={details ?? []} />
+        <SheetCard>
+          <OrderDetailLines lines={details ?? []} />
+        </SheetCard>
       </Sheet>
 
       {/**

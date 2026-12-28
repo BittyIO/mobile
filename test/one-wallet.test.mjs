@@ -37,3 +37,10 @@ test('hidden only when every entry was: a wallet never goes missing', () => {
   const l = [{index: 1, name: '', at: '0xea', hidden: true}, {index: 5, name: '', safe: '0xS', vault: '0xEA'}, {index: 3, name: '', at: '0xbb', hidden: true}];
   assert.deepEqual([...mod.oneWallet(l, at)].map((v) => !!v.hidden), [false, false, true]);
 });
+
+test('one icon per address: the main entry\'s, else the one another entry was given', () => {
+  const icons = (l) => [...mod.oneWallet(l, at)].map((v) => v.icon);
+  const safe = {index: 5, name: '', safe: '0xS', vault: '0xEA', icon: 'treasury'};
+  assert.deepEqual(icons([{index: 1, name: '', at: '0xea', icon: 'saving'}, safe, {index: 3, name: '', at: '0xbb'}]), ['saving', 'saving', undefined]);
+  assert.deepEqual(icons([{index: 1, name: '', at: '0xea'}, safe]), ['treasury', 'treasury']);
+});

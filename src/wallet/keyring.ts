@@ -10,6 +10,7 @@
 import {Platform} from 'react-native';
 import * as Keychain from 'react-native-keychain';
 import {MMKV} from 'react-native-mmkv';
+import {create} from 'zustand';
 import {getAddress, toHex, type Address} from 'viem';
 import {
   generateMnemonic,
@@ -66,7 +67,13 @@ export function listPhrases(): PhraseInfo[] {
   if (list.some((p) => p.id === MAIN_PHRASE) || phraseList.getBoolean(MAIN_GONE)) return list;
   return [{id: MAIN_PHRASE, name: '', first: NO_ADDRESS, added: 0}, ...list];
 }
-const savePhrases = (list: PhraseInfo[]) => phraseList.set(PHRASES, JSON.stringify(list));
+const savePhrases = (list: PhraseInfo[]) => {
+  phraseList.set(PHRASES, JSON.stringify(list));
+  phrasesVersion.setState((s) => ({n: s.n + 1}));
+};
+const phrasesVersion = create<{n: number}>(() => ({n: 0}));
+/** Moves with each change of the list or of a name in it, for what draws {listPhrases}. */
+export const usePhrasesVersion = (): number => phrasesVersion((s) => s.n);
 
 /** Record the main phrase in the list, the first time it is seen (an existing wallet, or the first created). */
 export function recordMainPhrase(first: Address): void {
@@ -83,7 +90,7 @@ export function renamePhrase(id: string, name: string): void {
   savePhrases(listPhrases().map((p) => (p.id === id ? {...p, name: name.trim()} : p)));
 }
 
-/** A phrase's label: what the user named it, or "Seed phrase {n}" by its place in the list. */
+/** A phrase's label: what the user named it, or "Wallet {n}" by its place in the list. */
 export function phraseLabel(p: PhraseInfo, fallback: (n: number) => string): string {
   return p.name || fallback(listPhrases().findIndex((x) => x.id === p.id) + 1);
 }

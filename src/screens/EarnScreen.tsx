@@ -1,6 +1,5 @@
 import {isTestnet, type Network} from '@/core/chain';
-import {useTransparentHeaderInset} from '@/components/header-inset';
-import {useBottomTabBarHeight} from '@react-navigation/bottom-tabs';
+import {useBottomRoom, useTransparentHeaderInset} from '@/components/header-inset';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
@@ -192,7 +191,7 @@ function EarnPage({refreshing, onRefresh, yields, lends, lendName}: {
   lends: React.ReactNode;
   lendName: string | undefined;
 }) {
-  const tabBarHeight = useBottomTabBarHeight();
+  const bottomRoom = useBottomRoom();
   const headerHeight = useTransparentHeaderInset();
   const {t} = useT();
   const c = useColors();
@@ -202,7 +201,7 @@ function EarnPage({refreshing, onRefresh, yields, lends, lendName}: {
       style={styles.container}
       // The bar is translucent and the list runs under it, so the bottom padding has to be the
       // bar's real height or the last row can never be scrolled clear of it.
-      contentContainerStyle={[styles.content, {paddingTop: 8, paddingBottom: tabBarHeight + 16}]}
+      contentContainerStyle={[styles.content, {paddingTop: 8, paddingBottom: bottomRoom + 16}]}
       contentInset={{top: headerHeight}}
       contentOffset={{x: 0, y: -headerHeight}}
       scrollIndicatorInsets={{top: headerHeight}}

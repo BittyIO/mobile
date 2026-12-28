@@ -1,10 +1,16 @@
 import {create} from 'zustand';
 import {MMKV} from 'react-native-mmkv';
+import {setWalletSetting, walletSetting} from '@/core/wallet-settings';
 import type {Network} from '@/core/chain';
 
-// Persist the chosen network so it survives relaunch.
+// The network chosen is each wallet's own (core/wallet-settings). Here: what the whole app was on before
+// that, where a wallet that never chose starts.
 const store = new MMKV({id: 'bitty.network'});
 const KEY = 'network';
+/** Which testnet a wallet was last on, apart: off the testnets, it is back on the network it had. */
+const TEST_KEY = 'network.testnets';
+/** Whether the whole app is on the testnets (Settings › Network › All testnets): always the kind of the network in front. */
+const ON_TESTNETS_KEY = 'on_testnets';
 /** Where the Tron wallet, now removed, kept which Tron chain was in front. Read once, to move off it. */
 const TRON_KEY = 'tron';
 
@@ -23,8 +29,8 @@ export type NetworkKind = 'mainnets' | 'testnets';
 export const kindOf = (n: Network): NetworkKind => (TESTNETS.has(n) ? 'testnets' : 'mainnets');
 
 /**
- * Settings › Network › Show networks: which networks the picker lists, one stored switch each.
- * Unset means the default — on, except a testnet.
+ * Settings › Network › Show networks: which networks the picker lists, one stored switch each, for the
+ * whole app. Unset means the default — on, except a testnet.
  */
 const SHOWN_KEY = 'shown';
 type Shown = Partial<Record<Network, boolean>>;
@@ -56,9 +62,9 @@ export const NETWORKS: Network[] = (
  */
 const storedTron = store.getString(TRON_KEY);
 store.delete(TRON_KEY);
-const storedRaw = storedTron === 'tron-nile' ? 'tron-nile' : (store.getString(KEY) as Network | undefined);
+const storedRaw = storedTron === 'tron-nile' ? 'tron-nile' : ((walletSetting(KEY) ?? store.getString(KEY)) as Network | undefined);
 const storedNetwork = storedRaw && NETWORKS.includes(storedRaw) ? storedRaw : undefined;
-if (storedNetwork) store.set(KEY, storedNetwork);
+if (storedTron && storedNetwork) store.set(KEY, storedNetwork);
 
 /**
  * Once per phone: every testnet switched off in Settings › Network, whatever was set before — they
@@ -75,7 +81,14 @@ if (testnetsReset) {
   store.set(TESTNETS_OFF_KEY, true);
 }
 
-const initialNetwork: Network = (testnetsReset && storedNetwork && TESTNETS.has(storedNetwork) ? undefined : storedNetwork) ?? 'mainnet';
+const keptNetwork = testnetsReset && storedNetwork && TESTNETS.has(storedNetwork) ? undefined : storedNetwork;
+/** Only where it was switched on here: a phone left on a testnet by an earlier version opens on its real money. */
+const onTestnets = store.getBoolean(ON_TESTNETS_KEY) ?? false;
+const shownAtStart = readShown();
+/** One switched off since does not come back for having been the last. */
+const ofKind = (n: Network | undefined): Network | undefined => (n && NETWORKS.includes(n) && TESTNETS.has(n) === onTestnets && isShown(shownAtStart, n) ? n : undefined);
+const firstOfKind = NETWORKS.find((n) => TESTNETS.has(n) === onTestnets && isShown(shownAtStart, n));
+const initialNetwork: Network = (onTestnets ? ofKind(walletSetting(TEST_KEY) as Network | undefined) : undefined) ?? ofKind(keptNetwork) ?? firstOfKind ?? (onTestnets ? 'sepolia' : 'mainnet');
 
 /** `shown` with `n` on: the network in front is always one the picker lists. */
 const withShown = (shown: Shown, n: Network): Shown => {
@@ -93,7 +106,9 @@ export const useNetwork = create<NetworkState>((set, get) => ({
   setNetwork: (network) => {
     // Never onto a network this build does not offer (Tron, while TRON_ENABLED is off).
     if (!NETWORKS.includes(network)) return;
-    store.set(KEY, network);
+    const testnet = TESTNETS.has(network);
+    store.set(ON_TESTNETS_KEY, testnet);
+    setWalletSetting(testnet ? TEST_KEY : KEY, network);
     // Reached another way (a vault on a hidden network): listed again, so the picker shows where you are.
     set({network, shown: withShown(get().shown, network)});
   },
@@ -106,10 +121,21 @@ export const useNetwork = create<NetworkState>((set, get) => ({
   },
 }));
 
-/** The networks the picker lists: those switched on in Settings › Network. */
+/** The network of `kind`, the one the app is on, that the wallet in front was last on, if it is still shown; else the first that is. */
+export function networkOfWallet(kind: NetworkKind = kindOf(useNetwork.getState().network)): Network {
+  const {shown} = useNetwork.getState();
+  const its = walletSetting(KEY) ?? store.getString(KEY);
+  const own = kind === 'testnets' ? (walletSetting(TEST_KEY) ?? its) : its;
+  const those = NETWORKS.filter((n) => kindOf(n) === kind);
+  const listed = those.filter((n) => isShown(shown, n));
+  return listed.find((n) => n === own) ?? listed[0] ?? those[0];
+}
+
+/** The networks the picker lists: those switched on in Settings › Network, of the kind the app is on. */
 export const useNetworks = (): Network[] => {
   const shown = useNetwork((s) => s.shown);
-  return NETWORKS.filter((n) => isShown(shown, n));
+  const kind = kindOf(useNetwork((s) => s.network));
+  return NETWORKS.filter((n) => kindOf(n) === kind && isShown(shown, n));
 };
 /** Whether `n` is listed in the picker. */
 export const useIsShown = (n: Network): boolean => useNetwork((s) => isShown(s.shown, n));

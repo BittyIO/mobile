@@ -1,4 +1,4 @@
-type Named = {index: number; name: string; safe?: string; vault?: string; pinned?: boolean; hidden?: boolean; watch?: boolean};
+type Named = {index: number; name: string; safe?: string; vault?: string; pinned?: boolean; icon?: string; hidden?: boolean; watch?: boolean};
 
 /** Which entries are the same wallet, by address. One with no address yet (`addressOf` null) is only itself. */
 export const sameWallet = <T extends Named>(vaults: T[], v: T, addressOf: (v: T) => string | null): T[] => {
@@ -11,8 +11,8 @@ export const mainEntry = <T extends Named>(same: T[]): T | undefined =>
   same.find((x) => !x.safe && !x.vault) ?? same.find((x) => !x.safe) ?? same[0];
 
 /**
- * One name, one pin and one place (listed or hidden) per address. A smart wallet with a different owner on another network has an entry for each,
- * and each kept its own. The main entry's name stands for all, or where it has none, the first;
+ * One name, one icon, one pin and one place (listed or hidden) per address. A smart wallet with a different owner on another network has an entry for each,
+ * and each kept its own. The main entry's name and icon stand for all, or where it has none, the first;
  * pinned as any of them, all are; hidden only if all
  * were, so no wallet goes missing over an entry hidden alone.
  */
@@ -21,9 +21,10 @@ export function oneWallet<T extends Named>(vaults: T[], addressOf: (v: T) => str
     const same = sameWallet(vaults, v, addressOf);
     if (same.length < 2) return v;
     const name = mainEntry(same)?.name || same.find((x) => x.name)?.name || '';
+    const icon = mainEntry(same)?.icon ?? same.find((x) => x.icon)?.icon;
     const pinned = same.some((x) => x.pinned);
     const hidden = same.every((x) => x.hidden);
-    return name === v.name && pinned === !!v.pinned && hidden === !!v.hidden ? v : {...v, name, pinned: pinned || undefined, hidden: hidden || undefined};
+    return name === v.name && icon === v.icon && pinned === !!v.pinned && hidden === !!v.hidden ? v : {...v, name, icon, pinned: pinned || undefined, hidden: hidden || undefined};
   });
 }
 

@@ -9,13 +9,15 @@ import {
   Text,
   View,
 } from 'react-native';
+import Svg, {Path} from 'react-native-svg';
+import {SheetCard} from '@/components/SheetCard';
 import {NETWORK_LABEL, networkLabel, useNetwork} from '@/core/network-store';
 import {readAddressOn, useActiveAccount, type AccountKind} from '@/core/account-mode';
 import {newestFirst, timesOf} from '@/core/activity-feed';
 import {useAllNetworks, useNamesNetwork, useShowsAll} from '@/core/network-view';
 import {NetworkIcon} from '@/components/NetworkSwitcher';
 import type {Address} from 'viem';
-import {useVaults} from '@/core/vault-store';
+import {multisigEntryOf, useVaults} from '@/core/vault-store';
 import {useRoute, type RouteProp} from '@react-navigation/native';
 import type {RootStackParamList} from '@/App';
 import {MultisigWaiting} from '@/components/MultisigWaiting';
@@ -90,8 +92,8 @@ type Part = {
   via?: string;
 };
 /** The web's own grouping of an operation, in its order. */
-type Category = 'trade' | 'stake' | 'bridge' | 'send' | 'receive' | 'settings' | 'gas';
-const CATEGORY_ORDER: Category[] = ['trade', 'stake', 'bridge', 'send', 'receive', 'settings', 'gas'];
+export type Category = 'trade' | 'stake' | 'bridge' | 'send' | 'receive' | 'settings' | 'gas';
+export const CATEGORY_ORDER: Category[] = ['trade', 'stake', 'bridge', 'send', 'receive', 'settings', 'gas'];
 
 type OpView = {
   parts: Part[];
@@ -409,7 +411,32 @@ function OwnerFee({fee, network}: {fee: bigint; network: Network}) {
   );
 }
 
-function Op({
+/** How much of what an operation set a brief row says; an upgrade sets dozens. */
+const BRIEF_LINES = 3;
+
+/** After a brief row's date: it opens in the explorer. */
+function LinkMark() {
+  const c = useColors();
+  const styles = useStyles(makeStyles);
+  return (
+    <Svg style={styles.linkMark} width={15} height={15} viewBox="0 0 24 24">
+      <Path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" stroke={c.accent} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+    </Svg>
+  );
+}
+
+/** An operation as a row of Home's Activity section, with no card of its own. */
+function BriefRow({onPress, children}: {onPress?: () => void; children: React.ReactNode}) {
+  const {t} = useT();
+  const styles = useStyles(makeStyles);
+  return (
+    <Pressable style={styles.brief} disabled={!onPress} onPress={onPress} accessibilityRole={onPress ? 'link' : undefined} accessibilityHint={onPress ? t('mobile.widgets.open_tx') : undefined}>
+      {children}
+    </Pressable>
+  );
+}
+
+export function Op({
   op,
   network,
   orders,
@@ -417,6 +444,7 @@ function Op({
   rates,
   placed,
   onManager,
+  brief = false,
 }: {
   op: Operation;
   network: Network;
@@ -426,6 +454,8 @@ function Op({
   placed?: CowOrder;
   /** Set when the vault's asset manager signed this operation: opens the sheet that says so. */
   onManager?: () => void;
+  /** A row of Home's one section, not a card: no fee and no id, a link mark after the date, and a few lines of what it set. */
+  brief?: boolean;
 }) {
   const {t, language, words} = useT();
   const styles = useStyles(makeStyles);
@@ -434,8 +464,12 @@ function Op({
   // one in the screen above only decides which tabs exist — so without it a flip of the switch
   // left every line on screen as it was.
   const v = classify(op, network, t, orders, words, details, rates, placed);
-  return (
-    <Pressable style={styles.op} onPress={() => openLink(explorerTxUrl(network, op.txHash), EXPLORER_NAME[network])}>
+  const lines = brief ? BRIEF_LINES : undefined;
+  const open = () => openLink(explorerTxUrl(network, op.txHash), EXPLORER_NAME[network]);
+  // The assets carry the network's mark; a row that moved none has its own.
+  const marked = v.parts.some((x) => x.swap || x.legs.length);
+  const body = (
+    <>
       {v.parts.map((part, i) => (
         <View key={`${op.txHash}-${i}`} style={i > 0 ? styles.partGap : undefined}>
           {/* The date at the top right of the first line: it describes the transaction, not one
@@ -443,7 +477,9 @@ function Op({
               running into it (a Russian "Вывести из Гибкого кредитования" once pushed it off). */}
           <View style={[styles.opHeader, i === 0 ? styles.opHeaderRow : null]}>
             <Text style={[styles.title, styles.flex]}>{part.title}</Text>
+            {i === 0 && brief && !marked ? <View style={styles.headMark}><NetworkMark network={network} /></View> : null}
             {i === 0 ? <Text style={styles.headDate}>{fmtDate(op.timestamp, language)}</Text> : null}
+            {i === 0 && brief ? <LinkMark /> : null}
             {i === 0 && onManager ? (
               <Pressable hitSlop={10} onPress={onManager} accessibilityLabel={t('mobile.actions.by_asset_manager')}>
                 <SettingsIcon name="delegation" size={22} round />
@@ -470,11 +506,18 @@ function Op({
           ))}
         </View>
       ))}
-      {v.details.map((d) => (
+      {v.details.slice(0, lines).map((d) => (
         <Text key={d} style={styles.detail}>
           {d}
         </Text>
       ))}
+      {lines != null && v.details.length > lines ? <Text style={styles.detail}>…</Text> : null}
+    </>
+  );
+  if (brief) return <BriefRow onPress={open}>{body}</BriefRow>;
+  return (
+    <Pressable style={styles.op} onPress={open}>
+      {body}
 
       <View style={styles.footer}>
         <View style={styles.meta}>
@@ -496,8 +539,7 @@ function Op({
           ) : null}
         </View>
         <View style={styles.txid}>
-          {/* The assets carry the network's mark; a row that moved none carries it here. */}
-          {v.parts.some((x) => x.swap || x.legs.length) ? null : <NetworkMark network={network} />}
+          {marked ? null : <NetworkMark network={network} />}
           <Text style={styles.link}>{shortTxid(op.txHash, network)}</Text>
           <CopyButton address={fullTxid(op.txHash, network)} size={13} />
         </View>
@@ -521,7 +563,7 @@ function Op({
  * happen. A submitted-then-reverted one links to its receipt; a refusal has nothing to link to and
  * keeps the relayer's reason instead, which is then the only place that reason exists.
  */
-function FailedOp({tx, network}: {tx: Attempt; network: Network}) {
+export function FailedOp({tx, network, brief = false}: {tx: Attempt; network: Network; brief?: boolean}) {
   const {t, language} = useT();
   const styles = useStyles(makeStyles);
   const onChain = wasSent(tx);
@@ -553,14 +595,14 @@ function FailedOp({tx, network}: {tx: Attempt; network: Network}) {
    * is the thing that makes it look wrong rather than merely different.
    */
   const title = trade ? t('vault.market_trade') : (lines[0] ?? t('mobile.home.transaction'));
-  return (
-    <Pressable
-      style={styles.op}
-      disabled={!onChain}
-      onPress={onChain ? () => openLink(explorerTxUrl(network, tx.txHash!), EXPLORER_NAME[network]) : undefined}>
+  const open = onChain ? () => openLink(explorerTxUrl(network, tx.txHash!), EXPLORER_NAME[network]) : undefined;
+  const body = (
+    <>
       <View style={[styles.opHeader, styles.opHeaderRow]}>
         <Text style={[styles.title, styles.flex]}>{title}</Text>
+        {brief && !trade ? <View style={styles.headMark}><NetworkMark network={network} /></View> : null}
         <Text style={styles.headDate}>{fmtDate(new Date(tx.at * 1000).toISOString(), language)}</Text>
+        {brief && onChain ? <LinkMark /> : null}
       </View>
       {/* The legs, drawn exactly as a completed swap's are — same icons, same arrow, same
           metrics — because it is the same kind of event and the only difference is how it ended.
@@ -594,6 +636,12 @@ function FailedOp({tx, network}: {tx: Attempt; network: Network}) {
           {tx.reason}
         </Text>
       ) : null}
+    </>
+  );
+  if (brief) return <BriefRow onPress={open}>{body}</BriefRow>;
+  return (
+    <Pressable style={styles.op} disabled={!onChain} onPress={open}>
+      {body}
       <View style={styles.footer}>
         <View style={styles.meta}>{trade ? null : <NetworkMark network={network} />}</View>
         {onChain ? (
@@ -619,7 +667,7 @@ function shortTxid(hash: string, network: Network): string {
 }
 
 /** One network's history, with all a row of it needs to be told. */
-type History = {
+export type History = {
   ops: Operation[];
   loading: boolean;
   error: string | null;
@@ -638,13 +686,14 @@ type History = {
  * Works out one network's history and hands it up; draws nothing. One of these is mounted per network
  * on show, so the page is of one network or of several by the same reads.
  */
-const NetworkHistory = React.memo(function NetworkHistory({
+export const NetworkHistory = React.memo(function NetworkHistory({
   network,
   address,
   kind,
   served,
   reload,
   onHistory,
+  brief = false,
 }: {
   network: Network;
   address: Address;
@@ -654,6 +703,8 @@ const NetworkHistory = React.memo(function NetworkHistory({
   /** Read again when this changes: a pull. */
   reload: number;
   onHistory: (network: Network, h: History) => void;
+  /** Several wallets' history together: not asked who each one's asset manager is, which is not marked there. */
+  brief?: boolean;
 }) {
   const {t, words} = useT();
   const own = served === null ? address : null;
@@ -731,6 +782,7 @@ const NetworkHistory = React.memo(function NetworkHistory({
    */
   const [currentManager, setCurrentManager] = React.useState<string | null>(null);
   React.useEffect(() => {
+    if (brief) return;
     let live = true;
     getAssetManager(address, network)
       .then((m) => live && setCurrentManager(m.manager.toLowerCase()))
@@ -738,7 +790,7 @@ const NetworkHistory = React.memo(function NetworkHistory({
     return () => {
       live = false;
     };
-  }, [address, network]);
+  }, [address, network, brief]);
   const managers = React.useMemo(() => {
     const out = new Set<string>();
     if (currentManager && !/^0x0+$/.test(currentManager)) out.add(currentManager);
@@ -762,7 +814,7 @@ const NetworkHistory = React.memo(function NetworkHistory({
   return null;
 });
 
-type FeedRow = {key: string; at: number; network: Network; op?: Operation; tx?: Attempt};
+export type FeedRow = {key: string; at: number; network: Network; op?: Operation; tx?: Attempt};
 
 /** How long the list waits for every network before it shows those that have answered. */
 const GATHER_MS = 3_000;
@@ -825,8 +877,7 @@ export function TransactionsScreen() {
 
   // A multisig vault: what its owners still have to sign is its own category, and the one it opens on
   // when something is waiting there (the red dot on the Overview's button); otherwise All.
-  const active = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex));
-  const multisig = active?.safe ? active : null;
+  const multisig = useVaults((s) => multisigEntryOf(s.activeIndex, s.vaults)) ?? null;
   // The pull spinner belongs to a pull only. The first load shows the inline spinner below; tying
   // the pull control to `loading` made both appear at once on entry.
   const [pulled, setPulled] = React.useState(false);
@@ -857,21 +908,7 @@ export function TransactionsScreen() {
     {key: 'all', label: t('vault.all')},
     ...CATEGORY_ORDER.filter((cat) => present.has(cat)).map((cat) => ({
       key: cat,
-      label: t(
-        cat === 'trade'
-          ? 'vault.trade'
-          : cat === 'bridge'
-            ? 'mobile.bridge.tab'
-          : cat === 'stake'
-            ? 'vault.earn'
-            : cat === 'send'
-              ? 'vault.sent'
-              : cat === 'receive'
-                ? 'vault.received'
-                : cat === 'settings'
-                  ? 'vault.settings'
-                  : 'mobile.settings.gas',
-      ),
+      label: t(categoryName(cat)),
     })),
   ];
   // A category that has emptied out hands back to All.
@@ -993,16 +1030,32 @@ export function TransactionsScreen() {
         refreshControl={<RefreshControl refreshing={pulled && (loading || waiting)} onRefresh={onPull} tintColor={c.text} colors={[c.accent]} />}
       />
       <Sheet visible={managerSheet != null} title={t('vault.asset_manager')} onClose={() => setManagerSheet(null)}>
-        <View style={styles.managerSheet}>
+        <SheetCard>
           <Text style={styles.managerText}>{t('mobile.actions.by_asset_manager')}</Text>
           <Text style={styles.managerAddr} selectable>
             {managerSheet ?? ''}
           </Text>
-        </View>
+        </SheetCard>
       </Sheet>
     </>
   );
 }
+
+/** A category's tab, as on the web. */
+export const categoryName = (cat: Category) =>
+  cat === 'trade'
+    ? 'vault.trade'
+    : cat === 'bridge'
+      ? 'mobile.bridge.tab'
+      : cat === 'stake'
+        ? 'vault.earn'
+        : cat === 'send'
+          ? 'vault.sent'
+          : cat === 'receive'
+            ? 'vault.received'
+            : cat === 'settings'
+              ? 'vault.settings'
+              : 'mobile.settings.gas';
 
 const NONE: Partial<Record<Network, History>> = {};
 
@@ -1018,11 +1071,14 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   tabTextOn: {color: c.text, fontWeight: '700'},
   content: {flexGrow: 1, padding: 16, gap: 16, paddingBottom: 32},
   op: {backgroundColor: c.card, borderRadius: 20, padding: 18, gap: 12},
+  brief: {paddingVertical: 14},
+  // In the middle of the first line, beside the date.
+  headMark: {marginTop: 3},
+  linkMark: {marginTop: 2.5, marginLeft: -4},
   opHeader: {marginBottom: 10},
   opHeaderRow: {flexDirection: 'row', alignItems: 'flex-start', gap: 10},
   headDate: {color: c.subtext, fontSize: 12, lineHeight: 20, flexShrink: 0},
   flex: {flex: 1},
-  managerSheet: {paddingHorizontal: 16, paddingVertical: 8, gap: 12},
   managerText: {color: c.text, fontSize: 15, lineHeight: 21},
   managerAddr: {color: c.subtext, fontSize: 14, fontVariant: ['tabular-nums']},
   // A failed row's header carries the ✕, so the title and the control sit on one line.

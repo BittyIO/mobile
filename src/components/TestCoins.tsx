@@ -1,8 +1,7 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, StyleSheet, Text} from 'react-native';
 import {useFocusEffect} from '@react-navigation/native';
 import type {Address} from 'viem';
-import {TokenIcon} from '@/components/TokenIcon';
 import {useToasts} from '@/components/Toast';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
@@ -62,14 +61,11 @@ function useTestCoins({network, vault, onGot}: Props) {
 }
 
 /**
- * The Overview's: test dollars for a smart wallet, activated or not. One card and one tap for every testnet,
- * gone for good once it has had them (vault/test-coins).
+ * Home's: test dollars for a smart wallet, activated or not. One offer and one tap for every testnet, gone for
+ * good once it has had them (vault/test-coins). `at`: where `owner`'s wallet can be given some.
  */
-export function TestCoinsCard({at, onGot}: {at: TestCoinsAt[]; onGot: () => void}) {
+export function useTestCoinsOffer(at: TestCoinsAt[], owner: string | null | undefined, onGot: () => void) {
   const {t} = useT();
-  const c = useColors();
-  const styles = useStyles(makeStyles);
-  const owner = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex)?.owner);
   const [offers, setOffers] = useState<Record<string, TestCoins>>({});
   const [busy, setBusy] = useState(false);
   const keyOf = (a: TestCoinsAt) => `${a.network}:${a.vault.toLowerCase()}`;
@@ -95,9 +91,8 @@ export function TestCoinsCard({at, onGot}: {at: TestCoinsAt[]; onGot: () => void
   }, [sig, owner]);
   useFocusEffect(read);
   const ready = wanted.filter((a) => offers[keyOf(a)]?.on && offers[keyOf(a)].ok);
-  if (!ready.length) return null;
   const get = async () => {
-    if (busy) return;
+    if (busy || !ready.length) return;
     setBusy(true);
     // One request gives them on every testnet; an older server, on the one asked for, so the next is asked too.
     const given = new Set<Network>();
@@ -106,21 +101,7 @@ export function TestCoinsCard({at, onGot}: {at: TestCoinsAt[]; onGot: () => void
     read();
     onGot();
   };
-  return (
-    <Pressable style={styles.card} onPress={get} disabled={busy} accessibilityRole="button">
-      <View style={styles.icons}>
-        <TokenIcon symbol="USDC" size={24} network={ready[0].network} />
-        <View style={styles.second}>
-          <TokenIcon symbol="USDT" size={24} network={ready[0].network} />
-        </View>
-      </View>
-      <View style={styles.text}>
-        <Text style={styles.title}>{t('mobile.testcoins.get')}</Text>
-        <Text style={styles.body}>{t('mobile.testcoins.body')}</Text>
-      </View>
-      {busy ? <ActivityIndicator size="small" color={c.accent} /> : null}
-    </Pressable>
-  );
+  return {ready: ready.length > 0, busy, get};
 }
 
 /** The same as one line, under a trade that needs more than there is, for a wallet that has had none. */
@@ -140,12 +121,6 @@ export function TestCoinsLink(props: Props) {
 
 const makeStyles = (c: Colors) =>
   StyleSheet.create({
-    card: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.accentSoft, borderRadius: 20, padding: 16},
-    icons: {flexDirection: 'row'},
-    second: {marginLeft: -8},
     row: {flexDirection: 'row', alignItems: 'center', gap: 8},
-    text: {flex: 1, gap: 2},
-    title: {color: c.accent, fontSize: 15, fontWeight: '700'},
-    body: {color: c.textMuted, fontSize: 13, lineHeight: 18},
     link: {color: c.accent, fontSize: 13, fontWeight: '600', marginTop: 2},
   });

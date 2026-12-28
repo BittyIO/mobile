@@ -1,6 +1,6 @@
 import type {MobileTable} from './index';
 
-// Bitty's test coins on the testnets (components/TestCoinsCard).
+// Bitty's test coins on the testnets (components/TestCoins).
 export const testcoins: MobileTable = {
   en: {
     get: "Get test coins",

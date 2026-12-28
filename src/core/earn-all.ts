@@ -100,3 +100,38 @@ export function earnAssets<N, R extends Route>(rows: EarnAllRow<N, R>[], idOf: (
     }))
     .sort((a, b) => Number(inUse(b)) - Number(inUse(a)) || (inUse(a) ? byMoney(a, b) : 0));
 }
+
+/** Idle money worth leading with, in dollars; less than a cent is dust. A yearly rate under this, in percent, is none. */
+const WORTH_USD = 1;
+const DUST_USD = 0.01;
+const LEAST_RATE = 0.1;
+
+/**
+ * The rate an asset is shown with, among the places it is in (`parts`): the best its idle money could be paid where it
+ * is; with none to speak of idle, the best it is being paid already (`earns` says which routes hold some); else the best
+ * anywhere: with little or nothing there, it says what money put in would be paid. At the same rate, where
+ * most of it is. Null where there is none.
+ */
+export function bestRate<P extends {free: number | null; total: number | null; price: number | null; stable: boolean; viewOnly?: boolean}, R>(
+  parts: P[],
+  routesOf: (part: P) => R[],
+  apyOf: (part: P, route: R) => number | null,
+  earns: (part: P, route: R) => boolean,
+): {part: P; route: R; apy: number} | null {
+  const best = (least: number, amount: (p: P) => number | null, fits: (p: P, r: R) => boolean) => {
+    const usd = (p: P) => (amount(p) ?? 0) * (p.stable ? 1 : (p.price ?? 0));
+    return parts
+      .filter((p) => !p.viewOnly && usd(p) >= least)
+      .flatMap((part) => routesOf(part).flatMap((route) => {
+        const apy = fits(part, route) ? apyOf(part, route) : null;
+        return apy != null && apy >= LEAST_RATE ? [{part, route, apy}] : [];
+      }))
+      .sort((a, b) => b.apy - a.apy || usd(b.part) - usd(a.part))[0];
+  };
+  return (
+    best(WORTH_USD, (p) => p.free, () => true) ??
+    best(DUST_USD, (p) => (p.total ?? 0) - (p.free ?? 0), earns) ??
+    best(0, (p) => p.free, () => true) ??
+    null
+  );
+}

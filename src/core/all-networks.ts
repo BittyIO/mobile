@@ -83,6 +83,29 @@ export function mergeAssets<R extends Held>(rows: R[], idOf: (r: R) => string): 
     .sort((a, b) => (b.usd ?? 0) - (a.usd ?? 0));
 }
 
+/**
+ * Which of an asset's `parts` to open Trade on, of those `can` lets: in the wallet with the most of it on all its networks
+ * together, where the most of that is; one this phone can move before one it only sees; with none anywhere, the network in
+ * `front`. The page has the others to choose.
+ */
+export function placeToTrade<R extends Pick<Held, 'usd' | 'total' | 'viewOnly'> & {network?: string; wallet?: number}>(parts: R[], can: (r: R) => boolean, front: string): R | null {
+  const open = parts.filter(can);
+  const inWallet = (p: R, k: 'usd' | 'total') => open.reduce((sum, r) => sum + (r.wallet === p.wallet && !!r.viewOnly === !!p.viewOnly ? (r[k] ?? 0) : 0), 0);
+  return (
+    open
+      .map((part) => ({part, usd: inWallet(part, 'usd'), total: inWallet(part, 'total')}))
+      .sort(
+        (a, b) =>
+          Number(!!a.part.viewOnly) - Number(!!b.part.viewOnly) ||
+          b.usd - a.usd ||
+          b.total - a.total ||
+          (b.part.usd ?? 0) - (a.part.usd ?? 0) ||
+          (b.part.total ?? 0) - (a.part.total ?? 0) ||
+          Number(b.part.network === front) - Number(a.part.network === front),
+      )[0]?.part ?? null
+  );
+}
+
 type LegLike = {protocol: string; kind: 'staked' | 'supplied' | 'unstaking'; amount: number; earned: number};
 const KINDS = ['staked', 'supplied', 'unstaking'];
 

@@ -1,19 +1,29 @@
-import {useService} from '@/core/services-store';
+import '@/core/wallet-settings-follow';
 import {NETWORK_FEATURES, isTronNetwork} from '@/core/chain';
 import React, {useEffect} from 'react';
-import {ActivityIndicator, Linking, Platform, StatusBar, StyleSheet, View} from 'react-native';
-import {SafeAreaProvider, useSafeAreaInsets} from 'react-native-safe-area-context';
-import {NavigationContainer, DarkTheme, DefaultTheme, getFocusedRouteNameFromRoute} from '@react-navigation/native';
+import {ActivityIndicator, Linking, Platform, Pressable, StatusBar, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {SafeAreaProvider} from 'react-native-safe-area-context';
+import {NavigationContainer, DarkTheme, DefaultTheme, useNavigation, useNavigationState, useFocusEffect} from '@react-navigation/native';
 import {navigationRef} from '@/core/open-link';
 import {codeFromUrl, REFERRAL, setReferralFromLink} from '@/vault/referral';
-import {createNativeStackNavigator} from '@react-navigation/native-stack';
-import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
+import {createNativeStackNavigator, type NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {VaultOnly} from '@/components/VaultOnly';
 import {useWallet} from '@/wallet/store';
-import {TabIcon, type TabName} from '@/components/TabIcon';
+import {TabIcon} from '@/components/TabIcon';
+import {HomeWallets} from '@/components/HomeWallets';
+import {useWalletMode} from '@/core/account-mode';
+import {useSmartOnes} from '@/vault/watched-smart';
+import {PageWallet} from '@/components/PageWallet';
+import {CHROME_SCALE} from '@/core/text-scale';
+import {SearchButton} from '@/components/SearchBar';
 import {FrontNetwork} from '@/components/FrontNetwork';
+import {DrawerFrame, drawerOnBack, drawerOut, openAccounts} from '@/components/AccountDrawer';
+import {SideSwipe} from '@/components/SideSwipe';
 import {NetworkSwitcher} from '@/components/NetworkSwitcher';
 import {VaultSwitcher} from '@/components/VaultSwitcher';
+import {PhraseSwitcher} from '@/components/PhraseAvatar';
+import {takeFirstWallet} from '@/core/new-wallet';
+import {FeeReserveSync} from '@/components/FeeReserveSync';
 import {useVaultAppCheck} from '@/vault/useVaultAppCheck';
 import {startFollowingOwner} from '@/vault/follow-owner';
 import {useGuardProtocols} from '@/core/guard-catalog';
@@ -21,13 +31,14 @@ import {useAutoUpgradePlan} from '@/vault/auto-upgrade';
 import {networkLabel, useNetwork} from '@/core/network-store';
 import {useShowsAll} from '@/core/network-view';
 import type {NodeChain} from '@/core/rpc-store';
-import type {VaultRef} from '@/core/vault-store';
+import {useVaults, walletKeyOf, type VaultRef} from '@/core/vault-store';
 import {RISK_TITLE} from '@/components/riskFormat';
+import {ReceiveHost} from '@/components/ReceiveSheet';
 import {ToastHost} from '@/components/Toast';
 import {resumePending} from '@/vault/pending';
 import {OnboardingScreen} from '@/screens/OnboardingScreen';
 import {LockScreen} from '@/screens/LockScreen';
-import {VaultHomeScreen} from '@/screens/VaultHomeScreen';
+import {OverviewScreen} from '@/screens/OverviewScreen';
 import {useColors, useIsDark, useStyles, useSyncInterfaceStyle, type Colors} from '@/theme';
 import {useT} from '@/i18n';
 
@@ -52,39 +63,150 @@ const HEADER_TRANSPARENT = Platform.OS === 'ios';
  * is opaque and does not have this transition.
  */
 const MAIN_NATIVE_BAR = Platform.OS === 'ios';
-/** The tabs that can be of every network at once, their network picker offering it (core/network-view). */
-const ofEveryNetwork = (tab: string) => tab === 'Overview' || tab === 'Earn';
-function mainBarOptions(home: boolean) {
-  return {
-    headerShown: true,
-    title: '',
-    unstable_headerLeftItems: () => [
-      {type: 'custom' as const, hidesSharedBackground: true, element: <VaultSwitcher stack home={home} />},
-    ],
-    unstable_headerRightItems: () => [{type: 'custom' as const, hidesSharedBackground: true, element: <NetworkSwitcher stack home={home} />}],
-  };
+/** The account in front, which opens the drawer of them all, and its wallets. As wide as leaves the right side its place:
+ * any wider and iOS folds that into a ⋯ of its own. */
+function HomeTitle() {
+  const {width} = useWindowDimensions();
+  return (
+    <View style={{flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: width - 140}}>
+      <PhraseSwitcher onPress={openAccounts} />
+      <HomeWallets />
+    </View>
+  );
 }
+/** The top right of Home. */
+const homeRight = <SearchButton />;
+/** Home's bar: the account and its wallets, and search. Every network is always on it. */
+const homeBar = MAIN_NATIVE_BAR
+  ? {
+      title: '',
+      unstable_headerLeftItems: () => [{type: 'custom' as const, hidesSharedBackground: true, element: <HomeTitle />}],
+      unstable_headerRightItems: () => [{type: 'custom' as const, hidesSharedBackground: true, element: homeRight}],
+    }
+  : {title: '', headerLeft: () => <HomeTitle />, headerRight: () => homeRight};
+
+function PageTitle({title}: {title: string}) {
+  const c = useColors();
+  return (
+    <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={CHROME_SCALE} style={{color: c.text, fontSize: 17, fontWeight: '600'}}>
+      {title}
+    </Text>
+  );
+}
+/** Trade and Bridge are one page: which of them it shows, where the title of another page is. */
+type TradeTabName = 'trade' | 'bridge';
+function TradeTabs({at, onTab}: {at: TradeTabName; onTab: (tab: TradeTabName) => void}) {
+  const c = useColors();
+  const {t} = useT();
+  // The one shown is the bigger.
+  const word = (tab: TradeTabName, big: boolean) => (
+    <Text numberOfLines={1} maxFontSizeMultiplier={CHROME_SCALE} style={{color: big ? c.text : c.subtext, fontSize: big ? 21 : 15, fontWeight: big ? '700' : '600'}}>
+      {t(tab === 'trade' ? 'mobile.app.trade' : 'mobile.bridge.tab')}
+    </Text>
+  );
+  const row = {flexDirection: 'row', alignItems: 'baseline', gap: 14} as const;
+  return (
+    <View style={{justifyContent: 'center', height: 40}}>
+      {/* Not seen: both at their biggest, so the bar's item is as wide whichever is chosen. */}
+      <View style={[row, {opacity: 0}]} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {word('trade', true)}
+        {word('bridge', true)}
+      </View>
+      <View accessibilityRole="tablist" style={[row, {position: 'absolute', left: 0}]}>
+        {(['trade', 'bridge'] as const).map((tab) => (
+          <Pressable key={tab} onPress={() => onTab(tab)} hitSlop={{top: 12, bottom: 12, left: 7, right: 7}} accessibilityRole="tab" accessibilityState={{selected: tab === at}}>
+            {word(tab, tab === at)}
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+/** Its right side: the wallet, narrower than elsewhere for the two tabs, and on Trade the network where there is no trading. */
+function TradeRight({at}: {at: TradeTabName}) {
+  const extra = useNoDefi() && at === 'trade';
+  return (
+    <View style={{flexDirection: 'row', alignItems: 'center'}}>
+      {extra ? <NetworkSwitcher stack /> : null}
+      <PageWallet service={at} beside={extra ? 308 : 264} />
+    </View>
+  );
+}
+const tradeBar = (at: TradeTabName, onTab: (tab: TradeTabName) => void) => {
+  const tabs = <TradeTabs at={at} onTab={onTab} />;
+  const right = <TradeRight at={at} />;
+  if (!MAIN_NATIVE_BAR) return {title: '', headerTitle: () => tabs, headerRight: () => right};
+  return {
+    title: '',
+    headerBackVisible: true,
+    unstable_headerLeftItems: () => [{type: 'custom' as const, hidesSharedBackground: true, element: tabs}],
+    unstable_headerRightItems: () => [{type: 'custom' as const, hidesSharedBackground: true, element: right}],
+  };
+};
+/** The bar of Earn and of an asset's own Trade page: the title right after the way back, and at the right the wallet. Trade has the network on the page; Earn is of what Home is on. */
+const pageBar = (title: string, service: 'earn' | 'trade', pair?: boolean) => {
+  const element = <PageWallet service={service} pair={pair} />;
+  // Android's title is there by itself; iOS centres its own, so there it is an item beside the back button.
+  if (!MAIN_NATIVE_BAR) return {title, headerRight: () => element};
+  return {
+    title: '',
+    headerBackVisible: true,
+    unstable_headerLeftItems: () => [{type: 'custom' as const, hidesSharedBackground: true, element: <PageTitle title={title} />}],
+    unstable_headerRightItems: () => [{type: 'custom' as const, hidesSharedBackground: true, element}],
+  };
+};
+
+/** The top right of a wallet's own page: its settings. */
+function WalletRight() {
+  const {t} = useT();
+  const c = useColors();
+  // Nothing to set for a normal wallet, nor a watched address that is no smart wallet.
+  const front = useVaults((st) => st.vaults.find((v) => v.index === st.activeIndex));
+  const smart = useSmartOnes(front ? [front] : []).length > 0;
+  const none = useWalletMode(useNetwork((st) => st.network)) || !smart;
+  const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  return (
+    <View style={{flexDirection: 'row', alignItems: 'center'}}>
+      {none ? null : (
+        <Pressable
+          onPress={() => nav.navigate('WalletSettings')}
+          style={({pressed}) => [{width: 44, height: 44, alignItems: 'center', justifyContent: 'center'}, pressed && {opacity: 0.6}]}
+          accessibilityRole="button"
+          accessibilityLabel={t('vault.settings')}>
+          <TabIcon name="Settings" color={c.text} size={23} />
+        </Pressable>
+      )}
+    </View>
+  );
+}
+/** A wallet's own page: its account's picture and its name right after the way back, as Earn's title. */
+const walletBar = MAIN_NATIVE_BAR
+  ? {
+      title: '',
+      headerBackVisible: true,
+      unstable_headerLeftItems: () => [{type: 'custom' as const, hidesSharedBackground: true, element: <VaultSwitcher stack home />}],
+      unstable_headerRightItems: () => [{type: 'custom' as const, hidesSharedBackground: true, element: <WalletRight />}],
+    }
+  : {title: '', headerTitle: () => <VaultSwitcher stack home />, headerTitleAlign: 'left' as const, headerRight: () => <WalletRight />};
 
 /** A pair to open Trade on. Undefined leaves whatever the screen was last showing. */
 export type TradeParams = {base?: string; quote?: string} | undefined;
 
-export type TabParamList = {
-  Overview: undefined;
-  Earn: undefined;
-  /** The market directory. The pushed TradePair screen is where a pair is actually traded. */
-  Market: TradeParams;
-  Settings: undefined;
-};
-
 export type RootStackParamList = {
+  /** Home. */
   Main: undefined;
+  /** Home › quick actions: Earn, and Trade with Bridge beside it (`tab`), for one wallet of the account, changed at the top ({PageWallet}). */
+  AccountEarn: undefined;
+  AccountTrade: {tab?: 'trade' | 'bridge'} | undefined;
+  /** The whole app's settings, from the drawer. */
+  Settings: undefined;
+  /** Account details › a wallet: its own tabs, of the wallet in front. */
+  WalletHome: undefined;
+  /** That wallet's own settings, from its top right. */
+  WalletSettings: undefined;
   /** Send. `anyone`: Payees › Send to anyone, where the address is typed on the page. */
   Payments: {anyone?: boolean} | undefined;
-  /** Choose wallet: the header's page in wallet mode, as VaultList is in vault mode. */
-  WalletList: undefined;
   /** Choose wallet › ⋯ › Hidden wallets: the ones taken off the list, to restore. */
-  /** Choose wallet › Manage wallets. See {ManageWalletsScreen}. */
-  ManageWallets: undefined;
   /**
    * Choose wallet › ⋯: one wallet's details. `index` is its entry on the list; `entry` one not on it
    * yet, with the `name` its row shows. See {WalletDetailScreen}.
@@ -93,7 +215,7 @@ export type RootStackParamList = {
   /** Wallet details › Source: every wallet of one seed phrase. */
   /** `kind`: which addresses, the smart wallets' or the normal wallets'. */
   PhraseAddresses: {phrase: string; kind: 'vault' | 'wallet'};
-  HiddenWallets: undefined;
+  HiddenWallets: {group: string};
   /** Wallet mode's Send (see core/account-mode): `to` prefilled for "To vault", `symbol` the asset. */
   WalletSend: {to?: string; symbol?: string} | undefined;
   /** Overview › Payees: the address book, to pay from (a tap opens Send) and add to. */
@@ -155,6 +277,12 @@ export type RootStackParamList = {
   TradePair: TradeParams;
   /** `waiting`: open on what a multisig's owners still have to sign. */
   Transactions: {tab?: 'waiting'} | undefined;
+  /** All the wallets of the account in front. */
+  AccountActivity: undefined;
+  /** Home › the search at its top right: a wallet to open, or an asset to trade. */
+  Search: undefined;
+  /** Home › Quick actions › Security: Guard on every wallet of the account. */
+  AccountSecurity: undefined;
   /**
    * Every order the vault has placed — the Cancelled bucket included.
    *
@@ -181,12 +309,11 @@ export type RootStackParamList = {
   Browser: {url: string; title?: string};
   /** What relay fees are billed in, and the float the app will not spend below. */
   NetworkFee: undefined;
-  GeneralWallet: undefined;
+  /** A wallet's settings › Network fee: every network, each opening its own. */
+  NetworkFees: undefined;
   HardwareWallets: undefined;
   /** Temporary: step 1 of Ledger support. */
   LedgerTest: undefined;
-  /** Settings › Services: which parts of the app show. See {ServicesScreen}. */
-  Services: undefined;
   /** Settings › Premium, and every "half the fee with Premium" line. See {PremiumScreen}. */
   Premium: undefined;
   /** Settings › Premium › Referral program: the code, sharing it, and its history. */
@@ -226,12 +353,10 @@ export type RootStackParamList = {
   /** Pick one risk number: presets, or a custom value. */
   VaultRiskValue: {field: 'timelock' | 'sendDailyAllowance' | 'marketTradeDailyLossAllowance'};
   VaultLock: undefined;
-  /** Settings › Vaults: every vault on this phone, and the ones its keys own that are not yet. */
-  VaultList: undefined;
   /** `existing`: opened to import a multisig that exists, with no way to create one. */
-  AddSafeVault: {existing?: boolean} | undefined;
+  AddSafeVault: {existing?: boolean; into?: string} | undefined;
   /** Choose vault › ⋯ › Hidden wallets: the vaults swiped off the list, to restore. */
-  RemovedVaults: undefined;
+  RemovedVaults: {group: string};
   ManageMultisig: {safe: `0x${string}`; payer?: `0x${string}`};
   MakeMultisig: undefined;
   VaultLockAction: {action: 'emergency' | 'unlock' | 'forever'};
@@ -244,20 +369,20 @@ export type RootStackParamList = {
   /** For a vault owned by a Safe: what is waiting for the Safe's owners to sign. */
   /** One recovery phrase: reveal and verify it, rename or delete it. Absent `phrase` is the main one. */
   VaultRecoveryPhrase: {phrase?: string} | undefined;
-  /** Security › Recovery phrases: every phrase on the phone, and adding one. */
+  /** Every seed phrase on the phone, and adding one. `choose`: Users, from the avatar, to put one in front. */
   RecoveryPhrases: undefined;
-  /** Manage wallets › Imported private keys: every key imported into this phone. */
-  PrivateKeys: undefined;
   /** Add a recovery phrase: a new one (its words, then the check) or one imported. */
   AddRecoveryPhrase: {mode: 'create' | 'import'; toTop?: boolean};
-  /** Choose wallet › Add a new wallet. `kind`: the list it was opened from. */
-  AddWallet: {kind: 'vault' | 'wallet'};
-  WatchWallet: undefined;
-  /** Add a new wallet › Generate a new wallet: from a seed phrase here, or a new one. */
-  GenerateWallet: {kind: 'vault' | 'wallet'};
-  /** Import a private key: its vault goes under Imported private keys. */
-  /** `stay`: back to the page it was opened from, with the same wallet in front, once imported. */
-  ImportPrivateKey: {stay?: boolean} | undefined;
+  /** Choose account › ⋯: one account, by its id (core/group-rule). */
+  AccountDetail: {id: string};
+  /** `group`: a new wallet of that seed phrase; `index`: the name and icon of the wallet that entry is. */
+  NewWallet: {group?: string; index?: number};
+  /** The last step of adding a wallet: the name and picture of the one just made, `id`. `back`: then to the page before, not Home. */
+  NameWallet: {id: string; back?: boolean};
+  /** An address to watch. `into`, here and below: the account it is added to, when it is not one of its own. */
+  WatchWallet: {into?: string} | undefined;
+  /** Import a private key, and every one imported before. */
+  ImportPrivateKey: {into?: string} | undefined;
   /** Show one owner key: a phrase's account (`phrase`, `account`) or an imported key (`imported`). */
   ExportPrivateKey: {address: `0x${string}`; phrase?: string; account?: number; imported?: `0x${string}`};
   VaultAssetManager: undefined;
@@ -265,7 +390,6 @@ export type RootStackParamList = {
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
-const Tab = createBottomTabNavigator<TabParamList>();
 
 // React Navigation's own surfaces (header, tab bar, transitions) follow the active palette.
 function navThemeFor(c: Colors, dark: boolean) {
@@ -274,7 +398,7 @@ function navThemeFor(c: Colors, dark: boolean) {
 }
 
 /**
- * The four primary tabs. Detail screens are pushed over these from the root stack.
+ * The primary tabs. Detail screens are pushed over these from the root stack.
  *
  * Every screen except the first one is loaded with `getComponent`, so its module is required the
  * first time it is navigated to rather than when the app boots. Importing all fourteen at the top
@@ -283,20 +407,6 @@ function navThemeFor(c: Colors, dark: boolean) {
  * list of balances.
  */
 /**
- * The bar's own height, above the home indicator.
- *
- * React Navigation's default leaves the icons pressed against the top edge, with the label almost
- * touching them. This gives the row somewhere to sit: the extra goes on as top padding rather than
- * being shared out, so the icons move DOWN rather than the bar simply growing around them.
- */
-const TAB_BAR_HEIGHT = 62;
-const TAB_BAR_PADDING_TOP = 12;
-
-function OverviewTab() {
-  return <VaultHomeScreen />;
-}
-
-/**
  * A vault network with no protocol on it has no Earn or Trade: the page says so, for the same
  * reason on both — nothing to offer here.
  */
@@ -304,6 +414,28 @@ const useNoDefi = () => {
   const network = useNetwork((s) => s.network);
   return !NETWORK_FEATURES[network].defi;
 };
+
+/**
+ * A page of a wallet's settings that is of one network, chosen at its top right ({SettingsNetwork}). Begun again on
+ * another: nothing picked or read for one is left on the page of the next.
+ */
+const perNetwork = (load: () => React.ComponentType<any>) => {
+  let Screen: React.ComponentType<any> | null = null;
+  return function PerNetworkScreen(props: any) {
+    const network = useNetwork((s) => s.network);
+    Screen ??= load();
+    return <Screen key={network} {...props} />;
+  };
+};
+const NetworkFeePage = perNetwork(() => require('@/screens/NetworkFeeScreen').NetworkFeeScreen);
+const SecurityPage = perNetwork(() => require('@/screens/SecurityScreen').SecurityScreen);
+const UpgradePage = perNetwork(() => require('@/screens/UpgradeScreen').UpgradeScreen);
+/** Only from the wallet's settings: opened from an Earn position, another network would leave that page on the wrong one. */
+function SettingsNetwork() {
+  const settings = useNavigationState((s) => s.routes.some((r) => r.name === 'WalletSettings'));
+  return settings ? <NetworkSwitcher stack /> : null;
+}
+const settingsNetwork = () => <SettingsNetwork />;
 
 /** A pushed screen that only acts on the vault yet, behind the same notice in wallet mode. */
 const vaultOnly = (load: () => React.ComponentType<any>) => {
@@ -345,7 +477,12 @@ function EarnTab() {
   return <EarnScreen />;
 }
 
-function TradeTab() {
+/** The one chosen in the bar; the other is not there, so it asks for no prices. */
+function TradeTab({route}: {route: {params?: {tab?: TradeTabName}}}) {
+  return route.params?.tab === 'bridge' ? <AccountBridge /> : <AccountTrade />;
+}
+
+function AccountTrade() {
   // Wallet mode too: the wallet trades in its own name (wallet/trade).
   const noDefi = useNoDefi();
   if (noDefi) {
@@ -356,114 +493,41 @@ function TradeTab() {
   return <TradeScreen />;
 }
 
-function MainTabs() {
+/** Bridge, begun again for another wallet: what was typed was for the one before. */
+function AccountBridge() {
+  const wallet = useVaults((s) => walletKeyOf(s.activeIndex, s.vaults));
+  const {BridgeScreen} = require('@/screens/BridgeScreen') as typeof import('@/screens/BridgeScreen');
+  return <BridgeScreen key={wallet} />;
+}
+
+/** Home: every wallet of the account in front, together. The other accounts are in the drawer; Earn, Trade and Bridge are pages of their own, from its quick actions. */
+function HomeScreen() {
   const {t} = useT();
   // The vault in front runs a release this app is too old for: ask for the app update first.
   useVaultAppCheck(t);
   // On each network, the wallet in front is the entry of whoever owns it there.
   useEffect(startFollowingOwner, []);
-  const colors = useColors();
-  // Setting an explicit height opts out of the navigator's own safe-area handling, so the home
-  // indicator's space has to be added back by hand or the bar sits under it.
-  const insets = useSafeAreaInsets();
-  const tabNetwork = useNetwork((s) => s.network);
-  const tron = isTronNetwork(tabNetwork);
-  // Settings › Services: a service switched off takes its tab with it.
-  const earnOn = useService('earn');
-  const tradeOn = useService('trade');
+  useFocusEffect(drawerOnBack);
   return (
     <>
-    <FrontNetwork />
-    <Tab.Navigator
-      screenOptions={({route}) => ({
-        /**
-         * OFF for the tabs, deliberately.
-         *
-         * It was on to stop a blurred tab re-measuring: a tab mounts on its first visit and is
-         * never torn down, so every layout pass walked all four trees. That is a real cost, and it
-         * is not worth what it was doing to the two data-heavy tabs.
-         *
-         * A frozen subtree keeps its last paint on screen and DEFERS rendering, state updates
-         * included. On a first visit to Earn or Market the screen mounted, painted once — empty,
-         * chart spinning — and was frozen before the focus transition settled. Every read then
-         * landed in state unseen: orders, prices, positions, the chart, all of it. Leaving the tab
-         * and coming back unfroze it and the whole screen filled in at once, which is what made
-         * this look like a loading bug and sent me hunting through the fetch layer twice.
-         *
-         * The pushed screens in the stack below keep it: they are covered by something, not merely
-         * unfocused, so nothing is waiting to be painted behind them.
-         */
-        freezeOnBlur: false,
-        sceneStyle: {backgroundColor: colors.bg},
-        // iOS-style translucent header: the list scrolls under it. The tab header is a JS header
-        // (no system blur), so a nearly opaque ground stands in for the material; each tab pads its
-        // content by the header height (useHeaderHeight).
-        headerTransparent: HEADER_TRANSPARENT,
-        headerBackground: () => <View style={[StyleSheet.absoluteFill, {backgroundColor: colors.bg, opacity: HEADER_TRANSPARENT ? 0.92 : 1}]} />,
-        headerTintColor: colors.text,
-        headerShadowVisible: false,
-        /**
-         * No title: the bar is the vault on the left and the chain on the right, the two things
-         * every tab is showing. The tab's name is already on the bar at the bottom, selected, so
-         * the header repeating it said nothing the screen did not. `title` still labels that entry.
-         */
-        headerTitle: () => null,
-        /**
-         * The chain in the right-hand corner, where it started.
-         *
-         * It was tried beside the title, as one tappable phrase, on the grounds that a mark with
-         * nothing next to it does not say what it is for. In use the trade was the wrong way round:
-         * the title is the one thing on a bar that should not move, and hanging a control off it
-         * made the page's name shift with the chain's name. The corner is also where a thumb
-         * already goes for it.
-         */
-        headerRight: () => <NetworkSwitcher home={ofEveryNetwork(route.name)} />,
-        // The vault, opposite the chain, on every tab.
-        headerLeft: () => <VaultSwitcher home={ofEveryNetwork(route.name)} />,
-        // iOS: the bar is the stack's native one, on the Main screen below — see {MAIN_NATIVE_BAR}.
-        headerShown: !MAIN_NATIVE_BAR,
-        /**
-         * The same surface as the header, at the other end of the screen.
-         *
-         * The header is a near-opaque ground in the PAGE colour that content scrolls under, with no
-         * system blur available. The bar used the card colour instead, so the top and bottom of
-         * every screen solved the same problem two different ways. It now mirrors the header, and
-         * the hairline is what stops the last row of a list dissolving into it — the separator iOS
-         * draws on its own tab bar, and the only thing doing that work in light, where white on
-         * #F2F2F7 is a four percent step.
-         */
-        tabBarStyle: {
-          position: 'absolute',
-          backgroundColor: 'transparent',
-          borderTopWidth: StyleSheet.hairlineWidth,
-          borderTopColor: colors.border,
-          height: TAB_BAR_HEIGHT + insets.bottom,
-          paddingTop: TAB_BAR_PADDING_TOP,
-          paddingBottom: insets.bottom,
-          elevation: 0,
-        },
-        tabBarBackground: () => (
-          <View style={[StyleSheet.absoluteFill, {backgroundColor: colors.bg, opacity: 0.92}]} />
-        ),
-        // A fixed-height bar, like iOS's own tab bar, which doesn't follow the accessibility sizes.
-        tabBarAllowFontScaling: false,
-        tabBarActiveTintColor: colors.accent,
-        tabBarInactiveTintColor: colors.subtext,
-        tabBarIcon: ({color, size, focused}) => <TabIcon name={tron && route.name === 'Earn' ? 'Energy' : (route.name as TabName)} color={color} size={size} focused={focused} />,
-      })}>
-      <Tab.Screen name="Overview" options={{title: t('mobile.app.overview')}} component={OverviewTab} />
-      {earnOn ? <Tab.Screen name="Earn" options={{title: tron ? t('mobile.tron.energy_title') : t('mobile.app.earn')}} component={EarnTab} /> : null}
-      {/* Labelled Trade; the ROUTE keeps the name Market. `navigate` resolves a name against the
-            nearest navigator that has it, and a tab called Trade once swallowed every push to the
-            pair screen. The title is what the user reads; the name is what routing matches. */}
-      {tradeOn ? <Tab.Screen name="Market" options={{title: t('mobile.app.trade')}} component={TradeTab} /> : null}
-      {/* Settings, label and route the same — which is also what `navigate` and the tab icon key
-          off. It was labelled "Me" for a while, on the grounds that the tab holds the vault, the
-          key on this device and the app's own preferences, and "Settings" named only the last of
-          those. Back to Settings: it is the word every other app puts on this tab, and a label
-          nobody has to learn beats one that is a shade more accurate. */}
-      <Tab.Screen name="Settings" options={{title: t('vault.settings')}} getComponent={() => require('@/screens/SettingsScreen').SettingsScreen} />
-    </Tab.Navigator>
+      <FrontNetwork />
+      <FeeReserveSync />
+      <SideSwipe way="out" drag={drawerOut}>
+        <View style={{flex: 1}}>
+          <OverviewScreen />
+        </View>
+      </SideSwipe>
+    </>
+  );
+}
+
+/** One wallet's own page: what the wallet in front holds. */
+function WalletHome() {
+  const {VaultHomeScreen} = require('@/screens/VaultHomeScreen') as typeof import('@/screens/VaultHomeScreen');
+  return (
+    <>
+      <FrontNetwork />
+      <VaultHomeScreen />
     </>
   );
 }
@@ -475,6 +539,7 @@ export default function App() {
     <SafeAreaProvider>
       <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} backgroundColor={colors.bg} />
       <Root />
+      <ReceiveHost />
       {/* Above every screen: action confirmations land here, never in a dialog. */}
       {/* The fee confirm sheet for steps outside a screen's own sheet (Tron activation). */}
       <ToastHost />
@@ -534,7 +599,14 @@ function Root() {
   if (status === 'locked') return <LockScreen />;
 
   return (
-    <NavigationContainer theme={navTheme} ref={navigationRef}>
+    <DrawerFrame>
+    <NavigationContainer
+      theme={navTheme}
+      ref={navigationRef}
+      onReady={() => {
+        const id = takeFirstWallet();
+        if (id) navigationRef.navigate('NameWallet', {id});
+      }}>
       <Stack.Navigator
         screenOptions={{
           // Translucent header with the same tinted ground as the tab header, so a pushed page and a
@@ -554,7 +626,12 @@ function Root() {
           // As above: a pushed screen covers the tabs, and the tabs keep measuring underneath it.
           freezeOnBlur: true,
         }}>
-        <Stack.Screen name="Main" component={MainTabs} options={({route}) => (MAIN_NATIVE_BAR ? mainBarOptions(ofEveryNetwork(getFocusedRouteNameFromRoute(route) ?? 'Overview')) : {headerShown: false})} />
+        <Stack.Screen name="Main" component={HomeScreen} options={homeBar} />
+        <Stack.Screen name="AccountEarn" component={EarnTab} options={pageBar(t('mobile.app.earn'), 'earn')} />
+        <Stack.Screen name="AccountTrade" component={TradeTab} options={({route, navigation}) => tradeBar(route.params?.tab ?? 'trade', (tab) => navigation.setParams({tab}))} />
+        <Stack.Screen name="Settings" getComponent={() => require('@/screens/SettingsScreen').SettingsScreen} options={{title: t('vault.settings')}} />
+        <Stack.Screen name="WalletHome" component={WalletHome} options={walletBar} />
+        <Stack.Screen name="WalletSettings" getComponent={() => require('@/screens/WalletSettingsScreen').WalletSettingsScreen} options={{title: t('vault.settings')}} />
         <Stack.Screen name="WalletSend" getComponent={() => require('@/screens/WalletSendScreen').WalletSendScreen} options={{title: t('vault.send')}} />
         <Stack.Screen
           name="Payments"
@@ -662,8 +739,11 @@ function Root() {
           // buttons — with nothing that pans sideways, so the whole width can belong to the back
           // gesture. The directory this page opens FROM keeps the edge-only default, because its
           // categories swipe horizontally and would fight it.
-          options={{title: t('mobile.app.trade'), fullScreenGestureEnabled: true}}
+          options={{fullScreenGestureEnabled: true, ...pageBar(t('mobile.app.trade'), 'trade', true)}}
         />
+        <Stack.Screen name="AccountSecurity" getComponent={() => require('@/screens/AccountSecurityScreen').AccountSecurityScreen} options={{title: t('mobile.app.security')}} />
+        <Stack.Screen name="Search" getComponent={() => require('@/screens/SearchScreen').SearchScreen} options={{headerShown: false, animation: 'fade'}} />
+        <Stack.Screen name="AccountActivity" getComponent={() => require('@/screens/AccountActivityScreen').AccountActivityScreen} options={{title: t('mobile.widgets.activity')}} />
         <Stack.Screen name="Transactions" getComponent={() => require('@/screens/TransactionsScreen').TransactionsScreen} options={{title: t('mobile.app.transactions')}} />
         {/* No title here: the screen sets its own from the page, and a placeholder would flash
             first. See {BrowserScreen}. */}
@@ -702,21 +782,20 @@ function Root() {
         <Stack.Screen
           name="RpcNetwork"
           getComponent={() => require('@/screens/RpcNodesScreen').RpcNetworkScreen}
-          options={({route}) => ({title: networkLabel(route.params.network, t)})}
+          options={({route}) => ({title: t('mobile.rpc.of_network', {network: networkLabel(route.params.network, t)})})}
         />
-        <Stack.Screen name="Services" getComponent={() => require('@/screens/ServicesScreen').ServicesScreen} options={{title: t('mobile.services.title')}} />
         <Stack.Screen name="Premium" getComponent={() => require('@/screens/PremiumScreen').PremiumScreen} options={{title: t('mobile.premium.title')}} />
         <Stack.Screen name="Referral" getComponent={() => require('@/screens/ReferralScreen').ReferralScreen} options={{title: t('mobile.premium.ref_title')}} />
         <Stack.Screen name="HardwareWallets" getComponent={() => require('@/screens/HardwareWalletsScreen').HardwareWalletsScreen} options={{title: t('mobile.hardware.title')}} />
         <Stack.Screen name="LedgerTest" getComponent={() => require('@/screens/LedgerTestScreen').LedgerTestScreen} options={{title: 'Ledger test'}} />
         <Stack.Screen
-          name="GeneralWallet"
-          getComponent={() => require('@/screens/GeneralWalletScreen').GeneralWalletScreen}
-          options={{title: t('mobile.account.wallet')}}
+          name="NetworkFees"
+          getComponent={() => require('@/screens/NetworkFeesScreen').NetworkFeesScreen}
+          options={{title: t('mobile.settings.network_fee')}}
         />
         <Stack.Screen
           name="NetworkFee"
-          getComponent={() => require('@/screens/NetworkFeeScreen').NetworkFeeScreen}
+          component={NetworkFeePage}
           options={{title: t('mobile.settings.network_fee')}}
         />
         <Stack.Screen
@@ -754,21 +833,19 @@ function Root() {
         />
         <Stack.Screen name="GuardLevel" getComponent={() => require('@/screens/GuardLevelScreen').GuardLevelScreen} options={{title: t('mobile.vault.guard_level')}} />
         <Stack.Screen name="GuardCustom" getComponent={() => require('@/screens/GuardCustomScreen').GuardCustomScreen} options={{title: t('mobile.vault.guard_level_custom')}} />
-        <Stack.Screen name="VaultSecurity" getComponent={() => require('@/screens/SecurityScreen').SecurityScreen} options={{title: t('mobile.app.security')}} />
-        <Stack.Screen name="VaultUpgrade" getComponent={() => require('@/screens/UpgradeScreen').UpgradeScreen} options={{title: t('mobile.settings.contract_upgrade')}} />
+        <Stack.Screen name="VaultSecurity" component={SecurityPage} options={{title: t('mobile.app.security'), headerRight: settingsNetwork}} />
+        <Stack.Screen name="VaultUpgrade" component={UpgradePage} options={{title: t('mobile.settings.contract_upgrade'), headerRight: settingsNetwork}} />
         <Stack.Screen
           name="VaultRiskValue"
           getComponent={() => require('@/screens/RiskValueScreen').RiskValueScreen}
           options={({route}) => ({title: t(RISK_TITLE[route.params.field])})}
         />
-        <Stack.Screen name="VaultList" getComponent={() => require('@/screens/VaultListScreen').VaultListScreen} options={{title: t('mobile.settings.choose_vault')}} />
-        <Stack.Screen name="WalletList" getComponent={() => require('@/screens/WalletListScreen').WalletListScreen} options={{title: t('mobile.account.choose_wallet')}} />
         <Stack.Screen name="PhraseAddresses" getComponent={() => require('@/screens/PhraseAddressesScreen').PhraseAddressesScreen} options={{title: t('mobile.walletdetail.addresses')}} />
+        <Stack.Screen name="NewWallet" getComponent={() => require('@/screens/NewWalletScreen').NewWalletScreen} options={({route}) => ({title: t(route.params.index == null ? 'mobile.account.add_wallet' : 'mobile.walleticon.edit')})} />
+        <Stack.Screen name="AccountDetail" getComponent={() => require('@/screens/AccountDetailScreen').AccountDetailScreen} options={{title: t('mobile.phrases.details')}} />
         <Stack.Screen name="WalletDetail" getComponent={() => require('@/screens/WalletDetailScreen').WalletDetailScreen} options={{title: t('mobile.walletdetail.title')}} />
-        <Stack.Screen name="AddWallet" getComponent={() => require('@/screens/AddWalletScreen').AddWalletScreen} options={{title: t('mobile.account.add_wallet')}} />
-        <Stack.Screen name="GenerateWallet" getComponent={() => require('@/screens/GenerateWalletScreen').GenerateWalletScreen} options={{title: t('mobile.account.generate')}} />
-        <Stack.Screen name="ManageWallets" getComponent={() => require('@/screens/ManageWalletsScreen').ManageWalletsScreen} options={{title: t('mobile.account.manage_wallets')}} />
         <Stack.Screen name="HiddenWallets" getComponent={() => require('@/screens/HiddenWalletsScreen').HiddenWalletsScreen} options={{title: t('mobile.vaults.hidden_wallets')}} />
+        <Stack.Screen name="NameWallet" getComponent={() => require('@/screens/NameWalletScreen').NameWalletScreen} options={{title: t('mobile.phrases.name_title')}} />
         <Stack.Screen name="WatchWallet" getComponent={() => require('@/screens/WatchWalletScreen').WatchWalletScreen} options={{title: t('mobile.watch.title')}} />
         <Stack.Screen name="AddSafeVault" getComponent={() => require('@/screens/AddSafeVaultScreen').AddSafeVaultScreen} options={({route}) => ({title: t(route.params?.existing ? 'mobile.safemode.import' : 'mobile.safe.add_safe_title')})} />
         <Stack.Screen name="RemovedVaults" getComponent={() => require('@/screens/RemovedVaultsScreen').RemovedVaultsScreen} options={{title: t('mobile.vaults.hidden_wallets')}} />
@@ -788,7 +865,7 @@ function Root() {
             ),
           })}
         />
-        <Stack.Screen name="PendingChanges" getComponent={() => require('@/screens/PendingChangesScreen').PendingChangesScreen} options={{title: t('mobile.vault.guard')}} />
+        <Stack.Screen name="PendingChanges" getComponent={() => require('@/screens/PendingChangesScreen').PendingChangesScreen} options={{title: t('mobile.vault.guard_level')}} />
         <Stack.Screen name="VaultOwnership" getComponent={() => require('@/screens/OwnershipScreen').OwnershipScreen} options={{title: t('mobile.vault.ownership')}} />
         <Stack.Screen name="QuantumSafe" getComponent={() => require('@/screens/QuantumSafeScreen').QuantumSafeScreen} options={{title: t('mobile.quantum.title')}} />
         <Stack.Screen name="VaultAssetManager" getComponent={() => require('@/screens/AssetManagerScreen').AssetManagerScreen} options={{title: t('mobile.vault.delegation')}} />
@@ -798,13 +875,13 @@ function Root() {
           options={{title: t('mobile.vault.set_asset_manager')}}
         />
         <Stack.Screen name="VaultRecoveryPhrase" getComponent={() => require('@/screens/RecoveryPhraseScreen').RecoveryPhraseScreen} options={{title: t('mobile.settings.recovery_phrase')}} />
-        <Stack.Screen name="PrivateKeys" getComponent={() => require('@/screens/PrivateKeysScreen').PrivateKeysScreen} options={{title: t('mobile.phrases.imported_keys')}} />
         <Stack.Screen name="RecoveryPhrases" getComponent={() => require('@/screens/RecoveryPhrasesScreen').RecoveryPhrasesScreen} options={{title: t('mobile.phrases.title')}} />
         <Stack.Screen name="AddRecoveryPhrase" getComponent={() => require('@/screens/AddRecoveryPhraseScreen').AddRecoveryPhraseScreen} options={{title: t('mobile.phrases.add_title')}} />
         <Stack.Screen name="ExportPrivateKey" getComponent={() => require('@/screens/ExportPrivateKeyScreen').ExportPrivateKeyScreen} options={{title: t('mobile.phrases.show_key')}} />
         <Stack.Screen name="ImportPrivateKey" getComponent={() => require('@/screens/ImportPrivateKeyScreen').ImportPrivateKeyScreen} options={{title: t('mobile.phrases.import_key')}} />
       </Stack.Navigator>
     </NavigationContainer>
+    </DrawerFrame>
   );
 }
 

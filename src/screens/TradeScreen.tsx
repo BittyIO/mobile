@@ -1,16 +1,15 @@
-import {useAssetShown} from '@/core/services-store';
+import {SheetCard, SHEET_CARD_RADIUS} from '@/components/SheetCard';
 import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useNavigation, useRoute} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList, TradeParams} from '@/App';
-import {BottomTabBarHeightContext} from '@react-navigation/bottom-tabs';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {ActivityIndicator, Alert, Animated, Keyboard, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type StyleProp, type TextStyle} from 'react-native';
 import Svg, {Circle, Path} from 'react-native-svg';
 import {TokenIcon} from '@/components/TokenIcon';
 import {useBigText} from '@/core/text-scale';
 import {InfoIcon} from '@/components/TradeMenu';
-import {NetworkSwitcher} from '@/components/NetworkSwitcher';
+import {FrontNetworkBar} from '@/components/NetworkBar';
 import {WatchlistMenu} from '@/components/WatchlistMenu';
 import {ProtocolChip} from '@/components/ProtocolIcon';
 import {ammAdapters, intentAdapters, venueNames, isNamedProtocol} from '@/core/protocols';
@@ -22,7 +21,7 @@ import {useAllHoldings} from '@/vault/all-holdings';
 import {Amount} from '@/components/Amount';
 import {ConfirmButton} from '@/components/Button';
 import {useWatching} from '@/vault/watch-only';
-import {TestCoinsLink} from '@/components/TestCoinsCard';
+import {TestCoinsLink} from '@/components/TestCoins';
 import {PercentSlider} from '@/components/PercentSlider';
 import {ClearBtn} from '@/components/ClearBtn';
 import {FundRow} from '@/components/FundRow';
@@ -34,6 +33,7 @@ import {PriceChart} from '@/components/PriceChart';
 import {CategoryTabs} from '@/components/ui';
 import {useWallet} from '@/wallet/store';
 import {useNetwork} from '@/core/network-store';
+import {NETWORK_FEATURES} from '@/core/chain';
 import {NATIVE, type Network} from '@/core/chain';
 import {useVaultBalances} from '@/vault/useVaultBalances';
 import {useVaultPositions} from '@/vault/useVaultPositions';
@@ -315,9 +315,6 @@ export function TradeScreen() {
    */
   const bigText = useBigText();
   const headerHeight = useTransparentHeaderInset();
-  // Read through the context, not the hook: this screen is also PUSHED from the Overview, and
-  // there it sits outside the tab navigator, where the hook throws. No bar means no gap to leave.
-  const tabBarHeight = React.useContext(BottomTabBarHeightContext) ?? 0;
   const {t, company, words, language} = useT();
   const styles = useStyles(makeStyles);
   const c = useColors();
@@ -344,7 +341,6 @@ export function TradeScreen() {
   // Also what `pairAmmLiquid` below is read from (each row carries its guard category), so this
   // re-renders when the answer to "does this pair get a Market tab" lands.
   const assets = useAssetCatalog(network);
-  const assetShown = useAssetShown();
   const stables = useMemo(() => assets.filter((a) => a.kind === 'stable'), [assets]);
 
   // The tab has no params, so it starts from the pair last traded on this network — reopening on a
@@ -394,6 +390,16 @@ export function TradeScreen() {
     // pair the tab opened on, so `preferredQuote` leaves it alone.
     if (pairFor.current !== network) {
       pairFor.current = network;
+      // An asset's own page stays that asset's: its network picker lists only where it is.
+      const same = isPushedPair ? currentCatalog(network).find((a) => assetId(a.symbol) === assetId(baseSym)) : undefined;
+      if (same) {
+        setBaseSym(same.symbol);
+        if (!currentCatalog(network).some((a) => a.symbol === quoteSym)) {
+          quoteChosen.current = false;
+          setQuoteSym(currentCatalog(network).find((a) => a.kind === 'stable')?.symbol ?? 'USDC');
+        }
+        return;
+      }
       const saved = savedPair(network);
       if (saved) {
         quoteChosen.current = true;
@@ -884,15 +890,13 @@ export function TradeScreen() {
   const intent = cowIntent ?? uxIntent;
   const placeIntent = cowIntent ?? (uxIntent && uniswapXOpen(network, vaultGate.vaultVersion) ? uxIntent : null);
 
-  /**
-   * The chain in the top-right, as on every tab. The tab gets it from the navigator; the pushed
-   * pair page has no navigator bar of its own to inherit from, so it is set here.
-   */
-  useEffect(() => {
-    if (routeName !== 'TradePair') return;
-    nav.setOptions({headerRight: () => <NetworkSwitcher stack />});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeName]);
+  /** An asset's own page: the networks that asset is on, and nothing to choose when that is one. */
+  const pairNetworks = useMemo(
+    () => (mainNetworks ? (mainNetworks.split(',') as Network[]) : []).filter((n) => NETWORK_FEATURES[n].defi && currentCatalog(n).some((a) => assetId(a.symbol) === assetId(baseSym))).join(','),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the version stands for the catalogs
+    [mainNetworks, catalogVersion, baseSym],
+  );
+  const onlyOn = isPushedPair ? ((pairNetworks ? pairNetworks.split(',') : []) as Network[]) : undefined;
 
   const usdcAsset = useMemo(() => stables.find((s) => s.symbol === 'USDC') ?? stables[0], [stables]);
   const quoteAsset = assets.find((a) => a.symbol === quoteSym);
@@ -1287,29 +1291,45 @@ export function TradeScreen() {
    */
   const [twaps, setTwaps] = useState<Map<string, TwapSchedule>>(() => new Map());
 
+  // An answer for the account or network left behind is dropped.
+  const ordersOf = useRef('');
   const refreshOrders = () => {
     if (!owner) return;
     // The wallet's own orders and swaps in wallet mode: CoW lists any owner's.
     const vault = (walletOn ? activeAccount(network).address : activeVaultAddress(network))!;
     if (!vault) return;
-    fetchRecentOrders(vault, network).then(setOrders).catch(() => setOrders([]));
+    const of = `${network}:${vault.toLowerCase()}`;
+    if (ordersOf.current !== of) {
+      setOrders([]);
+      setMarketTrades([]);
+      setTwaps(new Map());
+    }
+    ordersOf.current = of;
+    const still = <T,>(put: (v: T) => void) => (v: T) => {
+      if (ordersOf.current === of) put(v);
+    };
+    fetchRecentOrders(vault, network).then(still(setOrders)).catch(still(() => setOrders([])));
     // Completed market swaps leave no order record — they're recovered from the vault's transfer
     // feed, which is also where a CoW fill's timestamp comes from.
     fetchTrades(vault, network)
-      .then(({trades, fillAt: at, cancelAt: cancels}) => {
-        setMarketTrades(trades);
-        setFillAt(at);
-        setCancelAt(cancels);
-      })
-      .catch(() => {
-        setMarketTrades([]);
-        setFillAt(new Map());
-        setCancelAt(new Map());
-      });
+      .then(
+        still(({trades, fillAt: at, cancelAt: cancels}) => {
+          setMarketTrades(trades);
+          setFillAt(at);
+          setCancelAt(cancels);
+        }),
+      )
+      .catch(
+        still(() => {
+          setMarketTrades([]);
+          setFillAt(new Map());
+          setCancelAt(new Map());
+        }),
+      );
     if (walletOn) return setTwaps(new Map());
     fetchTwapSchedules(vault, network)
-      .then((rows) => setTwaps(new Map(rows.map((r) => [r.appData.toLowerCase(), r]))))
-      .catch(() => setTwaps(new Map()));
+      .then(still((rows) => setTwaps(new Map(rows.map((r) => [r.appData.toLowerCase(), r])))))
+      .catch(still(() => setTwaps(new Map())));
   };
   // Orders cancelled in this session, applied over the orderbook until it catches up.
   const [cancelledUids, setCancelledUids] = useState<Set<string>>(() => new Set());
@@ -1327,7 +1347,7 @@ export function TradeScreen() {
     refreshOrders();
     for (const ms of [2000, 6000]) setTimeout(refreshOrders, ms);
   };
-  useEffect(refreshOrders, [owner, network, status]);
+  useEffect(refreshOrders, [owner, network, status, tradeVault]);
   // Poll so a fill / expiry moves an order out of Open without needing a remount.
   useEffect(() => {
     const id = setInterval(refreshOrders, 15000);
@@ -1386,22 +1406,9 @@ export function TradeScreen() {
   // reach them in one tab and untick any without hunting down the real categories. Only on the
   // watch list, and only while the list has something on it.
   const [category, setCategory] = useState<DirCategory>('crypto_native');
-  // The directory's assets: without crypto or stock assets switched off in Settings › Services —
-  // but anything the account holds stays, so it can still be sold.
-  const dirAssets = useMemo(
-    () =>
-      listable.filter(
-        (a) =>
-          assetShown(a) ||
-          Number((balances.balances && balanceOfSymbol(balances.balances, a.symbol)) || 0) > 0 ||
-          (everywhere && allHeld.some((r) => assetId(r.symbol) === assetId(a.symbol))),
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- assetShown changes with the switches
-    [listable, everywhere, allHeld, balances.balances, assetShown],
-  );
   const categories = useMemo(
-    () => ASSET_CATEGORIES.filter((k) => dirAssets.some((a) => assetCategory(a.category) === k)),
-    [dirAssets],
+    () => ASSET_CATEGORIES.filter((k) => listable.some((a) => assetCategory(a.category) === k)),
+    [listable],
   );
   /**
    * What the Selected tab remembers, so unticking an asset there leaves it on the tab (unchecked,
@@ -1618,17 +1625,17 @@ export function TradeScreen() {
     const symbolOf = (a: (typeof assets)[number]) => displaySymbol(a.symbol);
     const nameOf = (a: (typeof assets)[number]) => company(a.symbol, a.tokenName) ?? '';
 
-    const bySymbol = dirAssets.filter((a) => symbolOf(a).toLowerCase().includes(q)).sort(byPosition(symbolOf));
+    const bySymbol = listable.filter((a) => symbolOf(a).toLowerCase().includes(q)).sort(byPosition(symbolOf));
     const hit = new Set(bySymbol.map((a) => a.address));
-    const byName = dirAssets.filter((a) => !hit.has(a.address) && nameOf(a).toLowerCase().includes(q)).sort(byPosition(nameOf));
+    const byName = listable.filter((a) => !hit.has(a.address) && nameOf(a).toLowerCase().includes(q)).sort(byPosition(nameOf));
     return [...bySymbol, ...byName];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, dirAssets, company]);
+  }, [query, listable, company]);
 
   const inCategory = (k: DirCategory) =>
     k === 'selected'
-      ? dirAssets.filter((a) => [selSnapshot, onList, heldSet].some((s) => s.has(assetId(a.symbol))))
-      : dirAssets
+      ? listable.filter((a) => [selSnapshot, onList, heldSet].some((s) => s.has(assetId(a.symbol))))
+      : listable
           .filter((a) => assetCategory(a.category) === k)
           .sort((x, y) => Number(y.kind === 'stable') - Number(x.kind === 'stable'));
 
@@ -2898,7 +2905,7 @@ export function TradeScreen() {
    * The extra 8 is for the hairline: a shadow or an antialiased edge peeking is the same bug again
    * at one pixel, and eight points of overshoot costs nothing.
    */
-  const barBottom = Math.max(tabBarHeight, insets.bottom);
+  const barBottom = insets.bottom;
   const BAR_SLIDE = BAR_HEIGHT + barBottom + 8;
   /**
    * The top of the page, where the bar stays put whatever the scroll does.
@@ -3079,6 +3086,7 @@ export function TradeScreen() {
               // fractions, and the keyboard has to leave something to read.
               height={Math.round(screenHeight * 0.8)}>
               <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                <SheetCard rows>
                 {mode === 'Market' ? (
                   <>
                 {/* Labelled exactly as the limit sheet labels the same three things, so the two
@@ -3160,6 +3168,7 @@ export function TradeScreen() {
                     onCommit={() => {}}
                   />
                 ) : null}
+                </SheetCard>
               </ScrollView>
             </Sheet>
           {/* Inside the order like the source picker above: a sheet presented from outside
@@ -3610,10 +3619,7 @@ export function TradeScreen() {
         // a page short enough that the bar never hides. See {styles.bar}.
         contentContainerStyle={[
           styles.body,
-          // Reserve against where the bar ACTUALLY sits (barBottom), not the tab-bar height — on the
-          // pushed pair screen there is no tab bar (tabBarHeight 0) but the bar still floats above the
-          // home indicator, so keying the padding to tabBarHeight left the last rows under the bar and
-          // the scroll-hide misjudging the content height.
+          // Reserve against where the bar actually sits: over the home indicator.
           // The automatic inset below already leaves the home indicator's room.
           {paddingTop: 8, paddingBottom: barBottom - (isPushedPair && Platform.OS === 'ios' ? insets.bottom : 0) + 16 + (isPair ? BAR_HEIGHT : 0)},
         ]}
@@ -3728,6 +3734,9 @@ export function TradeScreen() {
                 )}
           </>
         ) : null}
+
+        {/* First, where it trades. An asset that is on this network alone has none to choose. */}
+        {isPair && (!onlyOn || onlyOn.some((n) => n !== network)) ? <FrontNetworkBar only={onlyOn} /> : null}
 
         {/* The pair names the chart, in its top-left corner; each side is still its own picker. */}
         {isPair ? (
@@ -4199,6 +4208,7 @@ export function TradeScreen() {
         onClose={() => setTwapInfo(null)}
         height={420}>
         {infoGroup && infoFacts ? (
+          <SheetCard>
           <OrderDetailLines
             lines={[
               [t('vault.pay'), {amount: fmtNum(infoFacts.partSell * infoGroup.total), symbol: infoFacts.sellM.symbol}],
@@ -4214,6 +4224,7 @@ export function TradeScreen() {
                 : []),
             ]}
           />
+          </SheetCard>
         ) : null}
       </Sheet>
 
@@ -4320,7 +4331,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   dim: {opacity: 0.5},
   // The card itself is {FormSheet}'s; this is only the rhythm of the form inside it.
   sheetBody: {flex: 1, gap: 10},
-  flipBtn: {alignSelf: 'center', width: 36, height: 36, borderRadius: 18, backgroundColor: c.input, alignItems: 'center', justifyContent: 'center'},
+  flipBtn: {alignSelf: 'center', width: 36, height: 36, borderRadius: 18, backgroundColor: c.card, alignItems: 'center', justifyContent: 'center'},
   sheetTitle: {color: c.text, fontSize: 18, fontWeight: '700'},
   sheetQuote: {color: c.subtext, fontWeight: '600'},
   sheetPrice: {color: c.subtext, fontSize: 12, marginTop: 3, fontVariant: ['tabular-nums']},
@@ -4335,7 +4346,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   marketOff: {color: c.warning, fontSize: 13, lineHeight: 19},
   link: {color: c.accent, fontWeight: '600'},
   // web-style inline field: left label + right value + token adornment
-  field: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: c.input, borderRadius: 12, paddingHorizontal: 14, height: 52},
+  field: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: c.card, borderRadius: SHEET_CARD_RADIUS, paddingHorizontal: 14, height: 52},
   fieldLabel: {color: c.subtext, fontSize: 12, fontWeight: '600'},
   fieldRight: {flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, justifyContent: 'flex-end', marginLeft: 12},
   fieldInput: {flex: 1, textAlign: 'right', color: c.text, fontSize: 17, fontVariant: ['tabular-nums'], padding: 0},
@@ -4374,7 +4385,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   validRowBig: {height: undefined, minHeight: 52, paddingVertical: 6, flexWrap: 'wrap', gap: 6},
   vdrop: {flexDirection: 'row', alignItems: 'center', gap: 4},
   vdropMark: {color: c.subtext, fontSize: 13},
-  vchipOn: {backgroundColor: c.buttonSecondary},
+  vchipOn: {backgroundColor: c.card},
   vchipText: {color: c.subtext, fontSize: 13, fontWeight: '600'},
   vchipTextOn: {color: c.text},
   err: {color: c.danger, fontSize: 13},

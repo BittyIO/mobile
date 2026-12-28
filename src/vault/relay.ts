@@ -125,7 +125,7 @@ async function readForwarder(
     }
     await new Promise((r) => setTimeout(r, 1500));
   }
-  throw new Error('Smart wallet not ready yet — it may still be deploying. Try again in a moment.');
+  throw new Error('Smart account not ready yet — it may still be deploying. Try again in a moment.');
 }
 
 /**

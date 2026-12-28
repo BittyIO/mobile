@@ -84,6 +84,15 @@ export function useOwnersSeen(): (network: Network, address: string) => {owner: 
   return (network, address) => seen[keyOf(network, address)];
 }
 
+/** Whether a wallet is known to be someone else's on a network: handed over there, to a key that is not here. */
+export function useGivenAway(): (network: Network, address: string) => boolean {
+  const seen = useOwners((s) => s.seen);
+  return (network, address) => {
+    const s = seen[keyOf(network, address)];
+    return !!s?.owner && !s.contract && !ownerOnPhone(s.owner);
+  };
+}
+
 function saysOf(network: Network, address: string, vaults: VaultRef[], seen: Record<string, Seen>): Says {
   const s = seen[keyOf(network, address)];
   if (!s) return 'unknown';
@@ -98,7 +107,8 @@ export function useWatchOnly(entries: VaultRef[], networks: Network[]): Set<numb
   const seen = useOwners((s) => s.seen);
   const nets = networks.filter((n) => !isTronNetwork(n));
   // Its address is the same on every one of them; none is known before the first unlock.
-  const asked = entries.filter((v) => !v.watch).map((v) => [v.index, walletKeyOf(v.index, vaults)] as const).filter(([, at]) => at.startsWith('0x'));
+  // One added by its address is always only watched, but whose it is is read too, for a multisig's "2/3".
+  const asked = entries.map((v) => [v.index, walletKeyOf(v.index, vaults)] as const).filter(([, at]) => at.startsWith('0x'));
   const sig = `${nets.join(',')}|${asked.map((a) => a.join(':')).join(',')}`;
   useEffect(() => {
     let live = true;

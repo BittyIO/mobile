@@ -36,6 +36,7 @@ export function HoldingRow({
   onLongPress,
   onAmountPress,
   iconNode,
+  offer,
 }: {
   symbol: string;
   icon?: string;
@@ -65,6 +66,8 @@ export function HoldingRow({
   onLongPress?: () => void;
   /** The amounts are their own target: they open the breakdown rather than the trade page. */
   onAmountPress?: () => void;
+  /** Said after the ticker, a target of its own: what it could earn, or does. */
+  offer?: {label: string; onPress: () => void} | null;
 }) {
   const c = useColors();
   const styles = useStyles(makeStyles);
@@ -84,7 +87,16 @@ export function HoldingRow({
           <View style={styles.assetText}>
             {/* The ticker alone. What the company is belongs on the Trade directory, where you are
                 choosing between assets; here you already know what you hold. */}
-            <Text style={styles.sym}>{displaySymbol(symbol)}</Text>
+            <View style={styles.symLine}>
+              <Text style={styles.sym}>{displaySymbol(symbol)}</Text>
+              {offer ? (
+                <Pressable onPress={offer.onPress} hitSlop={{top: 12, bottom: 4, left: 6, right: 10}} style={({pressed}) => [styles.offer, pressed && {opacity: 0.6}]} accessibilityRole="button" accessibilityLabel={`${displaySymbol(symbol)}: ${offer.label}`}>
+                  <Text style={styles.offerText} numberOfLines={1}>
+                    {offer.label}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
             {price != null ? (
               <Text {...FIT} style={styles.sub}>
                 {fmtUsd(price)}
@@ -123,6 +135,9 @@ const makeStyles = (c: Colors) =>
     rowInner: {flexDirection: 'row', alignItems: 'center', paddingVertical: 12, gap: 10},
     assetCell: {flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1},
     assetText: {flexShrink: 1, minWidth: 0},
+    symLine: {flexDirection: 'row', alignItems: 'center', gap: 8},
+    offer: {backgroundColor: c.successSoft, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1, flexShrink: 1},
+    offerText: {color: c.success, fontSize: 12, fontWeight: '700'},
     sym: {color: c.text, fontSize: 15, fontWeight: '600'},
     // Shrinks with the asset cell rather than pushing it off the row: at a large text size both
     // halves fit their figures to the space they get (see FIT).

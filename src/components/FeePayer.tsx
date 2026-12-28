@@ -1,10 +1,10 @@
 import React, {useEffect, useState} from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
 import {SettingsGroup, makeSettingsStyles} from '@/components/SettingsRow';
-import {ReceiveDialog} from '@/components/ReceiveDialog';
+import {showAddress} from '@/components/ReceiveSheet';
 import {CopyButton} from '@/components/CopyButton';
 import {Amount} from '@/components/Amount';
-import {networkLabel, useNetwork} from '@/core/network-store';
+import {useNetwork} from '@/core/network-store';
 import {useActiveFeePayer} from '@/vault/useFeePayer';
 import {formatNative, ownerEthBalance} from '@/vault/direct';
 import {NATIVE} from '@/core/chain';
@@ -29,7 +29,6 @@ export function OwnerWalletCard() {
   const network = useNetwork((s) => s.network);
   const {owner} = useActiveFeePayer(network);
   const [balance, setBalance] = useState<bigint | null>(null);
-  const [qr, setQr] = useState(false);
 
   useEffect(() => {
     if (!owner) return;
@@ -48,13 +47,12 @@ export function OwnerWalletCard() {
   }, [owner, network]);
 
   if (!owner) return null;
-  const label = networkLabel(network, t);
   return (
     <>
       <SettingsGroup>
         {/* The whole 42 characters: this is the address someone checks against the other side of a
             transfer. Two even halves where one line is too narrow (see {wrappableAddress}). */}
-        <Pressable style={[styles.row, styles.rowDivider]} onPress={() => setQr(true)} accessibilityRole="button">
+        <Pressable style={[styles.row, styles.rowDivider]} onPress={() => showAddress({name: t('mobile.fees.owner_wallet'), address: owner, only: network})} accessibilityRole="button">
           <Text style={styles.addr} numberOfLines={2}>
             {wrappableAddress(owner)}
           </Text>
@@ -68,14 +66,6 @@ export function OwnerWalletCard() {
           </Text>
         </View>
       </SettingsGroup>
-      <ReceiveDialog
-        visible={qr}
-        onClose={() => setQr(false)}
-        vault={owner}
-        networkLabel={label}
-        title={t('mobile.fees.owner_wallet')}
-        sub={t('mobile.fees.qr_sub', {network: label})}
-      />
     </>
   );
 }

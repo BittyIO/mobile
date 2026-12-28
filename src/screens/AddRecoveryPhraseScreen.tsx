@@ -7,12 +7,17 @@ import {OnboardingScreen} from '@/screens/OnboardingScreen';
 
 /**
  * Security › Recovery phrases › Create / Import: onboarding's own two flows, adding a phrase beside
- * the ones already here. Done returns to the list or, from Add a new wallet (`toTop`), to the new
+ * the ones already here. Once it is named (NameWallet), returns to the list or, from Add a new wallet (`toTop`), to the new
  * phrase's first wallet, now in front.
  */
 export function AddRecoveryPhraseScreen() {
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const {mode, toTop} = useRoute<RouteProp<RootStackParamList, 'AddRecoveryPhrase'>>().params;
   const room = useFormInsets();
-  return <OnboardingScreen add={{mode, room, onDone: () => (toTop ? nav.popToTop() : nav.goBack())}} />;
+  const onDone = (added: {id: string; existing: boolean}) => {
+    // Named already; one that is new is asked about.
+    if (added.existing) return toTop ? nav.popToTop() : nav.goBack();
+    nav.replace('NameWallet', {id: added.id, back: !toTop});
+  };
+  return <OnboardingScreen add={{mode, room, onDone}} />;
 }

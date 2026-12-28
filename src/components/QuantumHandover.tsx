@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {Linking, Pressable, StyleSheet, Text, View} from 'react-native';
 import Svg, {Circle, Path} from 'react-native-svg';
 import type {Address} from 'viem';
+import {SHEET_CARD_RADIUS} from '@/components/SheetCard';
 import {useNetwork} from '@/core/network-store';
 import {useActiveVaultAddress} from '@/core/active-vault';
 import {explorerAddressUrl} from '@/core/chain';
@@ -103,7 +104,7 @@ const makeStyles = (c: Colors) =>
     tag: {fontSize: 11, fontWeight: '600', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6, overflow: 'hidden'},
     tagSigned: {color: c.warning, backgroundColor: c.warningSoft},
     tagFresh: {color: c.success, backgroundColor: c.successSoft},
-    info: {backgroundColor: c.card, borderRadius: 20, padding: 16, gap: 14},
+    info: {backgroundColor: c.card, borderRadius: SHEET_CARD_RADIUS, padding: 16, gap: 14},
     point: {flexDirection: 'row', alignItems: 'flex-start', gap: 12},
     num: {width: 22, height: 22, borderRadius: 11, backgroundColor: c.accentSoft, alignItems: 'center', justifyContent: 'center', marginTop: 1},
     numText: {color: c.accent, fontSize: 12, fontWeight: '700'},

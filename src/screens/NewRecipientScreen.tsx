@@ -1,3 +1,4 @@
+import {SheetCard} from '@/components/SheetCard';
 import {displayAddress, parseAddress} from '@/core/address';
 import {useVaults, vaultLabel, type VaultRef} from '@/core/vault-store';
 import {vaultAddressOf} from '@/core/active-vault';
@@ -336,6 +337,7 @@ export function NewRecipientScreen({manage = false}: {manage?: boolean}) {
       {write.sheet}
       <Sheet visible={chainPicker} title={t('mobile.payments.payee_network')} onClose={() => setChainPicker(false)}>
         <ScrollView showsVerticalScrollIndicator={false}>
+          <SheetCard rows>
           {([
             'here',
             // The same address on every EVM network: not from Tron, whose addresses are its own.
@@ -362,6 +364,7 @@ export function NewRecipientScreen({manage = false}: {manage?: boolean}) {
               ) : null}
             </Pressable>
           ))}
+          </SheetCard>
         </ScrollView>
       </Sheet>
       <QrScanner
@@ -404,14 +407,14 @@ const makeStyles = (c: Colors) =>
     pressed: {opacity: 0.6},
     netRow: {flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
     note: {color: c.subtext, fontSize: 12, lineHeight: 17, marginTop: 6, paddingHorizontal: 16},
-    pickRow: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 4},
+    pickRow: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12},
     pickCol: {flex: 1, minWidth: 0, gap: 2},
     pickLabel: {color: c.text, fontSize: 16, fontWeight: '600'},
     pickSub: {color: c.subtext, fontSize: 13},
   });
 
 /** "All EVM networks": a globe in a disc the size of a network icon. */
-function AllNetsIcon({color, bg}: {color: string; bg: string}) {
+export function AllNetsIcon({color, bg}: {color: string; bg: string}) {
   return (
     <View style={{width: 30, height: 30, borderRadius: 15, backgroundColor: bg, alignItems: 'center', justifyContent: 'center'}}>
       <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">

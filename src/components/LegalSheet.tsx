@@ -1,8 +1,10 @@
 import React, {useEffect, useState} from 'react';
 import {Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import {SheetCard, SHEET_RADIUS} from '@/components/SheetCard';
 import {TERMS, TERMS_UPDATED, type TermsSection} from '@/core/terms';
 import {PRIVACY, PRIVACY_UPDATED} from '@/core/privacy';
+import {SHEET_TOP} from '@/components/Sheet';
 import {useT} from '@/i18n';
 import {useStyles, type Colors} from '@/theme';
 
@@ -62,6 +64,7 @@ export function LegalSheet({doc, onClose}: {doc: 'terms' | 'privacy' | null; onC
             </Pressable>
           </View>
           <ScrollView style={styles.scroll} showsVerticalScrollIndicator contentContainerStyle={styles.body}>
+            <SheetCard style={styles.text}>
             <Text style={styles.updated}>
               {t('mobile.settings.terms_updated', {
                 date: new Date(`${updated}T00:00:00`).toLocaleDateString(),
@@ -86,6 +89,7 @@ export function LegalSheet({doc, onClose}: {doc: 'terms' | 'privacy' | null; onC
                 )}
               </View>
             ))}
+            </SheetCard>
           </ScrollView>
         </View>
       </View>
@@ -98,22 +102,24 @@ const makeStyles = (c: Colors) =>
     root: {flex: 1, justifyContent: 'flex-end'},
     shade: {backgroundColor: c.overlay},
     card: {
-      backgroundColor: c.elevated,
-      borderTopLeftRadius: 24,
-      borderTopRightRadius: 24,
+      backgroundColor: c.bg,
+      borderTopLeftRadius: SHEET_RADIUS,
+      borderTopRightRadius: SHEET_RADIUS,
+      overflow: 'hidden',
     },
     head: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      paddingHorizontal: 20,
-      paddingTop: 20,
-      paddingBottom: 12,
+      paddingHorizontal: 24,
+      paddingTop: SHEET_TOP - 4,
+      paddingBottom: 4,
     },
     title: {color: c.text, fontSize: 18, fontWeight: '700'},
     close: {color: c.subtext, fontSize: 18},
-    scroll: {flex: 1, paddingHorizontal: 20},
-    body: {paddingBottom: 32, gap: 20},
+    scroll: {flex: 1, paddingHorizontal: 16},
+    body: {paddingTop: 16, paddingBottom: 32},
+    text: {gap: 20},
     updated: {color: c.subtext, fontSize: 12},
     section: {gap: 8},
     heading: {color: c.text, fontSize: 16, fontWeight: '700'},

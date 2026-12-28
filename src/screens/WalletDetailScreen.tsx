@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useLayoutEffect, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useState} from 'react';
 import {ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View} from 'react-native';
 import {useFocusEffect, useIsFocused, useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
@@ -8,21 +8,27 @@ import {VAULT_OWNERSHIP_ABI} from '@/core/abi';
 import {isTronNetwork, publicClientFor, type Network} from '@/core/chain';
 import {asShown} from '@/core/format';
 import {networkLabel, useNetwork} from '@/core/network-store';
+import {actOn, useAllNetworks} from '@/core/network-view';
 import {usePinnedWallets, walletAddressOf, walletNumber} from '@/core/account-mode';
 import {vaultAddressOf} from '@/core/active-vault';
-import {eachWallet, IMPORTED_SECTION, keyIndexOf, phraseOf, useVaults, vaultLabel} from '@/core/vault-store';
+import {groupOf, moveOut, ownGroupOf} from '@/core/wallet-groups';
+import {eachWallet, IMPORTED_SECTION, keyIndexOf, multisigEntryOf, phraseOf, useVaults, vaultLabel} from '@/core/vault-store';
 import {hdPathName, hdPathOf} from '@/wallet/hd-path';
 import {keyOnPhone, ownersOnPhone, readSafeState, type SafeState} from '@/vault/safe-owners';
+import {useSharedQuorum} from '@/vault/useSharedQuorum';
+import {useWatchOnly} from '@/vault/watch-only';
 import {listPhrases, phraseLabel} from '@/wallet/keyring';
 import {isOwnKey} from '@/wallet/rotation';
 import {useWallet} from '@/wallet/store';
 import {keyPathOf} from '@/wallet/rotation-store';
 import {confirmDeleteKey} from '@/components/delete-key';
 import {CopyButton} from '@/components/CopyButton';
+import {showToast} from '@/components/Toast';
 import {WatchMark} from '@/components/WatchMark';
+import {QuorumMark} from '@/components/QuorumMark';
 import {PencilIcon} from '@/components/EditButton';
 import {QrButton} from '@/components/QrButton';
-import {ReceiveDialog} from '@/components/ReceiveDialog';
+import {showAddress, WalletQr, type ReceiveOf} from '@/components/ReceiveSheet';
 import {SettingsGroup, makeSettingsStyles} from '@/components/SettingsRow';
 import {useT} from '@/i18n';
 import {MONO, useColors, useStyles, type Colors} from '@/theme';
@@ -50,28 +56,34 @@ export function WalletDetailScreen() {
   const pinVault = useVaults((s) => s.pin);
   const pinnedWallets = usePinnedWallets((s) => s.pinned);
   const pinWallet = usePinnedWallets((s) => s.set);
-  const v = listed ?? entry;
   const smart = kind === 'vault';
+  const [owner, setOwner] = useState<Address | null | 'reading' | 'failed'>('reading');
+  // Owned by a multisig of this phone's, whose own entry knows how it signs: the one listed can be the key's that created it.
+  const its = smart && listed && !listed.safe ? multisigEntryOf(listed.index, vaults) : undefined;
+  // What is at the address, and where, stays the listed one's to say.
+  const first = listed ?? entry;
+  const v = its && owner?.toLowerCase() === its.safe.toLowerCase() ? its : first;
   const [draft, setDraft] = useState(listed?.name ?? '');
 
-  const here = smart ? vaultAddressOf(v, current) : walletAddressOf(v, vaults);
+  const here = smart ? vaultAddressOf(first, current) : walletAddressOf(first, vaults);
   // Received on another chain: it exists there, at its own address.
-  const elsewhere = smart && !here && !!v?.vault;
-  const address = here ?? (elsewhere ? v!.vault! : null);
-  const network = elsewhere ? (v!.network as Network) : current;
+  const elsewhere = smart && !here && !!first?.vault;
+  const address = here ?? (elsewhere ? first!.vault! : null);
+  const network = elsewhere ? (first!.network as Network) : current;
 
-  // The address as a QR code, from the header. None while the address is not known yet.
-  const [qr, setQr] = useState(false);
-  // Nor once it is transferred away: what is sent to it is someone else's.
-  const hasAddress = !!address && !to;
+  // The address as a QR code, from the header. None while the address is not known yet, nor once it is
+  // transferred away: what is sent to it is someone else's.
+  const shownName = given ?? ((smart && listed?.name) || (v ? (smart ? vaultLabel(v, (n) => t('mobile.app.vault_n', {n})) : t('mobile.account.wallet_n', {n: walletNumber(v, vaults)})) : ''));
+  const paidTo = to ? null : address;
+  const paid: ReceiveOf | null = !v || !paidTo ? null : smart && first ? {name: shownName, entry: first} : {name: shownName, address: paidTo};
   useLayoutEffect(() => {
-    nav.setOptions({headerRight: hasAddress ? () => <QrButton onPress={() => setQr(true)} /> : undefined});
-  }, [nav, hasAddress]);
+    const show = () => v && paidTo && showAddress(smart && first ? {name: shownName, entry: first} : {name: shownName, address: paidTo});
+    nav.setOptions({headerRight: paidTo ? () => <QrButton onPress={show} /> : undefined});
+  }, [nav, paidTo, smart, shownName, v, first]);
 
   // The owner is the chain's answer: a smart wallet may have moved to a one-time key, a multisig or
   // someone else since it was created. One not activated yet belongs to the key it is derived from.
-  const [owner, setOwner] = useState<Address | null | 'reading' | 'failed'>('reading');
-  const derived = v?.watch ? null : (v?.owner ?? null);
+  const derived = first?.watch ? null : (first?.owner ?? null);
   // Read again on coming back: it is changed on pages opened from here. What is shown stays up meanwhile.
   const focused = useIsFocused();
   useEffect(() => {
@@ -114,6 +126,12 @@ export function WalletDetailScreen() {
   }, [safe, network]);
   useFocusEffect(readMultisig);
 
+  // On every network, as wherever else its name is.
+  const every = useAllNetworks();
+  const listedOnes = useMemo(() => (smart && listed ? [listed] : []), [smart, listed]);
+  useWatchOnly(listedOnes, every); // reads the owners
+  const quorum = useSharedQuorum(listedOnes, every, smart).get(listed?.index ?? -1);
+
   if (!v) return null;
 
   const known = owner !== 'reading' && owner !== 'failed' ? owner : null;
@@ -145,6 +163,10 @@ export function WalletDetailScreen() {
 
   // An imported key goes from here, with every wallet it signs for; a phrase's is the phrase's.
   const importedKey = listed?.imported ? (listed.signer ?? listed.owner) : null;
+
+  // Imported by itself, and moved or added to another wallet: what it would be on its own.
+  const own = smart && listed ? ownGroupOf(listed, vaults) : null;
+  const movedIn = !!own && groupOf(listed!, vaults) !== own;
 
   const lastOne = smart && eachWallet(vaults.filter((x) => !x.hidden)).length <= 1;
   const onHide = () =>
@@ -180,11 +202,11 @@ export function WalletDetailScreen() {
       },
     ]);
 
-  const addressRow = (title: string, value: React.ReactNode, copy: string | null, last?: boolean, sub?: string, warn?: boolean) => (
+  const addressRow = (title: string, value: React.ReactNode, action: string | React.ReactElement | null, last?: boolean, sub?: string, warn?: boolean) => (
     <View style={[styles.block, !last && styles.rowDivider]}>
       <View style={styles.blockHead}>
         <Text style={styles.key}>{title}</Text>
-        {copy ? <CopyButton address={copy} size={17} /> : null}
+        {typeof action === 'string' ? <CopyButton address={action} size={17} /> : action}
       </View>
       {value}
       {sub ? <Text style={[styles.rowSub, warn && styles.warn]}>{sub}</Text> : null}
@@ -237,6 +259,8 @@ export function WalletDetailScreen() {
         text: t('mobile.walletdetail.switch'),
         onPress: () => {
           useWallet.getState().selectVault(listed!.index);
+          // Its own network came with it: back on the one this page is about, where it will change hands.
+          actOn(network);
           // Not selected (no key address yet): never go on with another wallet in front.
           if (useVaults.getState().activeIndex === listed!.index) nav.navigate('MakeMultisig');
         },
@@ -345,13 +369,15 @@ export function WalletDetailScreen() {
               {given ?? (listed?.name && smart ? listed.name : label)}
             </Text>
           )}
+          <QuorumMark of={quorum} />
           {v.watch ? <WatchMark size={16} /> : null}
           {editable ? <PencilIcon color={c.subtext} size={16} /> : null}
         </Pressable>
         {addressRow(
           t('mobile.walletdetail.address'),
-          address ? full(address) : <Text style={styles.rowSub}>{t('mobile.settings.vault_unlock_first')}</Text>,
-          address,
+          // Not to be copied: Receive, which says the network it is for, is how it is given out.
+          address ? <Text style={styles.addr}>{asShown(address)}</Text> : <Text style={styles.rowSub}>{t('mobile.settings.vault_unlock_first')}</Text>,
+          paid ? <WalletQr of={paid} size={20} /> : null,
           true,
           elsewhere ? networkLabel(network, t) : from ? t('mobile.vaults.transferred_from', {address: asShown(from)}) : undefined,
         )}
@@ -414,6 +440,20 @@ export function WalletDetailScreen() {
           </View>
         </SettingsGroup>
       ) : null}
+      {movedIn ? (
+        <SettingsGroup>
+          <Pressable
+            style={({pressed}) => [styles.row, pressed && styles.pressed]}
+            onPress={() => {
+              moveOut(own!);
+              showToast('success', t('mobile.walleticon.moved_out'));
+              nav.goBack();
+            }}
+            accessibilityRole="button">
+            <Text style={styles.key}>{t('mobile.walleticon.move_out')}</Text>
+          </Pressable>
+        </SettingsGroup>
+      ) : null}
       {importedKey ? (
         <SettingsGroup>
           <Pressable
@@ -437,14 +477,6 @@ export function WalletDetailScreen() {
           </Pressable>
         </SettingsGroup>
       ) : null}
-      <ReceiveDialog
-        visible={qr}
-        onClose={() => setQr(false)}
-        vault={address}
-        networkLabel={networkLabel(network, t)}
-        title={given ?? ((smart && listed?.name) || label)}
-        sub={t(smart ? 'mobile.home.your_vault_on' : 'mobile.home.your_wallet_on', {network: networkLabel(network, t)})}
-      />
     </ScrollView>
   );
 }
