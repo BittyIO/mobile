@@ -18,6 +18,9 @@ import {translate} from '@/i18n';
 import {useLanguage} from '@/core/language-store';
 import {fmtNum} from '@/core/format';
 import {evmToTron} from '@/tron/address';
+import type {EvmSubmission} from './pending';
+
+export type OwnerTxSubmission = {hash: Hex; evm?: EvmSubmission};
 
 export type OwnerTxPlan = {
   gas: bigint;
@@ -145,7 +148,7 @@ export async function sendFromOwner(o: {
    * burn. For a send on rented energy, where the wallet holds less TRX than burning would take.
    */
   useFreeEnergy?: boolean;
-}): Promise<{hash: Hex}> {
+}): Promise<OwnerTxSubmission> {
   if (!o.account.signTransaction || o.account.isContract) {
     throw new Error(translate(useLanguage.getState().language, 'mobile.fees.owner_cannot_send'));
   }
@@ -178,18 +181,21 @@ export async function sendFromOwner(o: {
   }
 
   // 'pending', so two writes in quick succession queue one after the other rather than collide.
-  const nonce = await client.getTransactionCount({address: o.account.address, blockTag: 'pending'});
+  const from = o.account.address;
+  const {to} = o;
+  const input = o.data ?? '0x';
+  const nonce = await client.getTransactionCount({address: from, blockTag: 'pending'});
   const serializedTransaction = await o.account.signTransaction({
     type: 'eip1559',
     chainId: CHAIN_ID[o.network],
     nonce,
-    to: o.to,
-    data: o.data ?? '0x',
+    to,
+    data: input,
     value,
     gas: plan.gas,
     maxFeePerGas: plan.maxFeePerGas,
     maxPriorityFeePerGas: plan.maxPriorityFeePerGas,
   });
   const hash = await client.sendRawTransaction({serializedTransaction});
-  return {hash};
+  return {hash, evm: {from, nonce, to, input, value: value.toString()}};
 }

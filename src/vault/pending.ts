@@ -14,16 +14,17 @@
 import {create} from 'zustand';
 import {AppState} from 'react-native';
 import {MMKV} from 'react-native-mmkv';
+import type {Address, Hex, PublicClient} from 'viem';
 import {isTronNetwork, publicClientFor, type Network} from '@/core/chain';
 import {activeAccount} from '@/core/account-mode';
 
 /**
- * A mined EVM replacement with a different intent or an expired Tron submission is `dropped`.
- * A gas-only reprice keeps the payment's intent and takes the mined receipt's outcome.
+ * An EVM hash can be dropped from tracking once its nonce is spent and its receipt is repeatedly
+ * absent. Its payment outcome is unknown unless a mined transaction identifies it.
  */
-export type PendingStatus = 'pending' | 'confirmed' | 'failed' | 'dropped';
+export type PendingStatus = 'pending' | 'confirmed' | 'failed' | 'dropped' | 'unresolved';
 
-
+export type EvmSubmission = {from: Address; nonce: number; to: Address | null; input: Hex; value: string};
 
 export type PendingTx = {
   hash: string;
@@ -36,6 +37,8 @@ export type PendingTx = {
   confirmationUnavailable?: boolean;
   /** Mined hash when this EVM submission was repriced or replaced. */
   replacementHash?: string;
+  /** Captured by hash while the RPC still knows the broadcast transaction. */
+  evm?: EvmSubmission;
   /** When it stopped being pending; the row lingers briefly after that. */
   settledAt?: number;
   error?: string;
@@ -91,6 +94,8 @@ const POLL_MS = 12_000;
 /** After the fast polling window, check unresolved EVM payments less often and only in the foreground. */
 const FAST_POLL_WINDOW_MS = 30 * 60_000;
 const RECHECK_MS = 5 * 60_000;
+const MAX_TRACKING_AGE_MS = 24 * 60 * 60_000;
+const REQUIRED_MISSES = 3;
 /** A ceiling regardless, so a long session cannot grow the list without bound. */
 const MAX_ROWS = 50;
 
@@ -111,7 +116,8 @@ const save = (txs: PendingTx[]) => store.set(KEY, JSON.stringify(txs));
 type State = {
   txs: PendingTx[];
   add: (tx: Omit<PendingTx, 'submittedAt' | 'status'>) => void;
-  finishCheck: (hash: string, result: 'confirmed' | 'failed' | 'dropped' | 'unconfirmed', replacementHash?: string) => void;
+  captureEvmSubmission: (hash: string, evm: EvmSubmission) => void;
+  finishCheck: (hash: string, result: Exclude<PendingStatus, 'pending'> | 'unconfirmed', replacementHash?: string) => void;
   /** Dismiss one row for good — the ✕ on a failed row in the history. */
   clear: (hash: string) => void;
   prune: () => void;
@@ -139,6 +145,11 @@ export const usePending = create<State>((set, get) => ({
     set({txs: next});
     void watch(tx.hash as `0x${string}`, tx.network);
   },
+  captureEvmSubmission: (hash, evm) => {
+    const next = get().txs.map((t) => t.hash === hash && t.status === 'pending' ? {...t, evm} : t);
+    save(next);
+    set({txs: next});
+  },
   finishCheck: (hash, result, replacementHash) => {
     const patch = result === 'unconfirmed'
       ? {confirmationUnavailable: true}
@@ -164,8 +175,9 @@ export const usePending = create<State>((set, get) => ({
         return age < (t.status === 'confirmed' ? LINGER_MS : FAILED_LINGER_MS);
       })
       .slice(0, MAX_ROWS)
-      // Older builds marked EVM transactions dropped on an RPC error or timeout.
-      .map((t): PendingTx => t.status === 'dropped' && !t.replacementHash && !isTronNetwork(t.network)
+      // Recheck recent legacy drops. A new nonce-based drop always has saved EVM metadata.
+      .map((t): PendingTx => t.status === 'dropped' && !t.replacementHash && !t.evm &&
+          !isTronNetwork(t.network) && now - t.submittedAt < MAX_TRACKING_AGE_MS
         ? {...t, status: 'pending', settledAt: undefined}
         : t);
     if (next.length !== current.length || next.some((t, index) => t !== current[index])) {
@@ -179,67 +191,152 @@ export const usePending = create<State>((set, get) => ({
 /** A Tron transaction expires a minute after its reference block; with time to land and be read. */
 const TRON_EXPIRY_MS = 3 * 60_000;
 
-async function watch(hash: `0x${string}`, network: Network) {
+const watching = new Set<string>();
+const pendingTx = (hash: Hex) => usePending.getState().txs.find((t) => t.hash === hash && t.status === 'pending');
+
+async function watch(hash: Hex, network: Network) {
+  if (watching.has(hash)) return;
+  watching.add(hash);
+  try {
+    if (isTronNetwork(network)) await watchTron(hash, network);
+    else await watchEvm(hash, network);
+  } finally {
+    watching.delete(hash);
+  }
+}
+
+async function watchTron(hash: Hex, network: Network) {
   const client = publicClientFor(network);
-  const originalHash = hash.toLowerCase();
   const until = Date.now() + FAST_POLL_WINDOW_MS;
-  const tronDropAt = isTronNetwork(network) ? Date.now() + TRON_EXPIRY_MS : null;
+  const dropAt = Date.now() + TRON_EXPIRY_MS;
   const {finishCheck} = usePending.getState();
-  let nextCheck = 0;
-
-  for (;;) {
-    const delay = nextCheck - Date.now();
-    if (delay > 0) await new Promise((r) => setTimeout(r, delay));
-    const tx = usePending.getState().txs.find((t) => t.hash === hash);
-    if (tx?.status !== 'pending') return;
-    const remaining = until - Date.now();
-    const slow = remaining <= 0;
-    if (slow) {
-      if (tronDropAt !== null) {
-        finishCheck(hash, 'dropped');
-        return;
-      }
-      nextCheck = Date.now() + RECHECK_MS;
-      if (!tx.confirmationUnavailable) {
-        finishCheck(hash, 'unconfirmed');
-        continue;
-      }
-      if (AppState.currentState !== 'active') continue;
-    }
-
+  while (pendingTx(hash) && Date.now() < until) {
     try {
-      let replacementHash: string | undefined;
-      let repriced = false;
-      const receipt = tronDropAt === null
-        ? await client.waitForTransactionReceipt({
-            hash, pollingInterval: slow ? RECHECK_MS : POLL_MS, timeout: slow ? RECHECK_MS : remaining,
-            onReplaced: ({transaction, reason}) => {
-              replacementHash = transaction.hash.toLowerCase();
-              repriced = reason === 'repriced';
-            },
-          })
-        : await client.getTransactionReceipt({hash});
-      const minedHash = receipt.transactionHash?.toLowerCase();
-      const replacement = minedHash !== originalHash && minedHash === replacementHash ? replacementHash : undefined;
-      if (replacement && !repriced) {
-        finishCheck(hash, 'dropped', replacement);
+      const {status} = await client.getTransactionReceipt({hash});
+      if (status === 'success' || status === 'reverted') {
+        finishCheck(hash, status === 'success' ? 'confirmed' : 'failed');
         return;
-      }
-      if (tronDropAt !== null || minedHash === originalHash || replacement) {
-        if (receipt.status === 'success' || receipt.status === 'reverted') {
-          finishCheck(hash, receipt.status === 'success' ? 'confirmed' : 'failed', replacement);
-          return;
-        }
       }
     } catch {
-      // A missing receipt or an RPC failure leaves the outcome open.
+      // Wait for a receipt until the transaction expires.
     }
+    if (Date.now() > dropAt) break;
+    await new Promise((r) => setTimeout(r, Math.min(POLL_MS, Math.max(0, until - Date.now()))));
+  }
+  if (pendingTx(hash)) finishCheck(hash, 'dropped');
+}
 
-    if (tronDropAt !== null && Date.now() > tronDropAt) {
-      finishCheck(hash, 'dropped');
-      return;
+/** A successful RPC response containing null counts as a miss. Errors and invalid replies don't. */
+async function readEvmReceipt(client: PublicClient, hash: Hex): Promise<'confirmed' | 'failed' | null | undefined> {
+  try {
+    const receipt = await client.request({method: 'eth_getTransactionReceipt', params: [hash]}, {dedupe: true});
+    if (receipt === null) return null;
+    if (receipt?.transactionHash?.toLowerCase() === hash.toLowerCase()) {
+      if (receipt.status === '0x1') return 'confirmed';
+      if (receipt.status === '0x0') return 'failed';
     }
-    if (!slow) nextCheck = Math.min(Date.now() + POLL_MS, until);
+  } catch {
+    // An RPC failure says nothing about inclusion.
+  }
+  return undefined;
+}
+
+async function watchEvm(hash: Hex, network: Network) {
+  const client = publicClientFor(network);
+  const {captureEvmSubmission, finishCheck} = usePending.getState();
+  let misses = 0;
+  let checkedLatestBlock = false;
+  let match: {hash: Hex; samePayment: boolean} | undefined;
+  let wake: (() => void) | undefined;
+  let resumed = false;
+  const sub = AppState.addEventListener('change', (state) => {
+    if (state === 'active') {
+      resumed = true;
+      wake?.();
+    }
+  });
+
+  try {
+    for (let tx = pendingTx(hash); tx; tx = pendingTx(hash)) {
+      const deadline = tx.submittedAt + MAX_TRACKING_AGE_MS;
+      if (Date.now() >= deadline) {
+        finishCheck(hash, 'unresolved');
+        return;
+      }
+      const fastUntil = tx.submittedAt + FAST_POLL_WINDOW_MS;
+      resumed = false;
+      if (AppState.currentState === 'active') {
+        const result = await readEvmReceipt(client, hash);
+        if (result) {
+          finishCheck(hash, result);
+          return;
+        }
+
+        let evm = tx.evm;
+        if (!evm) {
+          const original = await client.getTransaction({hash}).catch(() => undefined);
+          if (original?.hash?.toLowerCase() === hash.toLowerCase() && original.from &&
+              Number.isSafeInteger(original.nonce) && original.value != null && original.input != null) {
+            const {from, nonce, to, value, input} = original;
+            evm = {from, nonce, to, value: value.toString(), input};
+            captureEvmSubmission(hash, evm);
+          }
+        }
+
+        if (result === null && evm && !match) {
+          const count = await client.getTransactionCount({address: evm.from, blockTag: 'latest'}).catch(() => undefined);
+          misses = count !== undefined && count > evm.nonce ? misses + 1 : 0;
+          // One best-effort lookup after the nonce advances. A replacement mined between
+          // polls can be older than this block, in which case the outcome stays unknown.
+          if (misses > 0 && !checkedLatestBlock) {
+            checkedLatestBlock = true;
+            const {from, nonce, to, input, value} = evm;
+            const block = await client.getBlock({blockTag: 'latest', includeTransactions: true}).catch(() => undefined);
+            const mined = block?.transactions?.find((candidate) =>
+              candidate.from?.toLowerCase() === from.toLowerCase() && candidate.nonce === nonce);
+            if (mined?.hash && mined.input != null && mined.value != null) {
+              const samePayment = mined.to?.toLowerCase() === to?.toLowerCase() &&
+                mined.input === input && mined.value.toString() === value;
+              match = {hash: mined.hash, samePayment};
+            }
+          }
+        } else {
+          misses = 0;
+        }
+
+        if (match && match.hash.toLowerCase() !== hash.toLowerCase()) {
+          const minedResult = await readEvmReceipt(client, match.hash);
+          if (minedResult) {
+            finishCheck(hash, match.samePayment ? minedResult : 'dropped', match.hash);
+            return;
+          }
+        }
+        if (resumed) continue;
+        if (!match && misses >= REQUIRED_MISSES) {
+          finishCheck(hash, 'dropped');
+          return;
+        }
+        if (AppState.currentState === 'active' && Date.now() >= fastUntil && !tx.confirmationUnavailable) {
+          finishCheck(hash, 'unconfirmed');
+        }
+      }
+
+      const now = Date.now();
+      let next = deadline;
+      if (AppState.currentState === 'active') {
+        next = now < fastUntil ? Math.min(now + POLL_MS, fastUntil) : now + RECHECK_MS;
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, Math.max(0, Math.min(next, deadline) - now));
+        wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      wake = undefined;
+    }
+  } finally {
+    sub.remove();
   }
 }
 
@@ -252,8 +349,8 @@ export function resumePending() {
 
 
 /** Record a submitted transaction, so the toast can follow it to a verdict. */
-export function trackTx(hash: string, network: Network, title: string) {
-  usePending.getState().add({hash, network, title});
+export function trackTx(hash: string, network: Network, title: string, evm?: EvmSubmission) {
+  usePending.getState().add({hash, network, title, evm});
 }
 
 

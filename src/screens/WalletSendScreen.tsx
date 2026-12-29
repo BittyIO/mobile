@@ -230,7 +230,7 @@ export function WalletSendScreen() {
     const tx = showTx(`${t('vault.send')} ${fmtShort(Number(formatUnits(raw, asset.decimals)))} ${asset.label}`, network);
     try {
       const signer = await useWallet.getState().walletSigner();
-      const {hash} = await sendWalletTransfer({account: signer, network, from, to, asset, amount: raw, memo: note || undefined, ...(renting && gas.quote && gas.feeIn ? {rented: {quote: gas.quote, feeIn: gas.feeIn}} : {})});
+      const {hash, evm} = await sendWalletTransfer({account: signer, network, from, to, asset, amount: raw, memo: note || undefined, ...(renting && gas.quote && gas.feeIn ? {rented: {quote: gas.quote, feeIn: gas.feeIn}} : {})});
       recordSent({
         hash,
         network,
@@ -240,7 +240,7 @@ export function WalletSendScreen() {
         token: asset.address === 'native' ? null : asset.address,
         amount: formatUnits(raw, asset.decimals),
       });
-      tx.success(hash);
+      tx.success(hash, evm);
       bal.refresh();
       nav.goBack();
     } catch (e) {
