@@ -17,7 +17,7 @@ function Glass({color, size = 20}: {color: string; size?: number}) {
   );
 }
 
-/** The top right of Home, before the network: opens the search page. */
+/** At the top of Home, before Activity: opens the search page. */
 export function SearchButton() {
   const {t} = useT();
   const c = useColors();

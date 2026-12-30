@@ -15,6 +15,7 @@ import {useWalletMode} from '@/core/account-mode';
 import {useSmartOnes} from '@/vault/watched-smart';
 import {PageWallet} from '@/components/PageWallet';
 import {CHROME_SCALE} from '@/core/text-scale';
+import {ActivityButton} from '@/components/ActivityButton';
 import {SearchButton} from '@/components/SearchBar';
 import {FrontNetwork} from '@/components/FrontNetwork';
 import {DrawerFrame, drawerOnBack, drawerOut, openAccounts} from '@/components/AccountDrawer';
@@ -68,15 +69,20 @@ const MAIN_NATIVE_BAR = Platform.OS === 'ios';
 function HomeTitle() {
   const {width} = useWindowDimensions();
   return (
-    <View style={{flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: width - 140}}>
+    <View style={{flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: width - 184}}>
       <PhraseSwitcher onPress={openAccounts} />
       <HomeWallets />
     </View>
   );
 }
 /** The top right of Home. */
-const homeRight = <SearchButton />;
-/** Home's bar: the account and its wallets, and search. Every network is always on it. */
+const homeRight = (
+  <View style={{flexDirection: 'row', alignItems: 'center'}}>
+    <SearchButton />
+    <ActivityButton />
+  </View>
+);
+/** Home's bar: the account and its wallets, search and activity. Every network is always on it. */
 const homeBar = MAIN_NATIVE_BAR
   ? {
       title: '',

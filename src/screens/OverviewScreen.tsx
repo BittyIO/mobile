@@ -4,7 +4,6 @@ import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import Svg, {Circle, Path} from 'react-native-svg';
 import type {RootStackParamList} from '@/App';
-import {ActionIcon} from '@/components/ActionIcon';
 import {AssetNetworksSheet} from '@/components/AssetNetworksSheet';
 import {EditWidgets} from '@/components/EditWidgets';
 import {WalletCards} from '@/components/HomeWidgets';
@@ -25,7 +24,7 @@ import {getFlag, HIDE_BALANCES, setFlag} from '@/core/prefs';
 import {fmtValue} from '@/core/prices';
 import {adapterByName} from '@/core/protocols';
 import {FIT} from '@/core/text-scale';
-import {multisigEntryOf, useVaults, vaultLabel, walletKeyOf} from '@/core/vault-store';
+import {useVaults, vaultLabel, walletKeyOf} from '@/core/vault-store';
 import {useGroup, useGroupWallets} from '@/core/wallet-groups';
 import {useWalletsHoldings} from '@/vault/all-holdings';
 import {useBestEarn} from '@/vault/best-earn';
@@ -153,13 +152,6 @@ export function OverviewScreen() {
     const v = vaults.find((x) => x.index === index);
     if (!v) return undefined;
     return normal ? t('mobile.account.wallet_n', {n: walletNumber(v, vaults)}) : vaultLabel(v, (n) => t('mobile.app.vault_n', {n}));
-  };
-
-  // A lone multisig's own page, which has what its owners still have to sign.
-  const history = () => {
-    if (wallets.length !== 1 || !multisigEntryOf(wallets[0].index, vaults)) return nav.navigate('AccountActivity');
-    toFront(wallets[0].index);
-    nav.navigate('Transactions');
   };
 
   const [pulled, setPulled] = useState(false);
@@ -302,15 +294,9 @@ export function OverviewScreen() {
                 </Svg>
               </Pressable>
             </View>
-            {/* As on a wallet's own page. */}
-            <View style={styles.marks}>
-              <Pressable onPress={toggleHidden} hitSlop={10}>
-                <EyeIcon off={hidden} color={c.subtext} />
-              </Pressable>
-              <Pressable onPress={history} hitSlop={8} accessibilityRole="button" accessibilityLabel={t('mobile.widgets.activity')}>
-                <ActionIcon name="history" color={c.subtext} size={22} />
-              </Pressable>
-            </View>
+            <Pressable onPress={toggleHidden} hitSlop={10}>
+              <EyeIcon off={hidden} color={c.subtext} />
+            </Pressable>
           </View>
         </View>
         {onTotal ? (
@@ -367,7 +353,6 @@ const makeStyles = (c: Colors) =>
     rule: {height: StyleSheet.hairlineWidth, marginHorizontal: 16, backgroundColor: c.border},
     head: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12},
     totalRow: {flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1},
-    marks: {flexDirection: 'row', alignItems: 'center', gap: 18},
     total: {color: c.text, fontSize: 34, fontWeight: '800'},
     // The figure's own line height, so the card does not jump when it lands.
     loading: {height: 41, justifyContent: 'center'},
