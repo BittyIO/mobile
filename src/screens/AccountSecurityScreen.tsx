@@ -87,7 +87,7 @@ export function AccountSecurityScreen() {
         return (
           <SettingsGroup key={w.entry.index}>
             <Pressable onPress={() => open(w, waiting[0]?.g.network)} style={({pressed}) => [styles.wallet, pressed && styles.pressed]} accessibilityRole="button">
-              <WalletIcon icon={w.entry.icon} size={36} />
+              <WalletIcon icon={w.entry.icon} of={w.entry.index} size={36} />
               <View style={styles.text}>
                 <Text style={styles.name} numberOfLines={1}>
                   {w.name}

@@ -12,7 +12,7 @@ export const hardware: MobileTable = {
   },
   zh: {
     title: "连接硬件钱包",
-    note: "私钥始终保存在硬件钱包中，每笔交易都在它的屏幕上确认。",
+    note: '私钥始终保存在硬件钱包中，每次操作都在它的屏幕上确认。',
     bluetooth: "蓝牙",
     qr: "二维码",
     soon: "即将推出",
@@ -20,7 +20,7 @@ export const hardware: MobileTable = {
   },
   'zh-TW': {
     title: "連接硬體錢包",
-    note: "私鑰始終保存在硬體錢包中，每筆交易都在它的螢幕上確認。",
+    note: '私鑰始終保存在硬體錢包中，每次操作都在它的螢幕上確認。',
     bluetooth: "藍牙",
     qr: "QR 碼",
     soon: "即將推出",
@@ -28,7 +28,7 @@ export const hardware: MobileTable = {
   },
   ja: {
     title: "ハードウェアウォレットを接続",
-    note: "秘密鍵はハードウェアウォレットから出ません。取引はその画面で1件ずつ承認します。",
+    note: '秘密鍵はハードウェアウォレットから出ません。操作はその画面で1件ずつ承認します。',
     bluetooth: "Bluetooth",
     qr: "QRコード",
     soon: "近日対応",
@@ -36,7 +36,7 @@ export const hardware: MobileTable = {
   },
   ko: {
     title: "하드웨어 지갑 연결",
-    note: "개인 키는 하드웨어 지갑에만 보관됩니다. 모든 거래는 기기 화면에서 승인합니다.",
+    note: '개인 키는 하드웨어 지갑에만 보관됩니다. 모든 작업은 기기 화면에서 승인합니다.',
     bluetooth: "블루투스",
     qr: "QR 코드",
     soon: "출시 예정",
@@ -100,7 +100,7 @@ export const hardware: MobileTable = {
   },
   vi: {
     title: "Kết nối ví cứng",
-    note: "Khóa riêng tư luôn nằm trong ví cứng. Bạn phê duyệt từng giao dịch trên màn hình của ví.",
+    note: 'Khóa riêng tư luôn nằm trong ví cứng. Bạn phê duyệt từng thao tác trên màn hình của ví.',
     bluetooth: "Bluetooth",
     qr: "Mã QR",
     soon: "Sắp ra mắt",

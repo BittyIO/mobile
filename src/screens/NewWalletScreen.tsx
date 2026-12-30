@@ -88,7 +88,7 @@ export function NewWalletScreen() {
       style={styles.container}
       contentContainerStyle={styles.body}>
       <View style={styles.preview}>
-        <WalletIcon icon={icon} size={80} />
+        <WalletIcon icon={icon} of={editing} size={80} />
         {normal ? <Text style={styles.fixed}>{given}</Text> : null}
       </View>
       {normal ? null : (
@@ -112,7 +112,7 @@ export function NewWalletScreen() {
       <View style={styles.part}>
         <Text style={styles.heading}>{t('mobile.walleticon.title')}</Text>
         <View style={styles.card}>
-          <WalletIconGrid value={icon} onPick={setIcon} />
+          <WalletIconGrid value={icon} of={editing} onPick={setIcon} />
         </View>
       </View>
       <Button title={t(makes ? 'vault.add' : 'vault.save')} onPress={() => (makes ? void add() : save())} loading={busy} disabled={busy} />

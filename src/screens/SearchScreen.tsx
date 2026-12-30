@@ -268,7 +268,7 @@ export function SearchScreen() {
             <View style={styles.card}>
               {foundWallets.map((w, i) => (
                 <Pressable key={w.index} onPress={() => openWallet(w)} style={({pressed}) => [styles.wallet, i > 0 && styles.line, pressed && styles.pressed]} accessibilityRole="button">
-                  <WalletIcon icon={w.icon} size={30} />
+                  <WalletIcon icon={w.icon} of={w.index} size={30} />
                   <View style={styles.text}>
                     <Text style={styles.name} numberOfLines={1}>
                       {w.name}

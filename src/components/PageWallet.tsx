@@ -9,7 +9,7 @@ import {useVaults, walletKeyOf} from '@/core/vault-store';
 import {useT} from '@/i18n';
 
 /**
- * The top right of the Earn, Trade and Bridge pages: the wallet it is for, which opens the others. An asset's own page (`pair`) keeps the
+ * The top right of the Earn, Trade and Bridge pages: the wallet it is for, which opens the list of them, a lone one too. An asset's own page (`pair`) keeps the
  * wallet it was opened for until another is chosen; `beside`: what the rest of the bar takes, where that is more than half; inside a wallet's own page there is only that one.
  */
 export function PageWallet({service, pair, beside}: {service: 'earn' | 'trade' | 'bridge'; pair?: boolean; beside?: number}) {
@@ -48,7 +48,7 @@ function useTabWallet(follow: boolean) {
   return {
     open,
     close: () => setOpen(false),
-    onWallet: offered.length > 1 ? () => setOpen(true) : undefined,
+    onWallet: offered.length ? () => setOpen(true) : undefined,
     only: offered.map((w) => w.index),
     selected: same?.index,
   };

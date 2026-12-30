@@ -23,7 +23,6 @@ import {PinMark, WalletMore} from '@/components/WalletCard';
 import {WalletIconButton, WalletIconSheet} from '@/components/WalletIcon';
 import {SwipeRow} from '@/components/SwipeRow';
 import {WalletQr} from '@/components/ReceiveSheet';
-import {WatchMark} from '@/components/WatchMark';
 import {actOn, useAllNetworks, useShowsAll} from '@/core/network-view';
 import {useWatchOnly} from '@/vault/watch-only';
 import {fetchSafe} from '@/vault/safe';
@@ -157,10 +156,10 @@ export function VaultListScreen({group, header, footer}: {group: string; header:
   }, [vaults, phrases]);
   const label = (n: number) => t('mobile.app.vault_n', {n});
   const {found, notYours, transferredTo, ownerNow} = useVaultDirectory(network, vaults, refresh);
-  // The ones this phone can only look at, on what the Overview shows.
+  // Reads which ones this phone can only look at, on what the Overview shows: their icon is the eye.
   const showsAll = useShowsAll();
   const every = useAllNetworks();
-  const watchOnly = useWatchOnly(vaults, showsAll ? every : [network]);
+  useWatchOnly(vaults, showsAll ? every : [network]);
   // Every network shown: a multisig's 2/3 only where they all say the same.
   const shared = useSharedQuorum(vaults, every, showsAll);
   const quorumOf = (v: VaultRef): string | undefined => {
@@ -510,7 +509,7 @@ export function VaultListScreen({group, header, footer}: {group: string; header:
         style={({pressed}) => [styles.vaultRow, gone && styles.gone, pressed && styles.pressed]}
         // A row slid open closes on a tap, rather than choosing the vault under the finger.
         onPress={() => (swipeOpen != null ? setSwipeOpen(null) : choose(v))}>
-        <WalletIconButton icon={v.icon} name={vaultLabel(v, label)} onPress={() => mark(v.index)} />
+        <WalletIconButton icon={v.icon} of={v.index} name={vaultLabel(v, label)} onPress={() => mark(v.index)} />
         <View style={styles.vaultText}>
           <View style={styles.nameLine}>
             <Text style={styles.name} numberOfLines={1}>
@@ -526,7 +525,6 @@ export function VaultListScreen({group, header, footer}: {group: string; header:
             </Pressable>
             {/* None once it is transferred away: what is sent to it is someone else's. */}
             {(elsewhere || address) && !gone ? <WalletQr of={{name: vaultLabel(v, label), entry: v}} /> : null}
-            {watchOnly.has(v.index) ? <WatchMark /> : null}
             {v.pinned ? <PinMark /> : null}
             {tag ? <Text style={styles.tag}>{tag}</Text> : null}
             {quorumOf(v) ? <Text style={styles.tag}>{quorumOf(v)}</Text> : null}

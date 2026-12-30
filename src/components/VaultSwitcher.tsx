@@ -12,8 +12,9 @@ import {useColors} from '@/theme';
 import {CHROME_SCALE} from '@/core/text-scale';
 import {useSafeQuorum} from '@/vault/useSafeQuorum';
 import {useSharedQuorum} from '@/vault/useSharedQuorum';
+import {WatchMark} from '@/components/WatchMark';
 import {useAllNetworks, useShowsAll} from '@/core/network-view';
-import {useWatchOnly} from '@/vault/watch-only';
+import {useOnlyWatched, useWatchOnly} from '@/vault/watch-only';
 
 /**
  * The vault in front, on the page about one wallet: its account's picture, then its name. In wallet mode, the wallet's: "Wallet 1", "Wallet 2" (core/account-mode `walletNumber`).
@@ -22,7 +23,7 @@ import {useWatchOnly} from '@/vault/watch-only';
  * whose money the page is showing: which vault, on which chain. The address is not here: it sits
  * under the total on the Overview, beside the vault / wallet switch, and is copied from there.
  *
- * `picker`: the wallet alone, at the top right of Earn, Trade and Bridge, a button where the account has others to choose (`onWallet`), else only said.
+ * `picker`: the wallet alone, at the top right of Earn, Trade and Bridge, a button where there is a list to open (`onWallet`), else only said.
  */
 export function VaultSwitcher({stack = false, home = false, picker = false, beside, onWallet}: {stack?: boolean; home?: boolean; picker?: boolean; beside?: number; onWallet?: () => void} = {}) {
   const {width} = useWindowDimensions();
@@ -41,16 +42,14 @@ export function VaultSwitcher({stack = false, home = false, picker = false, besi
   const one = useSafeQuorum(wallet || showsAll ? null : current?.safe, network);
   const shared = useSharedQuorum(current && !wallet ? [current] : [], showsAll ? every : [network], true);
   const quorum = (current && shared.get(current.index)) ?? one;
+  const eye = useOnlyWatched(wallet ? undefined : current?.index);
   if (!current) return null;
   // The general wallet is "Wallet N", the smart one "Smart wallet N" (or the name it was given).
   const label = wallet ? t('mobile.account.wallet_n', {n: walletNumber(current)}) : vaultLabel(current, (n) => t('mobile.app.vault_n', {n}));
   const marks = (
     <>
-      {watched.has(current.index) ? (
-        <Text style={[styles.watch, {color: c.subtext, borderColor: c.border}]} numberOfLines={1} maxFontSizeMultiplier={CHROME_SCALE}>
-          {t('mobile.watch.label')}
-        </Text>
-      ) : null}
+      {/* Only where its own icon, the eye, is not already there. */}
+      {watched.has(current.index) && !(picker && eye) ? <WatchMark /> : null}
       <QuorumMark of={quorum} />
     </>
   );
@@ -67,7 +66,7 @@ export function VaultSwitcher({stack = false, home = false, picker = false, besi
           accessibilityRole={onWallet ? 'button' : 'header'}
           accessibilityLabel={spoken}>
           <View style={[styles.row, styles.wallet, onWallet && [styles.button, {backgroundColor: c.card}]]}>
-            <WalletIcon icon={current.icon} size={22} />
+            <WalletIcon icon={current.icon} of={wallet ? undefined : current.index} size={18} />
             <Text style={[styles.name, styles.gray, {color: c.subtext}]} numberOfLines={1} maxFontSizeMultiplier={CHROME_SCALE}>
               {label}
             </Text>
@@ -103,10 +102,8 @@ const styles = StyleSheet.create({
   names: {flexShrink: 1},
   wallet: {gap: 6},
   // As Home's Edit widgets.
-  button: {height: 36, borderRadius: 18, paddingLeft: 7, paddingRight: 12},
+  button: {height: 36, borderRadius: 18, paddingLeft: 10, paddingRight: 12},
   pressed: {opacity: 0.6},
   name: {flexShrink: 1, fontSize: 17, fontWeight: '700'},
   gray: {fontSize: 15, fontWeight: '600'},
-  // Never cut: a long name gives way to it.
-  watch: {flexShrink: 0, fontSize: 12, fontWeight: '600', borderWidth: StyleSheet.hairlineWidth, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden'},
 });

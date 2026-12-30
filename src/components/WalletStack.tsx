@@ -17,7 +17,7 @@ export function WalletStack({wallets, on}: {wallets: Pick<VaultRef, 'index' | 'i
     <View style={styles.row}>
       {wallets.slice(0, MOST).map((w, i) => (
         <View key={w.index} style={[styles.icon, {borderColor: on, backgroundColor: on}, i > 0 && styles.over]}>
-          <WalletIcon icon={w.icon} size={SIZE} />
+          <WalletIcon icon={w.icon} of={w.index} size={SIZE} />
         </View>
       ))}
       <Text style={[styles.count, {color: c.subtext}, wallets.length > 0 && styles.after]}>{wallets.length > COUNTED ? `${COUNTED}+` : wallets.length}</Text>

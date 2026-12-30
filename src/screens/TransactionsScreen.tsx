@@ -36,7 +36,7 @@ import {EXPLORER_NAME, explorerTxUrl, isTronNetwork, NATIVE, type Network} from 
 import {evmToTron} from '@/tron/address';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
-import {asUnderlying, bridgeDestination, categoryForActions, defiMoveFromActions, defiMovesFromActions, describeActions, earnProtocolName, ordersBySetup, stakeClaimFromActions, orderTrade, swapFromActions} from '@/vault/tx-actions';
+import {asUnderlying, bridgeDestination, categoryForActions, defiMoveFromActions, defiMovesFromActions, describeActions, earnProtocolName, isPayment, ordersBySetup, stakeClaimFromActions, orderTrade, paymentLegs, swapFromActions} from '@/vault/tx-actions';
 import {isCowSettlement} from '@/core/cow';
 import {fetchRecentOrders, type CowOrder} from '@/vault/limit';
 
@@ -125,7 +125,7 @@ export function classify(
   // or USDC it stands for, at its rate. The address stays, so it is still recognised below.
   // A payment (the vault's send calls) moves tokens to someone, never into or out of Earn: a receipt
   // token in it (stETH sent to a payee) is told as itself, and is not read as a stake below.
-  const paid = (op.actions ?? []).some((a) => a.name === 'send' || a.name === 'sendToWhitelistedRecipient' || a.name === 'sendAndAddWhitelistedRecipient');
+  const paid = isPayment(op.actions);
   const legs = paid ? op.legs : op.legs.map((l) => asUnderlying(l, network, rates));
   // The gasless relay fee leg (paid to Bitty's fee collector) — shown on its own line, not as a transfer.
   // A market trade pays the same Safe twice: the adapter's 0.2% during the swap, then the relay fee
@@ -271,6 +271,7 @@ export function classify(
     rest = rest.filter((l) => !legs.includes(l));
   }
 
+  if (paid) rest = paymentLegs(op.actions, rest);
   if (rest.length > 0 && moves.length === 0 && claimFrom === null) {
     // What the CALL says, where there is a call. The receipt side of an Earn move is often
     // invisible — the indexer tracks no aTokens, so an Aave supply shows one outgoing leg and
@@ -315,7 +316,8 @@ export function classify(
   const category: Category =
     swap || placed
       ? 'trade'
-      : (categoryForActions(op.actions) ??
+      : // A payment that also set something up on the way is still a payment.
+        ((paid && kinds.sent ? 'send' : categoryForActions(op.actions)) ??
         (kinds.stake || kinds.supply
           ? 'stake'
           : kinds.sent
@@ -629,7 +631,7 @@ export function FailedOp({tx, network, brief = false}: {tx: Attempt; network: Ne
           the relayer turned it down before signing, so nothing happened at all and it can simply be
           tried again once whatever it objected to is fixed. */}
       <Text style={styles.failed}>
-        {tx.status === 'refused' ? t('vault.tx_not_included') : t('vault.tx_failed')}
+        {tx.status === 'refused' ? t('vault.tx_not_included') : t('mobile.home.op_failed')}
       </Text>
       {tx.reason ? (
         <Text style={styles.detail} numberOfLines={3}>
@@ -1014,7 +1016,7 @@ export function TransactionsScreen() {
         ListEmptyComponent={
           waiting && multisig ? (
             <MultisigWaiting vault={multisig} networks={(showsAll ? main : [front]).filter((n) => !isTronNetwork(n))} reload={reload} />
-          ) : error ? null : loading ? <ActivityIndicator color={c.accent} /> : <Text style={styles.note}>{t('vault.no_operations')}</Text>
+          ) : error ? null : loading ? <ActivityIndicator color={c.accent} /> : <Text style={styles.note}>{t('mobile.home.no_activity')}</Text>
         }
         // The next page while the last screenful is still in view, so it is there before the end is.
         onEndReached={loadMore}

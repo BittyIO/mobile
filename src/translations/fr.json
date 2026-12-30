@@ -1004,7 +1004,7 @@
     "hour_abbrev": "h",
     "twap_interval": "≈ 1 ordre tous les {{interval}}",
     "market_receive_estimate": "Les ordres au marché sont exécutés près du prix en direct ; le montant reçu exact peut varier selon le slippage.",
-    "insufficient_balance": "Pas assez de {{token}} dans le compte intelligent pour cette transaction.",
+    "insufficient_balance": "Pas assez de {{token}} dans le compte intelligent pour cet échange.",
     "exceeds_balance": "Le montant dépasse le solde disponible",
     "send_pull_from_position": "{{amount}} {{symbol}} seront retirés de {{protocol}}",
     "asset_in_protocol": "{{asset}} dans {{protocol}}",

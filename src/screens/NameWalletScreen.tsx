@@ -7,7 +7,6 @@ import {Button} from '@/components/Button';
 import {PhraseAvatar, useGroupName} from '@/components/PhraseAvatar';
 import {CameraIcon} from '@/components/PictureIcons';
 import {PictureSheet} from '@/components/PictureSheet';
-import {CHROME_SCALE} from '@/core/text-scale';
 import {useUserNames} from '@/core/user-names';
 import {useUserPictures} from '@/core/user-pictures';
 import {useVaults} from '@/core/vault-store';
@@ -41,18 +40,8 @@ export function NameWalletScreen() {
     if (back) nav.goBack();
     else nav.popToTop();
   }, [nav, back]);
-  useLayoutEffect(() => {
-    nav.setOptions({
-      headerBackVisible: false,
-      headerLeft: () => (
-        <Pressable onPress={leave} hitSlop={12} style={({pressed}) => [styles.skip, pressed && styles.pressed]} accessibilityRole="button">
-          <Text style={styles.skipText} numberOfLines={1} maxFontSizeMultiplier={CHROME_SCALE}>
-            {t('mobile.phrases.skip')}
-          </Text>
-        </Pressable>
-      ),
-    });
-  }, [nav, leave, styles, t]);
+  // Left by Skip or Save, side by side under the name: no way back over them.
+  useLayoutEffect(() => nav.setOptions({headerBackVisible: false, headerLeft: () => null}), [nav]);
   // Ready to type in, once the page has come in: asked for sooner, Android brings up no keyboard.
   const input = useRef<TextInput>(null);
   useEffect(() => nav.addListener('transitionEnd', (e) => !e.data.closing && input.current?.focus()), [nav]);
@@ -112,7 +101,10 @@ export function NameWalletScreen() {
             accessibilityLabel={t('mobile.walleticon.name')}
           />
         </View>
-        <Button title={t('vault.save')} onPress={save} />
+        <View style={styles.actions}>
+          <Button title={t('mobile.phrases.skip')} variant="secondary" style={styles.action} onPress={leave} />
+          <Button title={t('vault.save')} style={styles.action} onPress={save} />
+        </View>
       </ScrollView>
       <PictureSheet visible={choosing} has={!!picture} onPick={setPicture} onClose={() => setChoosing(false)} />
     </>
@@ -123,8 +115,8 @@ const makeStyles = (c: Colors) =>
   StyleSheet.create({
     container: {flex: 1, backgroundColor: c.bg},
     body: {padding: 16, gap: 20, paddingBottom: 40},
-    skip: {paddingHorizontal: 8, paddingVertical: 6},
-    skipText: {color: c.accent, fontSize: 17, fontWeight: '500'},
+    actions: {flexDirection: 'row', gap: 12},
+    action: {flex: 1},
     picture: {alignSelf: 'center', marginTop: 8},
     camera: {position: 'absolute', right: -4, bottom: -4, width: 34, height: 34, borderRadius: 17, borderWidth: 3, borderColor: c.bg, backgroundColor: c.elevated, alignItems: 'center', justifyContent: 'center'},
     part: {gap: 8},
