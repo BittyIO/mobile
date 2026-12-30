@@ -6,7 +6,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Path} from 'react-native-svg';
 import {create} from 'zustand';
 import {AddAccountSheet} from '@/components/AddAccountSheet';
-import {CopyAccount} from '@/components/CopyAccount';
+import {AccountQr} from '@/components/AccountQr';
 import {DragList} from '@/components/DragList';
 import {SideSwipe, type SideDrag} from '@/components/SideSwipe';
 import {PhraseAvatar, useGroupName} from '@/components/PhraseAvatar';
@@ -175,8 +175,8 @@ export function DrawerFrame({children}: {children: React.ReactNode}) {
 }
 
 /**
- * The wallets, in the drawer. On top the one in front, which Home is of: a tap opens its details, the button beside it copies its
- * address (CopyAccount). Under it the others: the seed phrases, then each imported key, multisig and watched address. Tapping
+ * The wallets, in the drawer. On top the one in front, which Home is of: a tap opens its details, the button beside it shows its
+ * address as a QR code (AccountQr). Under it the others: the seed phrases, then each imported key, multisig and watched address. Tapping
  * one puts it in front. A ⋯ opens its details, the one place its name and picture are changed (AccountDetailScreen). Held, a row is
  * moved to another place. Last, always in sight, a new one (AddAccountSheet) and Settings, the whole app's.
  */
@@ -230,11 +230,11 @@ const Accounts = memo(function Accounts() {
         <Pressable
           onPress={() => details(id)}
           // Not towards the name: a tap there chooses the wallet.
-          hitSlop={{top: 14, bottom: 14, left: 4, right: 16}}
-          style={({pressed}) => pressed && styles.pressed}
+          hitSlop={{top: 14, bottom: 14, left: 0, right: 16}}
+          style={({pressed}) => [styles.round, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel={`${t('mobile.phrases.details')}: ${name}`}>
-          <MoreIcon color={c.subtext} />
+          <MoreIcon color={c.text} />
         </Pressable>
       </Pressable>
     );
@@ -257,8 +257,7 @@ const Accounts = memo(function Accounts() {
             {its.length === 1 ? null : <WalletStack wallets={its} on={c.card} />}
           </View>
         </Pressable>
-        {/* Another in front: not the check of the last one. */}
-        <CopyAccount key={front} />
+        <AccountQr key={front} />
       </View>
       <ScrollView style={styles.all} contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
         {/* Not from the ⋯: held or not, that is the way to the details. */}
@@ -266,13 +265,17 @@ const Accounts = memo(function Accounts() {
       </ScrollView>
       <View style={styles.divider}>
         <Pressable style={({pressed}) => [styles.row, styles.foot, pressed && styles.pressed]} onPress={() => setAdding(true)} accessibilityRole="button">
-          <Svg width={24} height={24} viewBox="0 0 24 24">
-            <Path d="M12 5v14M5 12h14" stroke={c.text} strokeWidth={1.9} strokeLinecap="round" fill="none" />
-          </Svg>
+          <View style={styles.round}>
+            <Svg width={22} height={22} viewBox="0 0 24 24">
+              <Path d="M12 5v14M5 12h14" stroke={c.text} strokeWidth={2} strokeLinecap="round" fill="none" />
+            </Svg>
+          </View>
           <Text style={[styles.name, styles.text]}>{t('mobile.account.add_account')}</Text>
         </Pressable>
         <Pressable style={({pressed}) => [styles.row, styles.foot, pressed && styles.pressed]} onPress={settings} accessibilityRole="button">
-          <TabIcon name="Settings" color={c.text} size={24} />
+          <View style={styles.round}>
+            <TabIcon name="Settings" color={c.text} size={22} />
+          </View>
           <Text style={[styles.name, styles.text]}>{t('vault.settings')}</Text>
         </Pressable>
       </View>
@@ -294,10 +297,13 @@ const makeStyles = (c: Colors) =>
     row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 68, paddingVertical: 12, paddingHorizontal: 16},
     // In from the drawer's sides, for the round corners in hand; what is in it stays in line with the header.
     wallet: {paddingHorizontal: 8, borderRadius: 16},
-    // The list between two lines, the wallet in front over it and what is not a wallet under it: plainer to see than the app's own thin ones.
-    under: {borderBottomWidth: 1, borderBottomColor: `${c.subtext}73`},
-    divider: {borderTopWidth: 1, borderTopColor: `${c.subtext}73`},
-    foot: {minHeight: 56, paddingVertical: 10},
+    // The list between two lines, the wallet in front over it and what is not a wallet under it: a little plainer than the app's own thin ones.
+    under: {borderBottomWidth: 1, borderBottomColor: `${c.subtext}40`},
+    // Its first icon as far from the line as the picture over the list is from the other one.
+    divider: {paddingTop: 16, borderTopWidth: 1, borderTopColor: `${c.subtext}40`},
+    foot: {minHeight: 56, paddingVertical: 8},
+    // Behind each icon, as behind the QR code's (AccountQr); as wide as a wallet's picture, so the names are in line.
+    round: {width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bg},
     list: {paddingVertical: 8},
     text: {flex: 1, gap: 4},
     name: {color: c.text, fontSize: 16, fontWeight: '600'},

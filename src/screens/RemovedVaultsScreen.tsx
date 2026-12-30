@@ -7,7 +7,7 @@ import {vaultAddressOf} from '@/core/active-vault';
 import {networkLabel, useNetwork} from '@/core/network-store';
 import type {Network} from '@/core/chain';
 import {asShown} from '@/core/format';
-import {CopyButton} from '@/components/CopyButton';
+import {WalletQr} from '@/components/ReceiveSheet';
 import {hiddenGroups, hiddenIn} from '@/components/hidden-groups';
 import {SettingsGroup} from '@/components/SettingsRow';
 import {useT} from '@/i18n';
@@ -52,7 +52,7 @@ export function RemovedVaultsScreen() {
                     <Text style={styles.name} numberOfLines={1}>
                       {vaultLabel(v, label, all)}
                     </Text>
-                    {address ? <CopyButton address={address} /> : null}
+                    {address ? <WalletQr of={{name: vaultLabel(v, label, all), entry: v}} /> : null}
                   </View>
                   {address ? <Text style={styles.addr}>{asShown(address)}</Text> : null}
                   {elsewhere && v.network ? <Text style={styles.sub}>{networkLabel(v.network as Network, t)}</Text> : null}

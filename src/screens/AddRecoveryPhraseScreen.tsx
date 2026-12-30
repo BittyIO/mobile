@@ -7,7 +7,7 @@ import {OnboardingScreen} from '@/screens/OnboardingScreen';
 
 /**
  * Security › Recovery phrases › Create / Import: onboarding's own two flows, adding a phrase beside
- * the ones already here. Once it is named (NameWallet), returns to the list or, from Add a new wallet (`toTop`), to the new
+ * the ones already here. Once it is named (NameWallet), returns to the list or, from Add wallet (`toTop`), to the new
  * phrase's first wallet, now in front.
  */
 export function AddRecoveryPhraseScreen() {

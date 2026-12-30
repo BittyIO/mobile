@@ -25,27 +25,19 @@ export function CopyButton({address, size = 14}: {address: string; size?: number
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), 1500);
   };
+  const stroke = {stroke: copied ? c.success : c.subtext, strokeWidth: 2, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const};
   return (
     <Pressable onPress={copy} hitSlop={10} accessibilityRole="button" accessibilityLabel={copied ? t('common.copied') : t('common.copy')}>
-      <CopyIcon copied={copied} size={size} color={c.subtext} />
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        {copied ? (
+          <Path d="M20 6 9 17l-5-5" {...stroke} strokeWidth={2.5} />
+        ) : (
+          <>
+            <Rect x={9} y={9} width={11} height={11} rx={2} {...stroke} />
+            <Path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" {...stroke} />
+          </>
+        )}
+      </Svg>
     </Pressable>
-  );
-}
-
-/** Two sheets, one over the other; a check while `copied`. */
-export function CopyIcon({copied, size, color}: {copied: boolean; size: number; color: string}) {
-  const c = useColors();
-  const stroke = {stroke: copied ? c.success : color, strokeWidth: 2, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const};
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24">
-      {copied ? (
-        <Path d="M20 6 9 17l-5-5" {...stroke} strokeWidth={2.5} />
-      ) : (
-        <>
-          <Rect x={9} y={9} width={11} height={11} rx={2} {...stroke} />
-          <Path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" {...stroke} />
-        </>
-      )}
-    </Svg>
   );
 }

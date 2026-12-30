@@ -19,9 +19,3 @@ export function receivePlaces<N extends string, E extends Entry>(
   const its = entry.watch ? all : all.filter((p) => !givenAway(p.network, p.address));
   return its.length ? its : all;
 }
-
-/** The one address of an account to copy: where Receive starts, on the network the app is on (`front`) if it is one of them that has its own, as Tron's. */
-export function copyPlace<N extends string, E extends Entry>(entry: E, networks: N[], front: N, addressOf: (e: E, n: N) => string | null, givenAway: (n: N, address: string) => boolean): string | null {
-  const places = receivePlaces(entry, networks, addressOf, givenAway);
-  return (places.find((p) => front.startsWith('tron') && p.network === front) ?? places[0])?.address ?? null;
-}

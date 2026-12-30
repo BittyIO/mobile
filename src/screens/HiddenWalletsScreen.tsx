@@ -5,7 +5,7 @@ import type {RootStackParamList} from '@/App';
 import {useVaults} from '@/core/vault-store';
 import {useHiddenWallets} from '@/core/account-mode';
 import {asShown} from '@/core/format';
-import {CopyButton} from '@/components/CopyButton';
+import {WalletQr} from '@/components/ReceiveSheet';
 import {hiddenGroups, hiddenIn} from '@/components/hidden-groups';
 import {SettingsGroup} from '@/components/SettingsRow';
 import {useT} from '@/i18n';
@@ -46,7 +46,7 @@ export function HiddenWalletsScreen() {
                     <Text style={styles.name} numberOfLines={1}>
                       {label}
                     </Text>
-                    <CopyButton address={asShown(r.address)} />
+                    <WalletQr of={{name: label, address: r.address}} />
                   </View>
                   <Text style={styles.addr}>{asShown(r.address)}</Text>
                 </View>

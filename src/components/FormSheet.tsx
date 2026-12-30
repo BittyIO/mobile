@@ -1,10 +1,10 @@
 import React from 'react';
 import {Animated, Keyboard, Modal, Pressable, StyleSheet, Text, View} from 'react-native';
 import {initialWindowMetrics, useSafeAreaInsets} from 'react-native-safe-area-context';
+import {DoneButton} from '@/components/DoneButton';
 import {SHEET_RADIUS, sheetTop} from '@/components/SheetCard';
 import {SHEET_TOP} from '@/components/Sheet';
 import {useSheetAnim} from '@/components/useSheetAnim';
-import {useT} from '@/i18n';
 import {InSheet, useSheetStyles, type Colors} from '@/theme';
 
 /**
@@ -65,7 +65,6 @@ export function FormSheet({
    */
   ownModal?: boolean;
 }) {
-  const {t} = useT();
   const styles = useSheetStyles(makeStyles);
   const insets = useSafeAreaInsets();
   /**
@@ -100,9 +99,9 @@ export function FormSheet({
             <Text style={styles.title} accessibilityRole="header">
               {title}
             </Text>
-            <Pressable onPress={close} hitSlop={12} style={({pressed}) => [styles.side, pressed && styles.pressed]} accessibilityRole="button">
-              <Text style={styles.done}>{t('vault.done')}</Text>
-            </Pressable>
+            <View style={[styles.side, styles.end]}>
+              <DoneButton onPress={close} />
+            </View>
           </View>
         ) : bare ? null : (
           <View style={styles.head}>
@@ -151,8 +150,7 @@ const makeStyles = (c: Colors) =>
     title: {color: c.text, fontSize: 18, fontWeight: '700', flexShrink: 1, textAlign: 'center'},
     // As much on either side, however long "Done" is in the language: the title is in the middle.
     side: {flexGrow: 1, flexBasis: 0, minWidth: 'auto'},
-    done: {color: c.accent, fontSize: 16, fontWeight: '600', textAlign: 'right'},
-    pressed: {opacity: 0.6},
+    end: {alignItems: 'flex-end'},
     /**
      * What a form's own content wants: the order sheet's rhythm, exported so a caller does not
      * have to know it. The 34 clears the home indicator, since the card runs to the very bottom.

@@ -23,6 +23,7 @@ import {WHITELIST_STATUS} from '@/core/abi';
 import {getRiskConfig, type RiskConfig} from '@/vault/risk';
 import {fmtAllowance, fmtDuration} from '@/components/riskFormat';
 import {CopyButton} from '@/components/CopyButton';
+import {WalletQr} from '@/components/ReceiveSheet';
 import {ProgressRing, leftUnit, waitDone} from '@/components/ProgressRing';
 import {useVaultWrite} from '@/components/useVaultWrite';
 import {usePending} from '@/vault/pending';
@@ -159,6 +160,7 @@ export function SelectRecipientScreen({manage = false, payees = false}: {manage?
         .filter((v) => v.index !== activeIndex)
         .map((v) => ({
           index: v.index,
+          entry: v,
           name: vaultLabel(v, (n) => t('mobile.app.vault_n', {n}), vaults),
           // Received vaults exist on one chain only; elsewhere this is null and the row is left out.
           address: vaultAddressOf(v, network),
@@ -594,7 +596,7 @@ export function SelectRecipientScreen({manage = false, payees = false}: {manage?
                 <View style={styles.entryCol}>
                   <View style={styles.nameLine}>
                     <Text style={styles.entryName} numberOfLines={1}>{v.name}</Text>
-                    <CopyButton address={v.address} />
+                    <WalletQr of={{name: v.name, entry: v.entry}} size={14} />
                   </View>
                   <Text style={styles.addrMuted}>{asShown(v.address)}</Text>
                   {whitelisted(v.address) ? (

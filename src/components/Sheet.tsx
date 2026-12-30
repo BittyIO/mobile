@@ -1,9 +1,9 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Animated, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
 import {initialWindowMetrics, useSafeAreaInsets} from 'react-native-safe-area-context';
+import {DoneButton} from '@/components/DoneButton';
 import {SHEET_RADIUS, sheetTop} from '@/components/SheetCard';
 import {useSheetAnim} from '@/components/useSheetAnim';
-import {useT} from '@/i18n';
 import {InSheet, useSheetStyles, type Colors} from '@/theme';
 
 /**
@@ -71,7 +71,6 @@ export function Sheet({
   /** No title row at all, for a sheet whose rows say what it is. Swiped down, or closed from the backdrop. */
   bare?: boolean;
 }) {
-  const {t} = useT();
   const styles = useSheetStyles(makeStyles);
   const {height: screenHeight} = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -166,11 +165,14 @@ export function Sheet({
               {bare ? null : (
                 <View style={styles.head}>
                   {titleNode ?? <Text style={styles.title}>{title}</Text>}
-                  {right ?? (
-                    <Pressable onPress={requestClose} hitSlop={10}>
-                      <Text style={done ? styles.done : styles.close}>{done ? t('vault.done') : '✕'}</Text>
-                    </Pressable>
-                  )}
+                  {right ??
+                    (done ? (
+                      <DoneButton onPress={requestClose} />
+                    ) : (
+                      <Pressable onPress={requestClose} hitSlop={10}>
+                        <Text style={styles.close}>✕</Text>
+                      </Pressable>
+                    ))}
                 </View>
               )}
               <View style={[styles.body, bare && styles.bare]}>{children}</View>
@@ -201,5 +203,4 @@ const makeStyles = (c: Colors) =>
     bare: {paddingTop: SHEET_TOP},
     title: {color: c.text, fontSize: 18, fontWeight: '700'},
     close: {color: c.subtext, fontSize: 18},
-    done: {color: c.accent, fontSize: 16, fontWeight: '600'},
   });

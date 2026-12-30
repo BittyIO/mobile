@@ -55,7 +55,7 @@ function Glyph({name, color, size = 20}: {name: 'scan' | 'alert'; color: string;
 }
 
 /**
- * Add a new wallet › Import a multisig (`existing`: step 2 is the Safe's address, nothing is created), and
+ * Add wallet › Import a multisig (`existing`: step 2 is the Safe's address, nothing is created), and
  * Generate a new wallet › Create multisig (a new Safe, or an existing one).
  *
  * A Safe vault is signed for by one of the Safe's owners, and that owner is a key the user already

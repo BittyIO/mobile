@@ -39,7 +39,7 @@ import {availableVaultUpgrade, plannedVaultUpgrade} from '@/vault/auto-upgrade';
 import {ProtocolChip} from '@/components/ProtocolIcon';
 import {useActiveVaultAddress, vaultAddressOf} from '@/core/active-vault';
 import {useVaults, vaultLabel} from '@/core/vault-store';
-import {CopyButton} from '@/components/CopyButton';
+import {WalletQr, type ReceiveOf} from '@/components/ReceiveSheet';
 import {asShown, displaySymbol, fmtNum, shortAddress} from '@/core/format';
 import {useWallet} from '@/wallet/store';
 import {useVaultBalances} from '@/vault/useVaultBalances';
@@ -120,6 +120,7 @@ export function BridgeScreen() {
   const walletOn = active.kind === 'wallet';
   const activeVault = useActiveVaultAddress(network);
   const vault = walletOn ? null : activeVault;
+  const inFront = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex));
   // Premium halves Bitty's fee on a bridge (the vault's own; the wallet has none).
   // Premium halves Bitty's fee on a bridge (the vault's own; the wallet has none): on already, or
   // bought with this bridge from the box over Confirm.
@@ -948,7 +949,11 @@ export function BridgeScreen() {
             {/* Picked here or in the header's switcher: both are the app's network. */}
             <NetPill network={network} name={label(network)} onPress={() => setPicker('from')} styles={styles} />
             {/* The vault it leaves, after its network. */}
-            {vault ? <VaultAddr address={vault} styles={styles} copy /> : walletOn && active.address ? <VaultAddr address={active.address} styles={styles} copy /> : null}
+            {vault ? (
+              <VaultAddr address={vault} styles={styles} of={inFront && {name: vaultLabel(inFront, (n) => t('mobile.app.vault_n', {n})), entry: inFront}} />
+            ) : walletOn && active.address ? (
+              <VaultAddr address={active.address} styles={styles} of={{name: t('mobile.account.wallet'), address: active.address}} />
+            ) : null}
           </View>
           {/* Trade's field: what the ticked sources hold above it (tapped, it is Max), the amount, Max
               or clear, and the coin's pill, which opens where it comes from. */}
@@ -1377,15 +1382,15 @@ function Check({color}: {color: string}) {
   );
 }
 
-/** A vault's address after its network, shortened, and its copy button, which copies it in full. */
-function VaultAddr({address, styles, copy}: {address: Address; styles: ReturnType<typeof makeStyles>; copy?: boolean}) {
+/** A vault's address after its network, shortened, and `of`, whose it is, for its QR code. */
+function VaultAddr({address, styles, of}: {address: Address; styles: ReturnType<typeof makeStyles>; of?: ReceiveOf}) {
   return (
     <View style={styles.vaultAddrLine}>
       <Text style={styles.vaultAddr} numberOfLines={1}>
         {shortAddress(asShown(address))}
       </Text>
-      {/* The From side only: it is the owner's own address, the one worth copying. */}
-      {copy ? <CopyButton address={address} size={12} /> : null}
+      {/* The From side only: it is the owner's own address, the one to be paid at. */}
+      {of ? <WalletQr of={of} size={13} /> : null}
     </View>
   );
 }

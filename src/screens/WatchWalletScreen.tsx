@@ -23,7 +23,7 @@ import {MONO, useStyles, type Colors} from '@/theme';
 const LOOK_MS = 5_000;
 
 /**
- * Add a new wallet › Watch a wallet: any address, looked at without its key. Typed, pasted or scanned;
+ * Add wallet › Watch a wallet: any address, looked at without its key. Typed, pasted or scanned;
  * nothing secret is asked for. One already on this phone is put in front instead, as it was named there.
  *
  * Its name and its look are given on the page after ({afterAdding}).

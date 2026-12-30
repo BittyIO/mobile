@@ -26,7 +26,7 @@ export const account: MobileTable = {
     wallet_n: "Account {{n}}",
     choose_wallet: "Choose account",
     add_wallet: "Add a new account",
-    add_account: "Add a new wallet",
+    add_account: "Add wallet",
     hide_wallet_body: "It’s only hidden from this phone’s list. The account, its money and its smart account stay as they are, and you can bring it back from Wallet details › Hidden accounts.",
   },
   zh: {
@@ -53,7 +53,7 @@ export const account: MobileTable = {
     wallet_n: "账户{{n}}",
     choose_wallet: "选择账户",
     add_wallet: "添加新账户",
-    add_account: "添加新钱包",
+    add_account: "添加钱包",
     hide_wallet_body: "只是在这台手机的列表中隐藏。账户、里面的资产和它的智能账户都不受影响，可以在 钱包详情 › 已隐藏的账户 中恢复。",
   },
   'zh-TW': {
@@ -106,7 +106,7 @@ export const account: MobileTable = {
     wallet_n: "アカウント {{n}}",
     choose_wallet: "アカウントを選択",
     add_wallet: "新しいアカウントを追加",
-    add_account: "新しいウォレットを追加",
+    add_account: "ウォレットを追加",
     hide_wallet_body: "このスマホの一覧で非表示にするだけです。アカウント、その資産、スマートアカウントはそのまま残り、ウォレットの詳細 › 非表示のアカウント から戻せます。",
   },
   ko: {
@@ -132,7 +132,7 @@ export const account: MobileTable = {
     wallet_n: "계정 {{n}}",
     choose_wallet: "계정 선택",
     add_wallet: "새 계정 추가",
-    add_account: "새 지갑 추가",
+    add_account: "지갑 추가",
     hide_wallet_body: "이 휴대폰의 목록에서만 숨겨집니다. 계정과 자산, 스마트 계정은 그대로이며 지갑 상세 › 숨긴 계정에서 다시 꺼낼 수 있습니다.",
   },
   fr: {
@@ -158,7 +158,7 @@ export const account: MobileTable = {
     wallet_n: "Compte {{n}}",
     choose_wallet: "Choisir un compte",
     add_wallet: "Ajouter un nouveau compte",
-    add_account: "Ajouter un nouveau portefeuille",
+    add_account: "Ajouter un portefeuille",
     hide_wallet_body: "Il est seulement masqué dans la liste de ce téléphone. Le compte, ses fonds et son compte intelligent restent tels quels, et vous pouvez le retrouver dans Détails du portefeuille › Comptes masqués.",
   },
   es: {
@@ -184,7 +184,7 @@ export const account: MobileTable = {
     wallet_n: "Cuenta {{n}}",
     choose_wallet: "Elegir cuenta",
     add_wallet: "Añadir una cuenta nueva",
-    add_account: "Añadir una billetera nueva",
+    add_account: "Añadir billetera",
     hide_wallet_body: "Solo se oculta de la lista de este teléfono. La cuenta, sus fondos y su cuenta inteligente siguen igual, y puedes recuperarla en Detalles de la billetera › Cuentas ocultas.",
   },
   de: {
@@ -210,7 +210,7 @@ export const account: MobileTable = {
     wallet_n: "Konto {{n}}",
     choose_wallet: "Konto wählen",
     add_wallet: "Neues Konto hinzufügen",
-    add_account: "Neue Wallet hinzufügen",
+    add_account: "Wallet hinzufügen",
     hide_wallet_body: "Es wird nur in der Liste dieses Handys ausgeblendet. Das Konto, sein Guthaben und sein Smart-Konto bleiben, wie sie sind, und du kannst es unter Wallet-Details › Ausgeblendete Konten zurückholen.",
   },
   'pt-BR': {
@@ -236,7 +236,7 @@ export const account: MobileTable = {
     wallet_n: "Conta {{n}}",
     choose_wallet: "Escolher conta",
     add_wallet: "Adicionar uma nova conta",
-    add_account: "Adicionar uma nova carteira",
+    add_account: "Adicionar carteira",
     hide_wallet_body: "Ela só fica oculta na lista deste celular. A conta, os fundos e a conta inteligente continuam como estão, e você pode trazê-la de volta em Detalhes da carteira › Contas ocultas.",
   },
   hi: {
@@ -262,7 +262,7 @@ export const account: MobileTable = {
     wallet_n: "अकाउंट {{n}}",
     choose_wallet: "अकाउंट चुनें",
     add_wallet: "नया अकाउंट जोड़ें",
-    add_account: "नया वॉलेट जोड़ें",
+    add_account: "वॉलेट जोड़ें",
     hide_wallet_body: "यह सिर्फ़ इस फ़ोन की सूची से छिपता है। अकाउंट, उसके फ़ंड और उसका स्मार्ट अकाउंट वैसे ही रहते हैं, और आप इसे वॉलेट विवरण › छिपे हुए अकाउंट से वापस ला सकते हैं।",
   },
   tr: {
@@ -288,7 +288,7 @@ export const account: MobileTable = {
     wallet_n: "Hesap {{n}}",
     choose_wallet: "Hesap seç",
     add_wallet: "Yeni hesap ekle",
-    add_account: "Yeni cüzdan ekle",
+    add_account: "Cüzdan ekle",
     hide_wallet_body: "Yalnızca bu telefonun listesinde gizlenir. Hesap, içindeki varlıklar ve akıllı hesabı olduğu gibi kalır; Cüzdan ayrıntıları › Gizlenen hesaplar bölümünden geri getirebilirsin.",
   },
   ru: {
@@ -314,7 +314,7 @@ export const account: MobileTable = {
     wallet_n: "Аккаунт {{n}}",
     choose_wallet: "Выбрать аккаунт",
     add_wallet: "Добавить новый аккаунт",
-    add_account: "Добавить новый кошелёк",
+    add_account: "Добавить кошелёк",
     hide_wallet_body: "Он только скрывается из списка на этом телефоне. Аккаунт, его средства и смарт-аккаунт остаются как есть, а вернуть его можно в Сведения о кошельке › Скрытые аккаунты.",
   },
   id: {
@@ -340,7 +340,7 @@ export const account: MobileTable = {
     wallet_n: "Akun {{n}}",
     choose_wallet: "Pilih akun",
     add_wallet: "Tambah akun baru",
-    add_account: "Tambah dompet baru",
+    add_account: "Tambah dompet",
     hide_wallet_body: "Hanya disembunyikan dari daftar di ponsel ini. Akun, dananya, dan akun pintarnya tetap seperti semula, dan kamu bisa mengembalikannya dari Detail dompet › Akun tersembunyi.",
   },
   vi: {
@@ -366,7 +366,7 @@ export const account: MobileTable = {
     wallet_n: "Tài khoản {{n}}",
     choose_wallet: "Chọn tài khoản",
     add_wallet: "Thêm tài khoản mới",
-    add_account: "Thêm ví mới",
+    add_account: "Thêm ví",
     hide_wallet_body: "Tài khoản chỉ bị ẩn khỏi danh sách trên điện thoại này. Tài khoản, tiền trong tài khoản và tài khoản thông minh của nó vẫn giữ nguyên, bạn có thể lấy lại ở Chi tiết ví › Tài khoản đã ẩn.",
   },
   th: {
@@ -392,7 +392,7 @@ export const account: MobileTable = {
     wallet_n: "บัญชี {{n}}",
     choose_wallet: "เลือกบัญชี",
     add_wallet: "เพิ่มบัญชีใหม่",
-    add_account: "เพิ่มวอลเล็ตใหม่",
+    add_account: "เพิ่มวอลเล็ต",
     hide_wallet_body: "แค่ซ่อนจากรายการในโทรศัพท์เครื่องนี้ บัญชี เงินในนั้น และบัญชีอัจฉริยะของมันยังอยู่เหมือนเดิม และนำกลับมาได้จาก รายละเอียดวอลเล็ต › บัญชีที่ซ่อน",
   },
 };
