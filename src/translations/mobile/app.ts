@@ -301,7 +301,7 @@ export const app: MobileTable = {
     activate_first: 'Akıllı hesabınızın önce etkinleştirilmesi gerekiyor; ağ ücreti akıllı hesaptaki bir stablecoin (USDT, USDC…) veya ETH ile ödenir. Akıllı hesap adresinize biraz gönderin (Ana sayfa → Al), sonra tekrar deneyin.',
     overview: 'Genel bakış',
     earn: 'Kazan',
-    trade: 'İşlem',
+    trade: 'Al-Sat',
     me: 'Ben',
     history: 'Geçmiş',
     transactions: 'Etkinlik',

@@ -55,7 +55,7 @@ export function WalletsSheet({visible, title, only, selected, stay, onChosen, on
         key: String(w.index),
         label: normal ? t('mobile.account.wallet_n', {n: walletNumber(v, vaults)}) : vaultLabel(v, (n) => t('mobile.app.vault_n', {n})),
         after: <QuorumMark of={quorums.get(w.index)} size={14} />,
-        icon: <WalletIcon icon={v.icon} size={32} />,
+        icon: <WalletIcon icon={v.icon} of={normal ? undefined : v.index} size={32} />,
         value: visible && getFlag(HIDE_BALANCES) ? '••••••' : total == null ? undefined : fmtValue(total),
       },
     ];

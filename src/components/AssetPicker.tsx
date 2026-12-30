@@ -65,6 +65,8 @@ export function PickerSheet({
   visible,
   title,
   items,
+  more,
+  tall,
   selected,
   onSelect,
   onClose,
@@ -73,6 +75,10 @@ export function PickerSheet({
   visible: boolean;
   title: string;
   items: PickerItem[];
+  /** A second section under them; its keys are told apart from the first's. */
+  more?: PickerItem[];
+  /** Up to the top, for a long list (see {Sheet}). */
+  tall?: boolean;
   selected?: string;
   onSelect: (key: string) => void;
   onClose: () => void;
@@ -80,17 +86,19 @@ export function PickerSheet({
   onClosed?: () => void;
 }) {
   const styles = useStyles(makeStyles);
+  const choose = (key: string) => {
+    onSelect(key);
+    onClose();
+  };
   return (
-    <Sheet visible={visible} title={title} onClose={onClose} onClosed={onClosed}>
+    <Sheet visible={visible} title={title} tall={tall} onClose={onClose} onClosed={onClosed}>
       <ScrollView showsVerticalScrollIndicator={false} style={styles.listWrap} bounces={false}>
-        <PickerList
-          items={items}
-          selected={selected}
-          onSelect={(key) => {
-            onSelect(key);
-            onClose();
-          }}
-        />
+        <PickerList items={items} selected={selected} onSelect={choose} />
+        {more?.length ? (
+          <View style={styles.second}>
+            <PickerList items={more} selected={selected} onSelect={choose} />
+          </View>
+        ) : null}
       </ScrollView>
     </Sheet>
   );
@@ -151,6 +159,7 @@ const makeStyles = (c: Colors) =>
   StyleSheet.create({
     // The sheet is a fixed height now, so the list takes whatever is left under the title.
     listWrap: {flex: 1},
+    second: {marginTop: 16},
     list: {backgroundColor: c.card, borderRadius: SHEET_CARD_RADIUS, paddingHorizontal: 16},
     row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
     rowFirst: {borderTopWidth: 0, paddingTop: 16},

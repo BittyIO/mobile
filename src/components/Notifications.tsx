@@ -99,7 +99,7 @@ export function Notifications({wallets, networks, all, reload, toFront}: {wallet
       .sort((a, b) => Number(b.toSign > 0) - Number(a.toSign > 0))
       .map((m) => ({
         key: `multisig:${m.entry.index}`,
-        icon: <WalletIcon icon={m.entry.icon} size={28} />,
+        icon: <WalletIcon icon={m.entry.icon} of={m.entry.index} size={28} />,
         title: vaultLabel(m.entry, (n) => t('mobile.app.vault_n', {n})),
         body: m.toSign ? t('mobile.widgets.multisig_you', {n: m.toSign}) : t('mobile.widgets.multisig_others', {n: m.waiting}),
         urgent: m.toSign > 0,

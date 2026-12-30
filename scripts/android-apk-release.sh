@@ -16,7 +16,7 @@
 #
 # Where it is published: the GitHub release `android-latest` on BittyIO/mobile, asset `bitty.apk`,
 # replaced on every publish so its URL never changes. bitty.io/download/android redirects there. A
-# copy also goes to the release `android-v<version>`, so older builds stay downloadable.
+# copy also goes to the release `v<version>`, so older builds stay downloadable.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -116,7 +116,7 @@ publish() { # tag title asset
   fi
 }
 echo "==> Publishing to $REPO"
-publish "android-v$VERSION" "Android $VERSION" "$STAGE/bitty-$VERSION.apk"
+publish "v$VERSION" "Android $VERSION" "$STAGE/bitty-$VERSION.apk"
 publish "android-latest" "Android (latest download)" "$STAGE/bitty.apk"
 rm -rf "$STAGE"
 

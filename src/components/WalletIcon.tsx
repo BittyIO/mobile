@@ -5,8 +5,9 @@ import {SheetCard} from '@/components/SheetCard';
 import {Sheet} from '@/components/Sheet';
 import {useVaults} from '@/core/vault-store';
 import {WALLET_ICONS, walletIcon, type WalletIconName} from '@/core/wallet-icons';
+import {useOnlyWatched} from '@/vault/watch-only';
 import {useT} from '@/i18n';
-import {useStyles, type Colors} from '@/theme';
+import {useColors, useStyles, type Colors} from '@/theme';
 
 /** lucide's, on the 24x24 grid; white is read on each colour, light and dark theme alike. */
 const LOOK: Record<WalletIconName, {tint: string; d: string}> = {
@@ -24,33 +25,51 @@ const LOOK: Record<WalletIconName, {tint: string; d: string}> = {
   emergency: {tint: '#4D7C0F', d: 'M22 12a10.06 10.06 1 0 0-20 0ZM12 12v8a2 2 0 0 0 4 0M12 2v1'},
 };
 
-/** The mark a wallet was given (vault-store `setIcon`), on a disc of its colour. */
-export function WalletIcon({icon, size}: {icon: string | undefined; size: number}) {
-  const {tint, d} = LOOK[walletIcon(icon)];
+/** lucide Eye: of a wallet this phone can only watch, in place of the first icon, which is every other's until one is chosen. */
+const WATCHED = {tint: '#475569', d: 'M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'};
+
+/** The mark a wallet was given (vault-store `setIcon`), on a disc of its colour. The entry `of`, where it can only be watched: the eye until it is given another, which then has a little eye at its corner. */
+export function WalletIcon({icon, size, of}: {icon: string | undefined; size: number; of?: number}) {
+  const {t} = useT();
+  const watched = useOnlyWatched(of);
+  const c = useColors();
+  const given = walletIcon(icon);
+  const eye = watched && given === WALLET_ICONS[0];
+  const {tint, d} = eye ? WATCHED : LOOK[given];
+  const badge = Math.round(size * 0.46);
   return (
-    <View style={{width: size, height: size, borderRadius: size / 2, backgroundColor: tint, alignItems: 'center', justifyContent: 'center'}}>
+    <View accessible={watched} accessibilityLabel={watched ? t('mobile.watch.label') : undefined} style={{width: size, height: size, borderRadius: size / 2, backgroundColor: tint, alignItems: 'center', justifyContent: 'center'}}>
       <Svg width={size * 0.54} height={size * 0.54} viewBox="0 0 24 24">
         <Path d={d} stroke="#fff" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round" fill="none" />
       </Svg>
+      {watched && !eye ? (
+        <View style={{position: 'absolute', right: -size * 0.1, bottom: -size * 0.1, width: badge, height: badge, borderRadius: badge / 2, backgroundColor: WATCHED.tint, borderWidth: size < 24 ? 0.5 : 1.5, borderColor: c.card, alignItems: 'center', justifyContent: 'center'}}>
+          <Svg width={badge * 0.66} height={badge * 0.66} viewBox="0 0 24 24">
+            <Path d={WATCHED.d} stroke="#fff" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+          </Svg>
+        </View>
+      ) : null}
     </View>
   );
 }
 
-/** Every icon with its name under it, the one of now ringed. */
-export function WalletIconGrid({value, onPick}: {value: WalletIconName; onPick: (icon: WalletIconName) => void}) {
+/** Every icon with its name under it, the one of now ringed; for the entry `of`, whose first is the eye where it can only be watched. */
+export function WalletIconGrid({value, of, onPick}: {value: WalletIconName; of?: number; onPick: (icon: WalletIconName) => void}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
+  const watched = useOnlyWatched(of);
   return (
     <View style={styles.grid}>
       {WALLET_ICONS.map((x) => {
         const on = x === value;
+        const first = x === WALLET_ICONS[0];
         return (
           <Pressable key={x} onPress={() => onPick(x)} style={({pressed}) => [styles.cell, pressed && styles.pressed]} accessibilityRole="button" accessibilityState={{selected: on}}>
             <View style={[styles.ring, on && styles.ringOn]}>
-              <WalletIcon icon={x} size={48} />
+              <WalletIcon icon={x} of={first ? of : undefined} size={48} />
             </View>
             <Text style={[styles.label, on && styles.labelOn]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
-              {t(`mobile.walleticon.${x}`)}
+              {t(first && watched ? 'mobile.watch.label' : `mobile.walleticon.${x}`)}
             </Text>
           </Pressable>
         );
@@ -60,12 +79,12 @@ export function WalletIconGrid({value, onPick}: {value: WalletIconName; onPick: 
 }
 
 /** On an account's list of wallets: a wallet's icon, tapped to change it ({WalletIconSheet}). */
-export function WalletIconButton({icon, name, onPress}: {icon: string | undefined; name: string; onPress: () => void}) {
+export function WalletIconButton({icon, of, name, onPress}: {icon: string | undefined; of?: number; name: string; onPress: () => void}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   return (
     <Pressable onPress={onPress} hitSlop={8} style={({pressed}) => pressed && styles.pressed} accessibilityRole="button" accessibilityLabel={`${t('mobile.walleticon.title')}: ${name}`}>
-      <WalletIcon icon={icon} size={40} />
+      <WalletIcon icon={icon} of={of} size={40} />
     </Pressable>
   );
 }
@@ -79,6 +98,7 @@ export function WalletIconSheet({index, visible, onClose}: {index: number | null
       <SheetCard>
       <WalletIconGrid
         value={walletIcon(icon)}
+        of={index ?? undefined}
         onPick={(x) => {
           if (index != null) useVaults.getState().setIcon(index, x);
           onClose();

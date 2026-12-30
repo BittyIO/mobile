@@ -131,6 +131,25 @@ export function swapFromActions(
   }
 }
 
+const PAYMENTS = new Set(['send', 'batchSend', 'sendToWhitelistedRecipient', 'sendAndAddWhitelistedRecipient', 'batchSendAndAddWhitelistedRecipient']);
+
+/** Whether a transaction paid someone, by the vault's own send calls. */
+export const isPayment = (actions: VaultAction[] | undefined): boolean => (actions ?? []).some((a) => PAYMENTS.has(a.name));
+
+/**
+ * The legs of a payment that are the payment. One paid out of Earn takes the money out first, so
+ * the feed also has it arriving from the protocol and the position's own token leaving: in and out
+ * together, which read as a trade. What was sent is the asset the call names, going out.
+ */
+export function paymentLegs(actions: VaultAction[] | undefined, legs: TransferRow[]): TransferRow[] {
+  const pays = (actions ?? []).filter((a) => PAYMENTS.has(a.name));
+  // A batch's lists come flattened, one string per asset, empty where nothing was withdrawn.
+  if (!pays.some((a) => list(a.args.withdrawProtocols).some((p) => p !== ''))) return legs;
+  const paid = new Set(pays.flatMap((a) => [...list(a.args.asset), ...list(a.args.assets)]).map((x) => x.toLowerCase()));
+  const sent = legs.filter((l) => l.direction === 'out' && paid.has((l.assetAddress ?? '').toLowerCase()));
+  return sent.length ? sent : legs;
+}
+
 /** The history tabs an action can belong to; mirrors TransactionsScreen's Category. */
 export type ActionCategory = 'trade' | 'stake' | 'send' | 'settings' | 'gas';
 

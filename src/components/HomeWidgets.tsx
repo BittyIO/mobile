@@ -52,7 +52,7 @@ export function WalletCards({
         return (
           <Pressable key={w.index} onPress={() => onPress(w)} style={({pressed}) => [styles.wallet, i > 0 && styles.line, pressed && styles.pressed]} accessibilityRole="button">
             <View style={styles.who}>
-              <WalletIcon icon={w.icon} size={30} />
+              <WalletIcon icon={w.icon} of={w.entry?.index} size={30} />
               <Text style={styles.name} numberOfLines={1}>
                 {w.name}
               </Text>
@@ -84,7 +84,7 @@ export function ChooseWallets({group, wallets, visible, onClose}: {group: string
   const {t} = useT();
   const set = useWidgetWallets((s) => s.set);
   const shown = shownWallets(wallets, useWidgetWallets((s) => s.of[group]));
-  const item = (w: WalletSum) => ({key: w.address, name: w.name, sub: shortAddress(getAddress(w.address)), icon: <WalletIcon icon={w.icon} size={36} />});
+  const item = (w: WalletSum) => ({key: w.address, name: w.name, sub: shortAddress(getAddress(w.address)), icon: <WalletIcon icon={w.icon} of={w.entry?.index} size={36} />});
   return (
     <FormSheet visible={visible} bare onClose={onClose}>
       <ChooseList

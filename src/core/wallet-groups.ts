@@ -72,6 +72,9 @@ export function importedElsewhere(into: string, vaults: VaultRef[]): {own: strin
   return [...out.values()];
 }
 
+/** Those of them inside another wallet, which can be taken out to be one of their own ({moveOut}). One that is already is in Choose wallet. */
+export const importedInside = (vaults: VaultRef[]) => importedElsewhere('', vaults).filter((x) => !x.alone);
+
 /** Moves one of those, `own`, to the account `into`, with what had been added to it. Nothing on chain changes, nor who signs for it. */
 export const moveToAccount = (own: string, into: string): void => put(own, into, useVaults.getState().vaults);
 

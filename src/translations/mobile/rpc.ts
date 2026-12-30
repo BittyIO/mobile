@@ -37,7 +37,7 @@ export const rpc: MobileTable = {
     remove: '移除',
     reset: '恢复默认',
     reset_confirm: '重新开启所有内置节点，并移除你为此网络添加的节点？',
-    local_only: '仅保存在本机，不会发送到 Bitty 服务器。Bitty 中继为智能账户发送的交易不使用这些节点。',
+    local_only: '仅保存在本机，不会发送到 Bitty 服务器。Bitty 中继为智能账户发送的操作不使用这些节点。',
     wrong_network: '该节点属于其他网络',
   },
   'zh-TW': {
@@ -56,7 +56,7 @@ export const rpc: MobileTable = {
     remove: '移除',
     reset: '恢復預設',
     reset_confirm: '重新開啟所有內建節點，並移除你為此網路新增的節點？',
-    local_only: '僅儲存在本機，不會傳送到 Bitty 伺服器。Bitty 中繼為智慧帳戶送出的交易不使用這些節點。',
+    local_only: '僅儲存在本機，不會傳送到 Bitty 伺服器。Bitty 中繼為智慧帳戶送出的操作不使用這些節點。',
     wrong_network: '此節點屬於其他網路',
   },
   ja: {
@@ -75,7 +75,7 @@ export const rpc: MobileTable = {
     remove: '削除',
     reset: 'デフォルトに戻す',
     reset_confirm: 'このネットワークの組み込みノードをすべてオンに戻し、自分のノードを削除しますか？',
-    local_only: 'この端末にのみ保存され、Bitty サーバーには送信されません。Bitty リレーがスマートアカウントのために送信する取引はこれらのノードを使いません。',
+    local_only: 'この端末にのみ保存され、Bitty サーバーには送信されません。Bitty リレーがスマートアカウントのために送信するトランザクションはこれらのノードを使いません。',
     wrong_network: 'このノードは別のネットワーク用です',
   },
   ko: {
@@ -94,7 +94,7 @@ export const rpc: MobileTable = {
     remove: '삭제',
     reset: '기본값으로 재설정',
     reset_confirm: '이 네트워크의 기본 노드를 모두 다시 켜고 내 노드를 삭제할까요?',
-    local_only: '이 휴대폰에만 저장되며 Bitty 서버로 전송되지 않습니다. Bitty 릴레이어가 스마트 계정을 위해 보내는 거래는 이 노드를 사용하지 않습니다.',
+    local_only: '이 휴대폰에만 저장되며 Bitty 서버로 전송되지 않습니다. Bitty 릴레이어가 스마트 계정을 위해 보내는 트랜잭션은 이 노드를 사용하지 않습니다.',
     wrong_network: '다른 네트워크의 노드입니다',
   },
   fr: {
@@ -265,7 +265,7 @@ export const rpc: MobileTable = {
     remove: 'Xóa',
     reset: 'Đặt lại mặc định',
     reset_confirm: 'Bật lại tất cả nút có sẵn và xóa các nút của bạn cho mạng này?',
-    local_only: 'Chỉ lưu trên điện thoại này, không bao giờ gửi lên máy chủ Bitty. Giao dịch mà relayer của Bitty gửi cho tài khoản thông minh không dùng các nút này.',
+    local_only: 'Chỉ lưu trên điện thoại này, không bao giờ gửi lên máy chủ Bitty. Các thao tác mà relayer của Bitty gửi cho tài khoản thông minh không dùng các nút này.',
     wrong_network: 'Nút này thuộc mạng khác',
   },
   th: {

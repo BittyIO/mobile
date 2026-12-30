@@ -379,6 +379,8 @@ export type RootStackParamList = {
   NewWallet: {group?: string; index?: number};
   /** The last step of adding a wallet: the name and picture of the one just made, `id`. `back`: then to the page before, not Home. */
   NameWallet: {id: string; back?: boolean};
+  /** The plus › From imported accounts: one the phone has already, for the wallet `into`, else to be a wallet of its own. */
+  ImportedAccounts: {into?: string} | undefined;
   /** An address to watch. `into`, here and below: the account it is added to, when it is not one of its own. */
   WatchWallet: {into?: string} | undefined;
   /** Import a private key, and every one imported before. */
@@ -846,6 +848,7 @@ function Root() {
         <Stack.Screen name="WalletDetail" getComponent={() => require('@/screens/WalletDetailScreen').WalletDetailScreen} options={{title: t('mobile.walletdetail.title')}} />
         <Stack.Screen name="HiddenWallets" getComponent={() => require('@/screens/HiddenWalletsScreen').HiddenWalletsScreen} options={{title: t('mobile.vaults.hidden_wallets')}} />
         <Stack.Screen name="NameWallet" getComponent={() => require('@/screens/NameWalletScreen').NameWalletScreen} options={{title: t('mobile.phrases.name_title')}} />
+        <Stack.Screen name="ImportedAccounts" getComponent={() => require('@/screens/ImportedAccountsScreen').ImportedAccountsScreen} options={{title: t('mobile.walleticon.from_imported')}} />
         <Stack.Screen name="WatchWallet" getComponent={() => require('@/screens/WatchWalletScreen').WatchWalletScreen} options={{title: t('mobile.watch.title')}} />
         <Stack.Screen name="AddSafeVault" getComponent={() => require('@/screens/AddSafeVaultScreen').AddSafeVaultScreen} options={({route}) => ({title: t(route.params?.existing ? 'mobile.safemode.import' : 'mobile.safe.add_safe_title')})} />
         <Stack.Screen name="RemovedVaults" getComponent={() => require('@/screens/RemovedVaultsScreen').RemovedVaultsScreen} options={{title: t('mobile.vaults.hidden_wallets')}} />

@@ -121,8 +121,7 @@ export function QuickActions({group, wallets, hidden, reload, toFront}: {group: 
           return {
             key: String(w.index),
             label: w.name,
-            sub: off ? t('mobile.watch.label') : undefined,
-            icon: <WalletIcon icon={w.icon} size={32} />,
+            icon: <WalletIcon icon={w.icon} of={w.entry?.index} size={32} />,
             value: hidden ? '••••••' : w.total == null ? undefined : fmtValue(w.total),
             disabled: off,
           };
