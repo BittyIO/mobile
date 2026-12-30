@@ -240,7 +240,7 @@ const Accounts = memo(function Accounts() {
 
   return (
     <View style={[styles.all, {paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8}]} accessibilityViewIsModal>
-      <View style={styles.head}>
+      <View style={[styles.head, styles.under]}>
         <Text style={styles.title} numberOfLines={1}>
           {t('mobile.phrases.choose')}
         </Text>
@@ -255,7 +255,7 @@ const Accounts = memo(function Accounts() {
           </Svg>
         </Pressable>
       </View>
-      <ScrollView style={styles.all} showsVerticalScrollIndicator={false}>
+      <ScrollView style={styles.all} contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
         {/* Not from the ⋯: held or not, that is the way to the details. */}
         <DragList ids={accounts} render={row} onOrder={keepOrder} look={{radius: 16, inset: 8, rest: c.card, up: c.elevated, end: 52}} />
       </ScrollView>
@@ -280,7 +280,10 @@ const makeStyles = (c: Colors) =>
     row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 68, paddingVertical: 12, paddingHorizontal: 16},
     // In from the drawer's sides, for the tint's round corners; what is in it stays in line with the title.
     wallet: {paddingHorizontal: 8, borderRadius: 16},
-    divider: {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
+    // The list between two lines, the title over it and Settings under it: plainer to see than the app's own thin ones.
+    under: {borderBottomWidth: 1, borderBottomColor: `${c.subtext}73`},
+    divider: {borderTopWidth: 1, borderTopColor: `${c.subtext}73`},
+    list: {paddingVertical: 8},
     text: {flex: 1, gap: 4},
     name: {color: c.text, fontSize: 16, fontWeight: '600'},
     plus: {width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bg},
