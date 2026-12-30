@@ -1,6 +1,7 @@
-import React, {useEffect, useState} from 'react';
-import {Animated, BackHandler, Dimensions, Easing, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import React, {memo, useEffect, useState} from 'react';
+import {BackHandler, Dimensions, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {GestureHandlerRootView} from 'react-native-gesture-handler';
+import Animated, {Easing, makeMutable, runOnJS, useAnimatedStyle, withTiming} from 'react-native-reanimated';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Path} from 'react-native-svg';
 import {create} from 'zustand';
@@ -23,18 +24,61 @@ import {listPhrases, usePhrasesVersion} from '@/wallet/keyring';
 import {useT} from '@/i18n';
 import {useColors, useIsDark, useStyles, type Colors} from '@/theme';
 
-/** Whether the drawer is out, or being pulled out or not by a finger (`dragging`). */
-const useDrawer = create<{open: boolean; dragging: boolean}>(() => ({open: false, dragging: false}));
+/** Whether the drawer is out, or on its way there. `ready`: its list is there, off the screen, from soon after Home is. */
+const useDrawer = create<{open: boolean; ready: boolean}>(() => ({open: false, ready: false}));
 const keepOrder = (ids: string[]) => useWalletOrder.getState().set(ids);
-/** How far out it is, 0 to 1: moved by the finger, else on its way to where `open` says. */
-const shown = new Animated.Value(0);
+/** How far out it is, 0 to 1. Only ever moved on the screen's own thread, by the finger or {slide}. */
+const shown = makeMutable(0);
 const drawerWidth = () => Math.min(330, Dimensions.get('window').width * 0.84);
-const settle = (open: boolean) => useDrawer.setState({open, dragging: false});
+/** Home is drawn first; then the drawer's list, before it is asked for. */
+const READY_MS = 800;
+const getReady = () => {
+  if (!useDrawer.getState().ready) useDrawer.setState({ready: true});
+};
+
+/** What waits for the drawer to be back in: drawing another page meanwhile would hold up both. */
+let next: (() => void) | null = null;
+const arrived = (open: boolean) => {
+  // Turned back on its way: the slide that took over says when.
+  if (open !== useDrawer.getState().open) return;
+  const go = next;
+  next = null;
+  go?.();
+  if (open) tidy();
+};
+const headed = (open: boolean) => useDrawer.setState(open ? {open, ready: true} : {open});
+
+function slide(open: boolean) {
+  'worklet';
+  shown.value = withTiming(open ? 1 : 0, {duration: open ? 240 : 200, easing: Easing.out(Easing.cubic)}, () => runOnJS(arrived)(open));
+}
+const settle = (open: boolean) => {
+  headed(open);
+  slide(open);
+};
+const letGo = (open: boolean) => {
+  'worklet';
+  slide(open);
+  runOnJS(headed)(open);
+};
 
 export const openAccounts = () => settle(true);
 const close = () => settle(false);
+const closeThen = (go: () => void) => {
+  next = go;
+  close();
+};
 
-const drawTo = (at: number) => shown.setValue(Math.max(0, Math.min(1, at)));
+/** What was kept for accounts no longer on the phone goes; one moved into another keeps its own, to go back to. */
+function tidy() {
+  const all = useVaults.getState().vaults;
+  const ids = [...listPhrases().map((p) => p.id), ...all.flatMap((v) => [groupOf(v, all), ownGroupOf(v, all)])];
+  keepPicturesOf(ids);
+  keepNamesOf(ids);
+  keepWidgetsOf(ids);
+  keepListsOf(ids);
+  keepOrderOf(ids);
+}
 
 /** When Android last took a swipe that began at Home's left edge for its Back. */
 let takenAt = 0;
@@ -57,20 +101,20 @@ export function drawerOnBack(): () => void {
 
 /** The swipe from the left edge of Home: the drawer comes out with the finger. */
 export const drawerOut: SideDrag = {
-  start: () => useDrawer.setState({dragging: true}),
-  move: (dx) => drawTo(dx / drawerWidth()),
-  end: (dx, vx) => settle(vx > 300 || (vx > -300 && dx > drawerWidth() / 3)),
+  at: shown,
+  width: drawerWidth,
+  start: getReady,
+  end: letGo,
   taken: () => {
     takenAt = Date.now();
     settle(false);
   },
 };
 /** And the swipe to the left that puts it back, from anywhere on the screen. */
-const drawerBack: SideDrag = {
-  start: () => useDrawer.setState({dragging: true}),
-  move: (dx) => drawTo(1 + dx / drawerWidth()),
-  end: (dx, vx) => settle(!(vx < -300 || -dx > drawerWidth() / 3)),
-};
+const drawerBack: SideDrag = {at: shown, width: drawerWidth, end: letGo};
+
+/** Off the screen, not there for a screen reader either. */
+const hidden = (off: boolean) => ({accessibilityElementsHidden: off, importantForAccessibility: off ? ('no-hide-descendants' as const) : ('auto' as const)});
 
 /**
  * The app with the drawer beside it, off the screen to the left: as it comes in, everything here (`children`, bars
@@ -80,18 +124,17 @@ const drawerBack: SideDrag = {
 export function DrawerFrame({children}: {children: React.ReactNode}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
-  const {open, dragging} = useDrawer();
-  // There through its own exit, so it is seen to go back where it came from.
-  const [mounted, setMounted] = useState(open);
+  const {open, ready} = useDrawer();
   useEffect(() => {
-    if (open || dragging) setMounted(true);
-    if (dragging) return;
-    const run = Animated.timing(shown, {toValue: open ? 1 : 0, duration: open ? 240 : 200, easing: Easing.out(Easing.cubic), useNativeDriver: true});
-    run.start(({finished}) => finished && !open && setMounted(false));
-    return () => run.stop();
-  }, [open, dragging]);
-  // The app locked, or the wallet deleted: not open when it is back.
-  useEffect(() => close, []);
+    const soon = setTimeout(getReady, READY_MS);
+    return () => {
+      clearTimeout(soon);
+      // The app locked, or the wallet deleted: not open when it is back.
+      next = null;
+      shown.value = 0;
+      useDrawer.setState({open: false, ready: false});
+    };
+  }, []);
   useEffect(() => {
     if (!open) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -102,22 +145,23 @@ export function DrawerFrame({children}: {children: React.ReactNode}) {
   }, [open]);
 
   const width = drawerWidth();
+  const page = useAnimatedStyle(() => ({transform: [{translateX: shown.value * width}]}), [width]);
+  const over = useAnimatedStyle(() => ({opacity: shown.value}));
+  const beside = useAnimatedStyle(() => ({transform: [{translateX: (shown.value - 1) * width}]}), [width]);
   return (
     <GestureHandlerRootView style={styles.all}>
-      <SideSwipe way="back" drag={drawerBack} enabled={mounted}>
+      <SideSwipe way="back" drag={drawerBack} enabled={open}>
         <View style={styles.frame}>
-          <Animated.View style={[styles.all, {transform: [{translateX: shown.interpolate({inputRange: [0, 1], outputRange: [0, width]})}]}]}>
+          <Animated.View style={[styles.all, page]}>
             <View style={styles.all} accessibilityElementsHidden={open} importantForAccessibility={open ? 'no-hide-descendants' : 'auto'}>
               {children}
             </View>
-            {mounted ? (
-              <Animated.View style={[StyleSheet.absoluteFill, styles.rest, {opacity: shown}]}>
-                <Pressable style={styles.all} onPress={close} accessibilityRole="button" accessibilityLabel={t('common.cancel')} />
-              </Animated.View>
-            ) : null}
+            <Animated.View style={[StyleSheet.absoluteFill, styles.rest, over]} pointerEvents={open ? 'auto' : 'none'} {...hidden(!open)}>
+              <Pressable style={styles.all} onPress={close} accessibilityRole="button" accessibilityLabel={t('common.cancel')} />
+            </Animated.View>
           </Animated.View>
-          {mounted ? (
-            <Animated.View style={[styles.drawer, {width, transform: [{translateX: shown.interpolate({inputRange: [0, 1], outputRange: [-width, 0]})}]}]}>
+          {ready ? (
+            <Animated.View style={[styles.drawer, {width}, beside]} pointerEvents={open ? 'auto' : 'none'} {...hidden(!open)}>
               <Accounts />
             </Animated.View>
           ) : null}
@@ -133,7 +177,7 @@ export function DrawerFrame({children}: {children: React.ReactNode}) {
  * details, the one place its name and picture are changed (AccountDetailScreen). Held, a row is moved to another place. A new one is the plus beside the
  * title (AddAccountSheet). Last, always in sight, Settings, the whole app's.
  */
-function Accounts() {
+const Accounts = memo(function Accounts() {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
@@ -142,25 +186,13 @@ function Accounts() {
   const front = useGroup();
   const nameOf = useGroupName();
   usePhrasesVersion();
-  // What was kept for accounts no longer on the phone goes; one moved into another keeps its own, to go back to.
-  useEffect(() => {
-    const all = useVaults.getState().vaults;
-    const ids = [...listPhrases().map((p) => p.id), ...all.flatMap((v) => [groupOf(v, all), ownGroupOf(v, all)])];
-    keepPicturesOf(ids);
-    keepNamesOf(ids);
-    keepWidgetsOf(ids);
-    keepListsOf(ids);
-    keepOrderOf(ids);
-  }, []);
 
   const details = (id: string) => {
-    close();
-    if (navigationRef.isReady()) navigationRef.navigate('AccountDetail', {id});
+    closeThen(() => navigationRef.isReady() && navigationRef.navigate('AccountDetail', {id}));
   };
 
   const settings = () => {
-    close();
-    if (navigationRef.isReady()) navigationRef.navigate('Settings');
+    closeThen(() => navigationRef.isReady() && navigationRef.navigate('Settings'));
   };
   // The sheet comes up over the drawer, which goes once something is chosen on it.
   const [adding, setAdding] = useState(false);
@@ -180,8 +212,7 @@ function Accounts() {
         onPress={() => {
           // One with every wallet hidden has nothing to put in front.
           if (!count) return details(id);
-          pickGroup(id);
-          close();
+          closeThen(() => pickGroup(id));
         }}
         accessibilityRole="button"
         accessibilityLabel={`${name}, ${t('mobile.phrases.wallets_count', {count})}`}
@@ -235,7 +266,7 @@ function Accounts() {
       <AddAccountSheet visible={adding} onClose={() => setAdding(false)} onLeave={close} />
     </View>
   );
-}
+});
 
 const makeStyles = (c: Colors) =>
   StyleSheet.create({
