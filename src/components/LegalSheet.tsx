@@ -6,7 +6,7 @@ import {TERMS, TERMS_UPDATED, type TermsSection} from '@/core/terms';
 import {PRIVACY, PRIVACY_UPDATED} from '@/core/privacy';
 import {SHEET_TOP} from '@/components/Sheet';
 import {useT} from '@/i18n';
-import {useStyles, type Colors} from '@/theme';
+import {InSheet, useSheetStyles, type Colors} from '@/theme';
 
 /** `**bold**` runs as nested Text; the documents use no other markup. */
 function Rich({text, style, bold}: {text: string; style: object; bold: object}) {
@@ -43,7 +43,7 @@ const DOCS: Record<'terms' | 'privacy', {title: string; updated: string; section
  */
 export function LegalSheet({doc, onClose}: {doc: 'terms' | 'privacy' | null; onClose: () => void}) {
   const {t} = useT();
-  const styles = useStyles(makeStyles);
+  const styles = useSheetStyles(makeStyles);
   const {height} = useWindowDimensions();
   const insets = useSafeAreaInsets();
   // The last one shown stays put while the sheet slides away.
@@ -64,6 +64,7 @@ export function LegalSheet({doc, onClose}: {doc: 'terms' | 'privacy' | null; onC
             </Pressable>
           </View>
           <ScrollView style={styles.scroll} showsVerticalScrollIndicator contentContainerStyle={styles.body}>
+            <InSheet.Provider value>
             <SheetCard style={styles.text}>
             <Text style={styles.updated}>
               {t('mobile.settings.terms_updated', {
@@ -90,6 +91,7 @@ export function LegalSheet({doc, onClose}: {doc: 'terms' | 'privacy' | null; onC
               </View>
             ))}
             </SheetCard>
+            </InSheet.Provider>
           </ScrollView>
         </View>
       </View>

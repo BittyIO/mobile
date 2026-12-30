@@ -19,7 +19,7 @@ import {useAllNetworks} from '@/core/network-view';
 import type {VaultRef} from '@/core/vault-store';
 import {useGivenAway, useWatchOnly} from '@/vault/watch-only';
 import {useT} from '@/i18n';
-import {MONO, useColors, useStyles, type Colors} from '@/theme';
+import {MONO, useColors, useSheetStyles, useStyles, type Colors} from '@/theme';
 
 /**
  * Whose address: a smart wallet's by its `entry`, which says where it is; else a plain `address`, the same on
@@ -80,6 +80,7 @@ export function ReceiveHost() {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
+  const sheetStyles = useSheetStyles(makeStyles);
   const {open, of} = useShown();
   const front = useNetwork((s) => s.network);
   const places = usePlaces(of);
@@ -124,15 +125,15 @@ export function ReceiveHost() {
       overlay={
         <NetworkPicker visible={choosing} networks={places.map((p) => p.network)} network={at.network} onSelect={setPicked} onClose={() => setChoosing(false)} />
       }>
-      <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={styles.body}>
+      <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={sheetStyles.body}>
         <NetworkBar network={at.network} onPress={several ? () => setChoosing(true) : undefined} />
         {/* White in both themes, for the camera reading it. */}
-        <View style={styles.code}>
+        <View style={sheetStyles.code}>
           <View>
             {/* Level H: read even with its middle under the network's mark. */}
             <QRCode value={address} size={CODE} ecl="H" backgroundColor="white" />
-            <View style={styles.markAt} pointerEvents="none">
-              <View style={styles.mark}>
+            <View style={sheetStyles.markAt} pointerEvents="none">
+              <View style={sheetStyles.mark}>
                 <NetworkIcon network={at.network} size={36} />
               </View>
             </View>
@@ -140,13 +141,13 @@ export function ReceiveHost() {
           {/* In two halves, each as wide as the code: the letters are sized to it, whatever the phone's text size. */}
           <View accessible accessibilityLabel={address}>
             {[address.slice(0, half), address.slice(half)].map((part) => (
-              <Text key={part} style={[styles.addr, {fontSize: CODE / (half * MONO_WIDTH)}]} numberOfLines={1} allowFontScaling={false}>
+              <Text key={part} style={[sheetStyles.addr, {fontSize: CODE / (half * MONO_WIDTH)}]} numberOfLines={1} allowFontScaling={false}>
                 {part}
               </Text>
             ))}
           </View>
         </View>
-        <View style={styles.warning}>
+        <View style={sheetStyles.warning}>
           <Svg width={20} height={20} viewBox="0 0 24 24">
             <Path
               d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01"
@@ -157,17 +158,17 @@ export function ReceiveHost() {
               fill="none"
             />
           </Svg>
-          <Text style={styles.warningText}>{t('mobile.home.only_send', {network})}</Text>
+          <Text style={sheetStyles.warningText}>{t('mobile.home.only_send', {network})}</Text>
         </View>
-        <View style={styles.actions}>
+        <View style={sheetStyles.actions}>
           {/* Green while "Copied" shows, so it reads as done at a glance, not only by its word. */}
-          <Pressable style={[styles.btn, copied && styles.btnCopied]} onPress={copy} accessibilityRole="button">
+          <Pressable style={[sheetStyles.btn, copied && sheetStyles.btnCopied]} onPress={copy} accessibilityRole="button">
             <ButtonIcon d={copied ? CHECK : COPY} color={copied ? c.onAccent : c.text} />
-            <Text style={[styles.btnText, copied && styles.btnTextCopied]}>{copied ? t('common.copied') : t('common.copy')}</Text>
+            <Text style={[sheetStyles.btnText, copied && sheetStyles.btnTextCopied]}>{copied ? t('common.copied') : t('common.copy')}</Text>
           </Pressable>
-          <Pressable style={styles.btn} onPress={share} accessibilityRole="button">
+          <Pressable style={sheetStyles.btn} onPress={share} accessibilityRole="button">
             <ButtonIcon d={SHARE} color={c.text} />
-            <Text style={styles.btnText}>{t('mobile.home.share_address')}</Text>
+            <Text style={sheetStyles.btnText}>{t('mobile.home.share_address')}</Text>
           </Pressable>
         </View>
       </ScrollView>

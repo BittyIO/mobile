@@ -1,10 +1,10 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Animated, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
 import {initialWindowMetrics, useSafeAreaInsets} from 'react-native-safe-area-context';
-import {InSheet, SHEET_RADIUS} from '@/components/SheetCard';
+import {SHEET_RADIUS, sheetTop} from '@/components/SheetCard';
 import {useSheetAnim} from '@/components/useSheetAnim';
 import {useT} from '@/i18n';
-import {useStyles, type Colors} from '@/theme';
+import {InSheet, useSheetStyles, type Colors} from '@/theme';
 
 /**
  * How much of the screen a sheet covers. One number for every sheet in the app, so they all come up
@@ -72,7 +72,7 @@ export function Sheet({
   bare?: boolean;
 }) {
   const {t} = useT();
-  const styles = useStyles(makeStyles);
+  const styles = useSheetStyles(makeStyles);
   const {height: screenHeight} = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const {mounted, sheetStyle, backdropStyle, panHandlers, requestClose} = useSheetAnim(visible, onClose);
@@ -152,7 +152,7 @@ export function Sheet({
 
   // 72 leaves a strip of backdrop above the card, so it never reads as a full-screen page.
   // A height of its own is of what is in it, reckoned before what is under the title was in a card.
-  const above = tall ? (insets.top || initialWindowMetrics?.insets.top || 44) + 8 : 72;
+  const above = tall ? sheetTop(insets.top || initialWindowMetrics?.insets.top || 44) : 72;
   const wanted = tall ? screenHeight : height != null ? height + SHEET_TOP + 20 : Math.round(screenHeight * SHEET_HEIGHT_RATIO);
   const sheetHeight = Math.min(wanted, screenHeight - keyboard - above);
   return (

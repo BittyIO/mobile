@@ -1,11 +1,11 @@
 import React from 'react';
 import {Animated, Keyboard, Modal, Pressable, StyleSheet, Text, View} from 'react-native';
 import {initialWindowMetrics, useSafeAreaInsets} from 'react-native-safe-area-context';
-import {InSheet, SHEET_RADIUS} from '@/components/SheetCard';
+import {SHEET_RADIUS, sheetTop} from '@/components/SheetCard';
 import {SHEET_TOP} from '@/components/Sheet';
 import {useSheetAnim} from '@/components/useSheetAnim';
 import {useT} from '@/i18n';
-import {useStyles, type Colors} from '@/theme';
+import {InSheet, useSheetStyles, type Colors} from '@/theme';
 
 /**
  * The tall sheet a FORM lives in: the trade order sheet, and the Earn deposit/withdraw sheet.
@@ -66,14 +66,14 @@ export function FormSheet({
   ownModal?: boolean;
 }) {
   const {t} = useT();
-  const styles = useStyles(makeStyles);
+  const styles = useSheetStyles(makeStyles);
   const insets = useSafeAreaInsets();
   /**
-   * Where the card's top edge sits: the status bar plus 8.
+   * Where the card's top edge sits: {sheetTop} of the status bar.
    *
    * `useSafeAreaInsets` reads a CONTEXT, and a transparent modal route is presented by
    * react-native-screens in its own view controller — the provider the hook reads from belongs to
-   * the tree underneath, so in that case it can answer 0, and the card starts 8 points from the
+   * the tree underneath, so in that case it can answer 0, and the card starts at the
    * top of the screen, under the clock. `initialWindowMetrics` is measured once at launch and is
    * not a context, so it survives the presentation; the literal is a last resort.
    */
@@ -91,7 +91,7 @@ export function FormSheet({
       </Animated.View>
       {/* The drag is on the CARD and is claimed on movement only, so fields keep their taps and a
           ScrollView inside keeps its own gesture. See {useSheetAnim}. */}
-      <Animated.View style={[styles.card, {marginTop: top + 8}, sheet.sheetStyle]} {...(closable ? sheet.panHandlers : {})}>
+      <Animated.View style={[styles.card, {marginTop: sheetTop(top)}, sheet.sheetStyle]} {...(closable ? sheet.panHandlers : {})}>
         {/* The way out, and nothing else. What the sheet is FOR is said by the control that opened
             it and by the button that commits it; a title between them is a third telling. */}
         {title ? (

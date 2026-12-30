@@ -1,18 +1,20 @@
 import React, {useCallback, useState} from 'react';
-import {Alert, StyleSheet, Text, View} from 'react-native';
+import {Alert, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {SheetCard} from '@/components/SheetCard';
 import {Sheet} from '@/components/Sheet';
 import {ConfirmButton} from '@/components/Button';
 import {showToast} from '@/components/Toast';
 import {useT} from '@/i18n';
 import {TYPICAL_RELAY_GAS} from '@/vault/fee-quote';
-import {useStyles, type Colors} from '@/theme';
+import {useSheetStyles, type Colors} from '@/theme';
 
 export type ConfirmRequest = {
   /** What is about to happen, in the user's words: "Cancel limit order". */
   title: string;
   /** One line of detail underneath — the order, the address, the amount. */
   message?: string;
+  /** Several things in one go, a row each, in place of a message: what it is, and what changes. */
+  rows?: {key: string; icon?: React.ReactNode; label: string; value: string}[];
   /** Gas this operation is expected to burn; drives the fee line. */
   gas?: bigint;
   /** Tints the button red for something destructive. */
@@ -36,7 +38,7 @@ export type ConfirmRequest = {
  */
 export function useConfirmAction(): {ask: (r: ConfirmRequest) => void; sheet: React.ReactNode} {
   const [req, setReq] = useState<ConfirmRequest | null>(null);
-  const styles = useStyles(makeStyles);
+  const sheetStyles = useSheetStyles(makeStyles);
 
   const ask = useCallback((r: ConfirmRequest) => setReq(r), []);
   const close = useCallback(() => setReq(null), []);
@@ -79,14 +81,29 @@ export function useConfirmAction(): {ask: (r: ConfirmRequest) => void; sheet: Re
       {/* Title, what is being confirmed, then the button — the order the trade sheet uses. The
           button was pushed to the floor by a flexing spacer, which put the whole height of the
           sheet between the sentence and the control that acts on it. The space below it is left
-          empty instead. */}
-      <View style={styles.body}>
-        {req?.message ? (
-          <SheetCard>
-            <Text style={styles.message}>{req.message}</Text>
-          </SheetCard>
+          empty instead. What is confirmed scrolls when it is long, so the fee and the button stay
+          in reach under it, clear of the card: the fee is the button's, not one more line of it. */}
+      <View style={sheetStyles.body}>
+        {req?.rows || req?.message ? (
+          <ScrollView style={sheetStyles.what} alwaysBounceVertical={false} showsVerticalScrollIndicator={false}>
+            {req.rows ? (
+              <SheetCard rows>
+                {req.rows.map((r) => (
+                  <View key={r.key} style={sheetStyles.row}>
+                    {r.icon}
+                    <Text style={sheetStyles.label}>{r.label}</Text>
+                    <Text style={sheetStyles.value}>{r.value}</Text>
+                  </View>
+                ))}
+              </SheetCard>
+            ) : (
+              <SheetCard>
+                <Text style={sheetStyles.message}>{req.message}</Text>
+              </SheetCard>
+            )}
+          </ScrollView>
         ) : null}
-        <ConfirmButton onPress={confirm} gas={req?.gas ?? TYPICAL_RELAY_GAS} otherWallet={req?.otherWallet} style={styles.submit} />
+        <ConfirmButton onPress={confirm} gas={req?.gas ?? TYPICAL_RELAY_GAS} otherWallet={req?.otherWallet} />
       </View>
     </Sheet>
   );
@@ -96,9 +113,12 @@ export function useConfirmAction(): {ask: (r: ConfirmRequest) => void; sheet: Re
 
 const makeStyles = (c: Colors) =>
   StyleSheet.create({
-    body: {flex: 1},
+    body: {flex: 1, gap: 24},
+    what: {flexGrow: 0, flexShrink: 1},
     message: {color: c.subtext, fontSize: 15, lineHeight: 21},
-    submit: {marginTop: 14},
+    row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
+    label: {flex: 1, color: c.text, fontSize: 15, fontWeight: '600'},
+    value: {color: c.subtext, fontSize: 14, fontVariant: ['tabular-nums']},
   });
 
 

@@ -16,7 +16,7 @@ import {useVaultGate} from '@/vault/gate';
 import {NO_LIMIT} from '@/vault/capabilities';
 import {ConfirmButton} from '@/components/Button';
 import {useT} from '@/i18n';
-import {useColors, useStyles, type Colors} from '@/theme';
+import {useColors, useSheetStyles, useStyles, type Colors} from '@/theme';
 import {noteCustomSent} from './GuardLevelScreen';
 
 const DAY = 86_400n;
@@ -131,6 +131,7 @@ function TimelockSheet({visible, value, presets, onSelect, onClose}: {visible: b
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
+  const sheetStyles = useSheetStyles(makeStyles);
   const isCustom = !presets.includes(value);
   const [typing, setTyping] = useState(false);
   const [days, setDays] = useState('');
@@ -160,9 +161,9 @@ function TimelockSheet({visible, value, presets, onSelect, onClose}: {visible: b
           last={!typing}
         />
         {typing ? (
-          <View style={styles.customRow}>
+          <View style={sheetStyles.customRow}>
             <TextInput
-              style={styles.input}
+              style={sheetStyles.input}
               autoFocus
               keyboardType="number-pad"
               placeholder={`1–${MAX_TIMELOCK_DAYS}`}
@@ -170,9 +171,9 @@ function TimelockSheet({visible, value, presets, onSelect, onClose}: {visible: b
               value={days}
               onChangeText={(v) => setDays(v.replace(/[^0-9]/g, ''))}
             />
-            <Text style={styles.unit}>{t('mobile.vault.unit_days')}</Text>
-            <Pressable disabled={!ok} onPress={() => pick(BigInt(n) * DAY)} style={[styles.doneBtn, !ok && styles.doneOff]}>
-              <Text style={[styles.doneText, !ok && styles.doneTextOff]}>{t('vault.done')}</Text>
+            <Text style={sheetStyles.unit}>{t('mobile.vault.unit_days')}</Text>
+            <Pressable disabled={!ok} onPress={() => pick(BigInt(n) * DAY)} style={[sheetStyles.doneBtn, !ok && sheetStyles.doneOff]}>
+              <Text style={[sheetStyles.doneText, !ok && sheetStyles.doneTextOff]}>{t('vault.done')}</Text>
             </Pressable>
           </View>
         ) : null}
