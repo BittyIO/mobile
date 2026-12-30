@@ -37,3 +37,12 @@ export function keepOrderOf(ids: string[]): void {
   setPref(KEY, JSON.stringify(next));
   useWalletOrder.setState({order: next});
 }
+
+/** `shown` in the order they were put in, with the rest of `all` where each was: the wallet in front is not in the list that is dragged. */
+export function backIn(shown: string[], all: string[]): string[] {
+  const next = [...shown];
+  all.forEach((id, i) => {
+    if (!shown.includes(id)) next.splice(i, 0, id);
+  });
+  return next;
+}

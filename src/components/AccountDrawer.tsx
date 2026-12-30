@@ -6,6 +6,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Path} from 'react-native-svg';
 import {create} from 'zustand';
 import {AddAccountSheet} from '@/components/AddAccountSheet';
+import {CopyAccount} from '@/components/CopyAccount';
 import {DragList} from '@/components/DragList';
 import {SideSwipe, type SideDrag} from '@/components/SideSwipe';
 import {PhraseAvatar, useGroupName} from '@/components/PhraseAvatar';
@@ -19,14 +20,16 @@ import {keepNamesOf} from '@/core/user-names';
 import {keepPicturesOf} from '@/core/user-pictures';
 import {useVaults} from '@/core/vault-store';
 import {groupOf, otherUsers, ownGroupOf, pickGroup, useGroup, walletsOf} from '@/core/wallet-groups';
-import {inOrder, keepOrderOf, useWalletOrder} from '@/core/wallet-order';
+import {backIn, inOrder, keepOrderOf, useWalletOrder} from '@/core/wallet-order';
 import {listPhrases, usePhrasesVersion} from '@/wallet/keyring';
 import {useT} from '@/i18n';
-import {useColors, useIsDark, useStyles, type Colors} from '@/theme';
+import {useColors, useStyles, type Colors} from '@/theme';
 
 /** Whether the drawer is out, or on its way there. `ready`: its list is there, off the screen, from soon after Home is. */
 const useDrawer = create<{open: boolean; ready: boolean}>(() => ({open: false, ready: false}));
-const keepOrder = (ids: string[]) => useWalletOrder.getState().set(ids);
+/** Every wallet, as they were put: the one in front too, which the list leaves out. */
+const everyWallet = (vaults = useVaults.getState().vaults, order = useWalletOrder.getState().order) => inOrder([...listPhrases().map((p) => p.id), ...otherUsers(vaults)], order);
+const keepOrder = (ids: string[]) => useWalletOrder.getState().set(backIn(ids, everyWallet()));
 /** How far out it is, 0 to 1. Only ever moved on the screen's own thread, by the finger or {slide}. */
 const shown = makeMutable(0);
 const drawerWidth = () => Math.min(330, Dimensions.get('window').width * 0.84);
@@ -172,10 +175,10 @@ export function DrawerFrame({children}: {children: React.ReactNode}) {
 }
 
 /**
- * Choose account, in the drawer. Every account: the seed phrases, then each imported key, multisig and watched
- * address. The one in front has its row tinted; tapping another puts it in front; Home is of it. A ⋯ opens an account's
- * details, the one place its name and picture are changed (AccountDetailScreen). Held, a row is moved to another place. A new one is the plus beside the
- * title (AddAccountSheet). Last, always in sight, Settings, the whole app's.
+ * The wallets, in the drawer. On top the one in front, which Home is of: a tap opens its details, the button beside it copies its
+ * address (CopyAccount). Under it the others: the seed phrases, then each imported key, multisig and watched address. Tapping
+ * one puts it in front. A ⋯ opens its details, the one place its name and picture are changed (AccountDetailScreen). Held, a row is
+ * moved to another place. Last, always in sight, a new one (AddAccountSheet) and Settings, the whole app's.
  */
 const Accounts = memo(function Accounts() {
   const {t} = useT();
@@ -197,33 +200,32 @@ const Accounts = memo(function Accounts() {
   // The sheet comes up over the drawer, which goes once something is chosen on it.
   const [adding, setAdding] = useState(false);
 
-  // The accent's tint as it is over the drawer's own colour: solid, for the rings between the little icons to match.
-  const chosen = useIsDark() ? '#192F46' : '#E2F0FF';
-
-  const accounts = inOrder([...listPhrases().map((p) => p.id), ...otherUsers(vaults)], useWalletOrder((s) => s.order));
+  const its = walletsOf(front, vaults);
+  const others = everyWallet(
+    vaults,
+    useWalletOrder((s) => s.order),
+  ).filter((id) => id !== front);
   const row = (id: string) => {
     const wallets = walletsOf(id, vaults);
     const count = wallets.length;
     const name = nameOf(id);
-    const on = id === front;
     return (
       <Pressable
-        style={({pressed}) => [styles.row, styles.wallet, on && {backgroundColor: chosen}, pressed && styles.pressed]}
+        style={({pressed}) => [styles.row, styles.wallet, pressed && styles.pressed]}
         onPress={() => {
           // One with every wallet hidden has nothing to put in front.
           if (!count) return details(id);
           closeThen(() => pickGroup(id));
         }}
         accessibilityRole="button"
-        accessibilityLabel={`${name}, ${t('mobile.phrases.wallets_count', {count})}`}
-        accessibilityState={{selected: on}}>
+        accessibilityLabel={`${name}, ${t('mobile.phrases.wallets_count', {count})}`}>
         <PhraseAvatar group={id} size={40} />
         <View style={styles.text}>
           <Text style={styles.name} numberOfLines={1}>
             {name}
           </Text>
           {/* Only one goes without saying. */}
-          {count === 1 ? null : <WalletStack wallets={wallets} on={on ? chosen : c.card} />}
+          {count === 1 ? null : <WalletStack wallets={wallets} on={c.card} />}
         </View>
         <Pressable
           onPress={() => details(id)}
@@ -241,28 +243,39 @@ const Accounts = memo(function Accounts() {
   return (
     <View style={[styles.all, {paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8}]} accessibilityViewIsModal>
       <View style={[styles.head, styles.under]}>
-        <Text style={styles.title} numberOfLines={1}>
-          {t('mobile.phrases.choose')}
-        </Text>
         <Pressable
-          onPress={() => setAdding(true)}
-          hitSlop={12}
-          style={({pressed}) => [styles.plus, pressed && styles.pressed]}
+          onPress={() => details(front)}
+          style={({pressed}) => [styles.front, pressed && styles.pressed]}
           accessibilityRole="button"
-          accessibilityLabel={t('mobile.account.add_account')}>
-          <Svg width={22} height={22} viewBox="0 0 24 24">
-            <Path d="M12 5v14M5 12h14" stroke={c.accent} strokeWidth={2.2} strokeLinecap="round" fill="none" />
-          </Svg>
+          accessibilityLabel={`${t('mobile.phrases.details')}: ${nameOf(front)}`}
+          accessibilityState={{selected: true}}>
+          <PhraseAvatar group={front} size={56} />
+          <View style={styles.text}>
+            <Text style={styles.title} numberOfLines={1}>
+              {nameOf(front)}
+            </Text>
+            {its.length === 1 ? null : <WalletStack wallets={its} on={c.card} />}
+          </View>
         </Pressable>
+        {/* Another in front: not the check of the last one. */}
+        <CopyAccount key={front} />
       </View>
       <ScrollView style={styles.all} contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
         {/* Not from the ⋯: held or not, that is the way to the details. */}
-        <DragList ids={accounts} render={row} onOrder={keepOrder} look={{radius: 16, inset: 8, rest: c.card, up: c.elevated, end: 52}} />
+        <DragList ids={others} render={row} onOrder={keepOrder} look={{radius: 16, inset: 8, rest: c.card, up: c.elevated, end: 52}} />
       </ScrollView>
-      <Pressable style={({pressed}) => [styles.row, styles.divider, pressed && styles.pressed]} onPress={settings} accessibilityRole="button">
-        <TabIcon name="Settings" color={c.text} size={24} />
-        <Text style={styles.name}>{t('vault.settings')}</Text>
-      </Pressable>
+      <View style={styles.divider}>
+        <Pressable style={({pressed}) => [styles.row, styles.foot, pressed && styles.pressed]} onPress={() => setAdding(true)} accessibilityRole="button">
+          <Svg width={24} height={24} viewBox="0 0 24 24">
+            <Path d="M12 5v14M5 12h14" stroke={c.text} strokeWidth={1.9} strokeLinecap="round" fill="none" />
+          </Svg>
+          <Text style={[styles.name, styles.text]}>{t('mobile.account.add_account')}</Text>
+        </Pressable>
+        <Pressable style={({pressed}) => [styles.row, styles.foot, pressed && styles.pressed]} onPress={settings} accessibilityRole="button">
+          <TabIcon name="Settings" color={c.text} size={24} />
+          <Text style={[styles.name, styles.text]}>{t('vault.settings')}</Text>
+        </Pressable>
+      </View>
       <AddAccountSheet visible={adding} onClose={() => setAdding(false)} onLeave={close} />
     </View>
   );
@@ -275,17 +288,18 @@ const makeStyles = (c: Colors) =>
     // What is left of the page in sight: a tap on it is a way back, not a tap on the page.
     rest: {backgroundColor: c.overlay},
     drawer: {position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: c.card},
-    head: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingHorizontal: 16, paddingVertical: 10},
-    title: {color: c.text, fontSize: 22, fontWeight: '700', flexShrink: 1},
+    head: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 104, paddingHorizontal: 16, paddingVertical: 16},
+    front: {flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14},
+    title: {color: c.text, fontSize: 20, fontWeight: '700'},
     row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 68, paddingVertical: 12, paddingHorizontal: 16},
-    // In from the drawer's sides, for the tint's round corners; what is in it stays in line with the title.
+    // In from the drawer's sides, for the round corners in hand; what is in it stays in line with the header.
     wallet: {paddingHorizontal: 8, borderRadius: 16},
-    // The list between two lines, the title over it and Settings under it: plainer to see than the app's own thin ones.
+    // The list between two lines, the wallet in front over it and what is not a wallet under it: plainer to see than the app's own thin ones.
     under: {borderBottomWidth: 1, borderBottomColor: `${c.subtext}73`},
     divider: {borderTopWidth: 1, borderTopColor: `${c.subtext}73`},
+    foot: {minHeight: 56, paddingVertical: 10},
     list: {paddingVertical: 8},
     text: {flex: 1, gap: 4},
     name: {color: c.text, fontSize: 16, fontWeight: '600'},
-    plus: {width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bg},
     pressed: {opacity: 0.6},
   });

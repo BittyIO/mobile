@@ -48,3 +48,10 @@ test('What cannot be read is no order, and an id twice is one wallet', () => {
   const p = phone('["b","b","a"]');
   assert.deepEqual(plain(p.inOrder(['a', 'b'], p.order())), ['b', 'a']);
 });
+
+test('Moving the others leaves the wallet in front where it was', () => {
+  const {backIn} = phone();
+  assert.deepEqual(plain(backIn(['d', 'a', 'c'], ['a', 'b', 'c', 'd'])), ['d', 'b', 'a', 'c']);
+  assert.deepEqual(plain(backIn(['c', 'b'], ['a', 'b', 'c'])), ['a', 'c', 'b']);
+  assert.deepEqual(plain(backIn(['b', 'a'], ['a', 'b', 'c'])), ['b', 'a', 'c']);
+});

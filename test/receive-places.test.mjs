@@ -25,3 +25,13 @@ test('not where it was handed to someone else; one only looked at stays', () => 
   assert.equal(places({watch: true}, () => '0xa', given).length, 3);
   assert.equal(places({}, () => '0xa', () => true).length, 3);
 });
+
+test('the address copied is the one Receive starts on; on Tron, its own', () => {
+  const at = (e, n) => (n === 'tron' ? '0xt' : '0xa');
+  assert.equal(mod.copyPlace({}, NETS, 'base', at, () => false), '0xa');
+  assert.equal(mod.copyPlace({}, ['mainnet', 'tron'], 'tron', at, () => false), '0xt');
+  assert.equal(mod.copyPlace({}, ['mainnet', 'tron'], 'mainnet', at, () => false), '0xa');
+  // Received on one network only: its own address, whichever network is in front.
+  assert.equal(mod.copyPlace({vault: '0xb', network: 'base'}, NETS, 'mainnet', (e, n) => (n === e.network ? e.vault : null), () => false), '0xb');
+  assert.equal(mod.copyPlace({}, NETS, 'mainnet', () => null, () => false), null);
+});
