@@ -7,7 +7,7 @@ import type {RootStackParamList} from '@/App';
 import {networkLabel} from '@/core/network-store';
 import {useT} from '@/i18n';
 import {useLanguage} from '@/core/language-store';
-import {useStyles, useColors, type Colors} from '@/theme';
+import {useStyles, useColors, useSheetColors, type Colors} from '@/theme';
 import {NATIVE} from '@/core/chain';
 import {usePrices} from '@/vault/usePrices';
 import {useAssetCatalog} from '@/core/asset-catalog';
@@ -50,6 +50,7 @@ const pct = (bps: number) => `${bps / 100}%`;
 export function PremiumScreen() {
   const {t} = useT();
   const styles = useStyles(makeStyles);
+  const sheetColors = useSheetColors();
   const c = useColors();
   const language = useLanguage((s) => s.language);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -190,7 +191,7 @@ export function PremiumScreen() {
               key={a.asset}
               disabled={!a.can}
               onPress={() => payWith(a)}
-              style={({pressed}) => [styles.coin, i > 0 && {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border}, !a.can && styles.off, pressed && styles.off]}>
+              style={({pressed}) => [styles.coin, i > 0 && {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: sheetColors.border}, !a.can && styles.off, pressed && styles.off]}>
               {icon ? <Image source={{uri: icon}} style={styles.coinIcon} /> : <View style={styles.coinIcon} />}
               <Text style={styles.coinName}>{a.symbol}</Text>
               <View style={styles.amounts}>

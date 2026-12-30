@@ -12,7 +12,7 @@ import {useGroupName} from '@/components/PhraseAvatar';
 import {LANGUAGES} from '@/core/language-store';
 import {translate} from '@/i18n';
 import type {Network} from '@/core/chain';
-import {useColors, useStyles, type Colors} from '@/theme';
+import {useColors, useSheetStyles, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
 
 /** Three dots, the system's own mark for "more of this screen's actions". */
@@ -195,6 +195,7 @@ export function WatchlistMenu({
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
+  const sheetStyles = useSheetStyles(makeStyles);
   const network = useNetwork((s) => s.network);
   const [open, setOpen] = useState(false);
   /**
@@ -379,7 +380,7 @@ export function WatchlistMenu({
            built-in list looking like somebody else's. */
         title={mode === 'menu' ? label : t('mobile.home.import_list')}
         onClose={close}>
-        <ScrollView showsVerticalScrollIndicator={false} style={styles.scroll} bounces={false} keyboardShouldPersistTaps="handled">
+        <ScrollView showsVerticalScrollIndicator={false} style={sheetStyles.scroll} bounces={false} keyboardShouldPersistTaps="handled">
           {mode === 'source' ? (
             /**
              * Where the list is coming from, before anything is asked for.
@@ -389,18 +390,18 @@ export function WatchlistMenu({
              * reason most people open this at all — someone sent them one — while the local
              * source is the shortcut for the person who already keeps lists here.
              */
-            <View style={styles.card}>
+            <View style={sheetStyles.card}>
               <Pressable
-                style={({pressed}) => [styles.row, styles.rowFirst, pressed && styles.pressed]}
+                style={({pressed}) => [sheetStyles.row, sheetStyles.rowFirst, pressed && sheetStyles.pressed]}
                 onPress={() => go('shared')}>
                 <ImportIcon color={c.subtext} />
-                <Text style={styles.label}>{t('mobile.home.import_shared')}</Text>
+                <Text style={sheetStyles.label}>{t('mobile.home.import_shared')}</Text>
               </Pressable>
               <Pressable
-                style={({pressed}) => [styles.row, styles.rowLast, pressed && styles.pressed]}
+                style={({pressed}) => [sheetStyles.row, sheetStyles.rowLast, pressed && sheetStyles.pressed]}
                 onPress={() => go('local')}>
                 <ListIcon color={c.subtext} />
-                <Text style={styles.label}>{t('mobile.home.import_local')}</Text>
+                <Text style={sheetStyles.label}>{t('mobile.home.import_local')}</Text>
               </Pressable>
             </View>
           ) : mode === 'local' ? (
@@ -413,15 +414,15 @@ export function WatchlistMenu({
              * bring across, so it is left out too.
              */
             fromAccounts.length === 0 ? (
-              <View style={styles.card}>
-                <Text style={styles.empty}>{t('mobile.home.import_local_none')}</Text>
+              <View style={sheetStyles.card}>
+                <Text style={sheetStyles.empty}>{t('mobile.home.import_local_none')}</Text>
               </View>
             ) : (
-              <View style={styles.card}>
+              <View style={sheetStyles.card}>
                 {fromAccounts.map((r, i) => (
                   <Pressable
                     key={r.key}
-                    style={({pressed}) => [styles.row, i === 0 && styles.rowFirst, i === fromAccounts.length - 1 && styles.rowLast, pressed && styles.pressed]}
+                    style={({pressed}) => [sheetStyles.row, i === 0 && sheetStyles.rowFirst, i === fromAccounts.length - 1 && sheetStyles.rowLast, pressed && sheetStyles.pressed]}
                     onPress={() => {
                       if (onImport(r.symbols) === 0) {
                         setError(t('mobile.home.import_none'));
@@ -430,10 +431,10 @@ export function WatchlistMenu({
                       close();
                     }}>
                     <ListIcon color={c.subtext} />
-                    <Text style={styles.label} numberOfLines={1}>
+                    <Text style={sheetStyles.label} numberOfLines={1}>
                       {r.label}
                     </Text>
-                    <Text style={styles.count}>{r.symbols.length}</Text>
+                    <Text style={sheetStyles.count}>{r.symbols.length}</Text>
                   </Pressable>
                 ))}
                 {/* Under the rows rather than inside one: nothing here can tell WHICH row failed
@@ -441,13 +442,13 @@ export function WatchlistMenu({
                     others down. In practice it cannot happen — a list from another account on this
                     network is made of this network's own tickers — so it is a backstop, not a
                     part of the layout. */}
-                {error ? <Text style={styles.error}>{error}</Text> : null}
+                {error ? <Text style={sheetStyles.error}>{error}</Text> : null}
               </View>
             )
           ) : mode === 'shared' ? (
-            <View style={styles.card}>
+            <View style={sheetStyles.card}>
               <TextInput
-                style={styles.input}
+                style={sheetStyles.input}
                 placeholder={t('mobile.home.import_hint')}
                 placeholderTextColor={c.subtext}
                 autoCapitalize="characters"
@@ -460,26 +461,26 @@ export function WatchlistMenu({
                   setError(null);
                 }}
               />
-              {error ? <Text style={styles.error}>{error}</Text> : null}
+              {error ? <Text style={sheetStyles.error}>{error}</Text> : null}
               <Pressable
-                style={({pressed}) => [styles.use, !draft.trim() && styles.useOff, pressed && styles.pressed]}
+                style={({pressed}) => [sheetStyles.use, !draft.trim() && sheetStyles.useOff, pressed && sheetStyles.pressed]}
                 disabled={!draft.trim()}
                 onPress={runImport}>
-                <Text style={[styles.useText, !draft.trim() && styles.useTextOff]}>{t('vault.confirm')}</Text>
+                <Text style={[sheetStyles.useText, !draft.trim() && sheetStyles.useTextOff]}>{t('vault.confirm')}</Text>
               </Pressable>
             </View>
           ) : (
-            <View style={styles.card}>
+            <View style={sheetStyles.card}>
               {/* Every row here DOES something and closes: none of them is a switch any more, so
                   no row carries a state tick. The one that did — the market-cap column — is gone
                   with the column, which the watch list now always draws under the ticker. */}
               {rows.map((r, i) => (
                 <Pressable
                   key={r.key}
-                  style={({pressed}) => [styles.row, i === 0 && styles.rowFirst, i === rows.length - 1 && styles.rowLast, pressed && styles.pressed]}
+                  style={({pressed}) => [sheetStyles.row, i === 0 && sheetStyles.rowFirst, i === rows.length - 1 && sheetStyles.rowLast, pressed && sheetStyles.pressed]}
                   onPress={r.onPress}>
                   {r.icon}
-                  <Text style={[styles.label, r.danger && styles.labelDanger]}>{r.label}</Text>
+                  <Text style={[sheetStyles.label, r.danger && sheetStyles.labelDanger]}>{r.label}</Text>
                 </Pressable>
               ))}
             </View>

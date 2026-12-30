@@ -1,4 +1,4 @@
-import React, {createContext, useContext} from 'react';
+import React from 'react';
 import {StyleSheet, View, type StyleProp, type ViewStyle} from 'react-native';
 import {useStyles, type Colors} from '@/theme';
 
@@ -9,9 +9,11 @@ import {useStyles, type Colors} from '@/theme';
 export const SHEET_RADIUS = 36;
 export const SHEET_CARD_RADIUS = 12;
 
-/** Whether this is drawn in a popup sheet: a card shared with the pages (SettingsGroup) takes the sheet's corner. */
-export const InSheet = createContext(false);
-export const useInSheet = () => useContext(InSheet);
+/**
+ * Where the tallest sheets start: a little over the bar with the back button, so none of it shows
+ * above them, and still under the clock. A phone with a short status bar has no room over the bar.
+ */
+export const sheetTop = (inset: number): number => (inset >= 44 ? inset - 6 : inset);
 
 /** What a sheet holds, where it draws no card itself. `rows`: a list, each row with its own height. */
 export function SheetCard({children, rows = false, style}: {children: React.ReactNode; rows?: boolean; style?: StyleProp<ViewStyle>}) {

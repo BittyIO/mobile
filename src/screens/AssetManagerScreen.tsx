@@ -15,7 +15,7 @@ import {PERM_ROWS, fmtExpiry, isSet} from '@/components/useAssetManagerRow';
 import {useT} from '@/i18n';
 import {GateHint, LockNotice} from '@/components/LockNotice';
 import {useCapability} from '@/vault/gate';
-import {useColors, useStyles, type Colors} from '@/theme';
+import {useColors, useSheetStyles, useStyles, type Colors} from '@/theme';
 
 /**
  * Delegate (Security › Delegate; "asset manager" in the contract) — who may act for the vault: a person,
@@ -30,6 +30,7 @@ export function AssetManagerScreen() {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
+  const sheetStyles = useSheetStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [am, setAm] = useState<AssetManagerSettings | null>(null);
   const [timelock, setTimelock] = useState(0);
@@ -151,25 +152,25 @@ export function AssetManagerScreen() {
         ) : null}
       </Sheet>
       <Sheet visible={actionSheet} title={t('vault.asset_manager')} onClose={() => setActionSheet(false)}>
-        <View style={styles.sheetBody}>
-          {hasManager ? <Text style={styles.sheetAddr}>{asShown(am!.manager)}</Text> : null}
+        <View style={sheetStyles.sheetBody}>
+          {hasManager ? <Text style={sheetStyles.sheetAddr}>{asShown(am!.manager)}</Text> : null}
           <SettingsGroup>
             <Pressable
-              style={({pressed}) => [styles.action, styles.actionDivider, pressed && styles.pressed]}
+              style={({pressed}) => [sheetStyles.action, sheetStyles.actionDivider, pressed && sheetStyles.pressed]}
               onPress={() => {
                 setActionSheet(false);
                 nav.navigate('VaultSetAssetManager');
               }}>
-              <Text style={styles.actionText}>{t('mobile.vault.change_asset_manager')}</Text>
+              <Text style={sheetStyles.actionText}>{t('mobile.vault.change_asset_manager')}</Text>
             </Pressable>
             <Pressable
-              style={({pressed}) => [styles.action, (pressed || !ready) && styles.pressed]}
+              style={({pressed}) => [sheetStyles.action, (pressed || !ready) && sheetStyles.pressed]}
               disabled={!ready}
               onPress={() => {
                 setActionSheet(false);
                 revoke();
               }}>
-              <Text style={[styles.actionText, styles.actionDanger]}>{t('vault.revoke')}</Text>
+              <Text style={[sheetStyles.actionText, sheetStyles.actionDanger]}>{t('vault.revoke')}</Text>
             </Pressable>
           </SettingsGroup>
         </View>

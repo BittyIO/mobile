@@ -91,7 +91,7 @@ import {fetchGuardProtocols} from '@/core/guard-catalog';
 import {ASSET_CATEGORIES, ammLiquidKnown, assetCategory, assetMeta, isAmmLiquid, isKnownAsset, underlyingOf, type AssetCategory} from '@/core/assets';
 import {fmtNum, fmtShort, displaySymbol, floor6, round6} from '@/core/format';
 import {formatUnits, parseUnits, type Address} from 'viem';
-import {useColors, useStyles, type Colors} from '@/theme';
+import {useColors, useSheetStyles, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
 import {currentCatalog, useAssetCatalog, useCatalogVersion} from '@/core/asset-catalog';
 import {useAssetPick} from '@/core/asset-pick';
@@ -317,6 +317,7 @@ export function TradeScreen() {
   const headerHeight = useTransparentHeaderInset();
   const {t, company, words, language} = useT();
   const styles = useStyles(makeStyles);
+  const sheetStyles = useSheetStyles(makeStyles);
   const c = useColors();
   const unlocked = useWallet((s) => s.unlocked);
   const getSigner = useWallet((s) => s.signer);
@@ -2985,7 +2986,7 @@ export function TradeScreen() {
           It is the figure Max fills, less whatever the relayer's reserve holds back, so it is the
           real ceiling and not just the balance. Tapping it is Max. */}
       <AvailableLine amount={Number(spendBal)} symbol={spendSym} onPress={maxPay} />
-      <View style={styles.field}>
+      <View style={sheetStyles.field}>
         <Text style={styles.fieldLabel}>
           {shownSide === 'buy' ? t('vault.total') : t('vault.trade_amount')}
           {mode === 'Market' && recvLead ? ' ≈' : ''}
@@ -3027,7 +3028,7 @@ export function TradeScreen() {
     </>
   );
   const receiveField = (
-    <View style={styles.field}>
+    <View style={sheetStyles.field}>
       {/* The ≈ stays on a market order, where the figure really is an estimate that moves with
           the pool. A limit or TWAP order has a price the user set, so this side is exactly what
           it says — a ≥ implied the fill might be better than asked, which is not what it meant. */}
@@ -3956,23 +3957,23 @@ export function TradeScreen() {
         onClose={() => setSheetSide(null)}
         closable={!busy}
         overlay={orderOverlay}>
-        <View style={styles.sheetBody}>
+        <View style={sheetStyles.sheetBody}>
 
             {/* Order type as plain labels from the left, like the Overview's asset categories, rather
                 than a segmented control stretched across the sheet. */}
-            <View style={styles.segTrack}>
+            <View style={sheetStyles.segTrack}>
               {MODES.map((m) => (
                 <Pressable
                   key={m.key}
-                  style={[styles.segBtn, ((m.key === 'Market' && marketOff) || tradingOff) && styles.dim]}
+                  style={[sheetStyles.segBtn, ((m.key === 'Market' && marketOff) || tradingOff) && sheetStyles.dim]}
                   onPress={() => pickMode(m.key)}>
-                  <Text style={[styles.segText, mode === m.key && styles.segTextOn]}>{m.label}</Text>
+                  <Text style={[sheetStyles.segText, mode === m.key && sheetStyles.segTextOn]}>{m.label}</Text>
                 </Pressable>
               ))}
               {/* Pushed to the right edge of the same line, exactly as the Earn card's header
                   carries its protocol: the mark alone, tapped to name itself. */}
               {venues.length > 0 ? (
-                <View style={styles.segVenues}>
+                <View style={sheetStyles.segVenues}>
                   {venues.map((v) => (
                     <ProtocolChip key={v.name} name={v.name} uri={v.uri} size={16} />
                   ))}
@@ -3985,16 +3986,16 @@ export function TradeScreen() {
               tradingOffLine()
             ) : mode === 'Market' && marketOff && !marketLocked ? (
               <Pressable onPress={explainMarketOff} hitSlop={6}>
-                <Text style={styles.marketOff}>{t('mobile.trade.market_off_line')}</Text>
+                <Text style={sheetStyles.marketOff}>{t('mobile.trade.market_off_line')}</Text>
               </Pressable>
             ) : null}
 
             {/* Limit and TWAP lead with the price, as on the web. A market order has no user
                 price — it fills at the live quote — so the field is simply absent. */}
             {mode !== 'Market' ? (
-              <View style={styles.field}>
-                <Text style={styles.fieldLabel}>{t('vault.price')}</Text>
-                <View style={styles.fieldRight}>
+              <View style={sheetStyles.field}>
+                <Text style={sheetStyles.fieldLabel}>{t('vault.price')}</Text>
+                <View style={sheetStyles.fieldRight}>
                   {/* No token on this row. Price is a RATIO — quote per base — so one symbol
                       beside it names half of it and reads as the price being denominated in
                       something other than the pair already states. The web shows none either. */}
@@ -4005,7 +4006,7 @@ export function TradeScreen() {
                       of them to do it. "0" said nothing and read as a price of nothing. Formatted
                       with the same precision rule the fields use, so typing over it does not
                       change how many digits are shown. */}
-                  <TextInput style={styles.fieldInput} keyboardType="decimal-pad" placeholder={livePoolPrice && livePoolPrice > 0 ? toField(livePoolPrice, quoteSym) : '0'} placeholderTextColor={c.subtext} value={price} onChangeText={(v) => { setPrice(v); setPriceEdited(true); }} {...priceCaret} onFocus={(e) => { priceCaret.onFocus?.(e); setPriceEdited(true); }} />
+                  <TextInput style={sheetStyles.fieldInput} keyboardType="decimal-pad" placeholder={livePoolPrice && livePoolPrice > 0 ? toField(livePoolPrice, quoteSym) : '0'} placeholderTextColor={c.subtext} value={price} onChangeText={(v) => { setPrice(v); setPriceEdited(true); }} {...priceCaret} onFocus={(e) => { priceCaret.onFocus?.(e); setPriceEdited(true); }} />
                 </View>
               </View>
             ) : null}
@@ -4016,7 +4017,7 @@ export function TradeScreen() {
             {/* The % slider sits under the field it fills: a share of what can be spent. */}
             <PercentSlider value={payPct} onChange={setPayPct} disabled={!balKnown || Number(spendBal) <= 0} />
 
-            <Pressable onPress={flipSide} disabled={busy} hitSlop={8} style={[styles.flipBtn, busy && styles.dim]} accessibilityRole="button" accessibilityLabel={t('mobile.trade.swap_sides')}>
+            <Pressable onPress={flipSide} disabled={busy} hitSlop={8} style={[sheetStyles.flipBtn, busy && sheetStyles.dim]} accessibilityRole="button" accessibilityLabel={t('mobile.trade.swap_sides')}>
               <Svg width={18} height={18} viewBox="0 0 24 24">
                 <Path d="M12 5v14M6 13l6 6 6-6" stroke={c.text} strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round" />
               </Svg>
@@ -4025,10 +4026,10 @@ export function TradeScreen() {
             {receiveField}
 
             {mode === 'TWAP' ? (
-              <View style={styles.field}>
-                <Text style={styles.fieldLabel}>{t('vault.parts')}</Text>
-                <View style={styles.fieldRight}>
-                  <TextInput style={styles.fieldInput} keyboardType="number-pad" value={parts} onChangeText={setParts} {...partsCaret} />
+              <View style={sheetStyles.field}>
+                <Text style={sheetStyles.fieldLabel}>{t('vault.parts')}</Text>
+                <View style={sheetStyles.fieldRight}>
+                  <TextInput style={sheetStyles.fieldInput} keyboardType="number-pad" value={parts} onChangeText={setParts} {...partsCaret} />
                 </View>
               </View>
             ) : null}
@@ -4050,22 +4051,22 @@ export function TradeScreen() {
               /* One line: the Max-slippage control on the left (tap to change it), the resulting
                  Min received on the right — net of BOTH the slippage tolerance and the 0.2% Bitty
                  fee, so it agrees with the fee line below. */
-              <View style={[styles.quoteBox, styles.quoteLine]}>
+              <View style={[sheetStyles.quoteBox, sheetStyles.quoteLine]}>
                 <Pressable onPress={() => setPicker('slippage')} hitSlop={6}>
-                  <Text style={styles.quoteLabel}>
+                  <Text style={sheetStyles.quoteLabel}>
                     {t('mobile.trade.max_slippage')}{' '}
-                    <Text style={[styles.quoteValue, styles.quoteLink]}>{slippage / 100}%</Text>
+                    <Text style={[sheetStyles.quoteValue, sheetStyles.quoteLink]}>{slippage / 100}%</Text>
                   </Text>
                 </Pressable>
                 {mktQuoting ? (
-                  <View style={styles.minQuoting}>
-                    <Text style={styles.quoteLabel}>{t('mobile.trade.min_received')}</Text>
+                  <View style={sheetStyles.minQuoting}>
+                    <Text style={sheetStyles.quoteLabel}>{t('mobile.trade.min_received')}</Text>
                     <ActivityIndicator size="small" color={c.subtext} />
                   </View>
                 ) : mktQuote ? (
-                  <Text style={styles.quoteLabel}>
+                  <Text style={sheetStyles.quoteLabel}>
                     {t('mobile.trade.min_received')}{' '}
-                    <Text style={styles.quoteValue}>
+                    <Text style={sheetStyles.quoteValue}>
                       {/* The real floor from the Universal route quote — net of price impact, pool
                           fees and slippage — not price × amount, which ignored depth. */}
                       {fmtQuote(Number(mktQuote.guard))} {displaySymbol(recvSym)}
@@ -4075,7 +4076,7 @@ export function TradeScreen() {
               </View>
             ) : null}
             {mode === 'Market' && thinLiquidity ? (
-              <Text style={styles.err}>{t('mobile.trade.thin_liquidity', {pct: Math.round(marketImpact! * 100)})}</Text>
+              <Text style={sheetStyles.err}>{t('mobile.trade.thin_liquidity', {pct: Math.round(marketImpact! * 100)})}</Text>
             ) : null}
 
             {/* Validity: the usual answers as chips, and a field for anything else. A preset is one
@@ -4084,22 +4085,22 @@ export function TradeScreen() {
               bigText ? (
                 // The accessibility sizes: four chips and a field do not fit one row, so the presets
                 // are a dropdown, and the field for any number of days stays beside it.
-                <View style={[styles.validRow, styles.validRowBig]}>
-                  <Text style={styles.fieldLabel}>{mode === 'TWAP' ? t('mobile.trade.over') : t('vault.valid_for')}</Text>
-                  <View style={styles.validChips}>
+                <View style={[sheetStyles.validRow, sheetStyles.validRowBig]}>
+                  <Text style={sheetStyles.fieldLabel}>{mode === 'TWAP' ? t('mobile.trade.over') : t('vault.valid_for')}</Text>
+                  <View style={sheetStyles.validChips}>
                     <Pressable
-                      style={[styles.vchip, styles.vdrop, validDays === '' && styles.vchipOn]}
+                      style={[sheetStyles.vchip, sheetStyles.vdrop, validDays === '' && sheetStyles.vchipOn]}
                       onPress={() => setPicker('valid')}
                       accessibilityRole="button"
                       accessibilityLabel={mode === 'TWAP' ? t('mobile.trade.over') : t('vault.valid_for')}>
-                      <Text style={[styles.vchipText, validDays === '' && styles.vchipTextOn]}>
+                      <Text style={[sheetStyles.vchipText, validDays === '' && sheetStyles.vchipTextOn]}>
                         {`${(VALID_PRESETS.find((v) => v.s === (validDays === '' ? validSec : lastPreset.current)) ?? VALID_PRESETS[0]).n}${t(DAY)}`}
                       </Text>
-                      <Text style={styles.vdropMark}>▾</Text>
+                      <Text style={sheetStyles.vdropMark}>▾</Text>
                     </Pressable>
-                  <View style={[styles.vdays, validDays !== '' && styles.vdaysOn]}>
+                  <View style={[sheetStyles.vdays, validDays !== '' && sheetStyles.vdaysOn]}>
                     <TextInput
-                      style={styles.vdaysInput}
+                      style={sheetStyles.vdaysInput}
                       keyboardType="number-pad"
                       placeholder="0"
                       placeholderTextColor={c.subtext}
@@ -4108,31 +4109,31 @@ export function TradeScreen() {
                       onBlur={onValidDaysBlur}
                       maxLength={3}
                     />
-                    <Text style={[styles.vchipText, validDays !== '' && styles.vchipTextOn]}>{t(DAY)}</Text>
+                    <Text style={[sheetStyles.vchipText, validDays !== '' && sheetStyles.vchipTextOn]}>{t(DAY)}</Text>
                   </View>
                   </View>
                 </View>
               ) : (
-              <View style={styles.validRow}>
-                <Text style={styles.fieldLabel}>{mode === 'TWAP' ? t('mobile.trade.over') : t('vault.valid_for')}</Text>
-                <View style={styles.validChips}>
+              <View style={sheetStyles.validRow}>
+                <Text style={sheetStyles.fieldLabel}>{mode === 'TWAP' ? t('mobile.trade.over') : t('vault.valid_for')}</Text>
+                <View style={sheetStyles.validChips}>
                   {VALID_PRESETS.map((v) => (
                     <Pressable
                       key={v.s}
-                      style={[styles.vchip, validDays === '' && validSec === v.s && styles.vchipOn]}
+                      style={[sheetStyles.vchip, validDays === '' && validSec === v.s && sheetStyles.vchipOn]}
                       onPress={() => {
                         lastPreset.current = v.s;
                         setValidSec(v.s);
                         setValidDays('');
                       }}>
-                      <Text style={[styles.vchipText, validDays === '' && validSec === v.s && styles.vchipTextOn]}>
+                      <Text style={[sheetStyles.vchipText, validDays === '' && validSec === v.s && sheetStyles.vchipTextOn]}>
                         {`${v.n}${t(v.unit)}`}
                       </Text>
                     </Pressable>
                   ))}
-                  <View style={[styles.vdays, validDays !== '' && styles.vdaysOn]}>
+                  <View style={[sheetStyles.vdays, validDays !== '' && sheetStyles.vdaysOn]}>
                     <TextInput
-                      style={styles.vdaysInput}
+                      style={sheetStyles.vdaysInput}
                       keyboardType="number-pad"
                       placeholder="0"
                       placeholderTextColor={c.subtext}
@@ -4141,14 +4142,14 @@ export function TradeScreen() {
                       onBlur={onValidDaysBlur}
                       maxLength={3}
                     />
-                    <Text style={[styles.vchipText, validDays !== '' && styles.vchipTextOn]}>{t(DAY)}</Text>
+                    <Text style={[sheetStyles.vchipText, validDays !== '' && sheetStyles.vchipTextOn]}>{t(DAY)}</Text>
                   </View>
                 </View>
               </View>
               )
             ) : null}
 
-            {status === 'error' && err ? <Text style={styles.err} selectable>{err}</Text> : null}
+            {status === 'error' && err ? <Text style={sheetStyles.err} selectable>{err}</Text> : null}
 
             {/* Bitty's trading fee, right above the action so it is the last thing read before
                 confirming. The rate sits with the label on the left ("Bitty fee 0.2%", as the
@@ -4160,18 +4161,18 @@ export function TradeScreen() {
               const fee = quoteNotional * (premium.halved ? PARTNER_FEE / 2 : PARTNER_FEE);
               return (
                 <>
-                  <View style={[styles.quoteLine, styles.feeLine]}>
+                  <View style={[sheetStyles.quoteLine, sheetStyles.feeLine]}>
                     {/* The fee, then the crown that buys premium with this trade (or the crown in place of
                         the label, once premium is on). */}
-                    <View style={styles.feeLead}>
-                      <Text style={styles.quoteLabel}>
+                    <View style={sheetStyles.feeLead}>
+                      <Text style={sheetStyles.quoteLabel}>
                         {premium.crown ? <PremiumIcon /> : t('mobile.trade.bitty_fee')}{' '}
-                        <FeeRate style={styles.quoteValue} full={`${(PARTNER_FEE * 100).toFixed(1)}%`} half={`${((PARTNER_FEE / 2) * 100).toFixed(1)}%`} halved={premium.halved} />
+                        <FeeRate style={sheetStyles.quoteValue} full={`${(PARTNER_FEE * 100).toFixed(1)}%`} half={`${((PARTNER_FEE / 2) * 100).toFixed(1)}%`} halved={premium.halved} />
                       </Text>
                       {premiumApplies ? premiumCheck.element : null}
                     </View>
                     {fee > 0 ? (
-                      <Text style={styles.quoteValue}>
+                      <Text style={sheetStyles.quoteValue}>
                         {fmtFee(fee)} {displaySymbol(quoteSym)}
                       </Text>
                     ) : null}
@@ -4184,7 +4185,7 @@ export function TradeScreen() {
               onPress={onSubmit}
               disabled={!canConfirm}
               color={shownSide === 'buy' ? c.buy : c.sell}
-              style={styles.submit}
+              style={sheetStyles.submit}
               gas={feeGas}
               // The wallet pays its own gas: no relay fee to quote (a limit order is a signature).
               fee={walletOn ? mode === 'Market' && walletFeeUsd != null : feeApplies}
@@ -4195,7 +4196,7 @@ export function TradeScreen() {
             {mode !== 'Market' && !orderLocked && !tradingOff ? <GateHint gate={intentGate} /> : null}
             {mode === 'Market' && marketLocked && !marketOff ? <GateHint gate={marketGate} /> : null}
             {mode !== 'Market' && lockedOrder ? (
-              <Text style={styles.marketOff}>{t('mobile.vault.lock_order_no_cancel')}</Text>
+              <Text style={sheetStyles.marketOff}>{t('mobile.vault.lock_order_no_cancel')}</Text>
             ) : null}
         </View>
       </FormSheet>

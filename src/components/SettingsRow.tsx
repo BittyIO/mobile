@@ -1,9 +1,9 @@
 import React from 'react';
 import {ActivityIndicator, Pressable, StyleSheet, Switch, Text, View} from 'react-native';
-import {SHEET_CARD_RADIUS, useInSheet} from '@/components/SheetCard';
+import {SHEET_CARD_RADIUS} from '@/components/SheetCard';
 import {SettingsIcon, type SettingsIconName} from '@/components/SettingsIcon';
 import {InfoIcon} from '@/components/TradeMenu';
-import {useColors, useStyles, type Colors} from '@/theme';
+import {useInSheet, useColors, useStyles, type Colors} from '@/theme';
 
 /**
  * One iOS-style settings row, and the card that groups them.
