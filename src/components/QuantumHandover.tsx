@@ -9,7 +9,7 @@ import {explorerAddressUrl} from '@/core/chain';
 import {vaultOwnerOf} from '@/vault/owned-vaults';
 import {Sheet} from '@/components/Sheet';
 import {useT} from '@/i18n';
-import {useColors, useStyles, type Colors, MONO} from '@/theme';
+import {useColors, useSheetStyles, useStyles, type Colors, MONO} from '@/theme';
 import {wrappableAddress} from '@/core/format';
 
 /**
@@ -67,6 +67,7 @@ export function QuantumInfoButton() {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
+  const sheetStyles = useSheetStyles(makeStyles);
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -77,13 +78,13 @@ export function QuantumInfoButton() {
         </Svg>
       </Pressable>
       <Sheet visible={open} title={t('mobile.quantum.info_title')} onClose={() => setOpen(false)}>
-        <View style={styles.info}>
+        <View style={sheetStyles.info}>
           {(['info_hash', 'info_signed', 'info_move', 'info_phrase'] as const).map((k, i) => (
-            <View key={k} style={styles.point}>
-              <View style={styles.num}>
-                <Text style={styles.numText}>{i + 1}</Text>
+            <View key={k} style={sheetStyles.point}>
+              <View style={sheetStyles.num}>
+                <Text style={sheetStyles.numText}>{i + 1}</Text>
               </View>
-              <Text style={styles.pointText}>{t(`mobile.quantum.${k}`)}</Text>
+              <Text style={sheetStyles.pointText}>{t(`mobile.quantum.${k}`)}</Text>
             </View>
           ))}
         </View>

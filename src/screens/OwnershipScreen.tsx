@@ -24,7 +24,7 @@ import {useWallet} from '@/wallet/store';
 import {isOwnKey} from '@/wallet/rotation';
 import {keyPathOf} from '@/wallet/rotation-store';
 import {useT} from '@/i18n';
-import {useColors, useStyles, type Colors, MONO} from '@/theme';
+import {useColors, useSheetStyles, useStyles, type Colors, MONO} from '@/theme';
 import {CopyButton} from '@/components/CopyButton';
 
 /**
@@ -49,6 +49,7 @@ function KeyOwnership() {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
+  const sheetStyles = useSheetStyles(makeStyles);
   // undefined while loading, null when it could not be read.
   const [owner, setOwner] = useState<Address | null | undefined>(undefined);
   const [timelock, setTimelock] = useState<bigint | null>(null);
@@ -180,9 +181,9 @@ function KeyOwnership() {
       </Sheet>
 
       <Sheet visible={form} title={t('mobile.vault.transfer_ownership')} onClose={() => setForm(false)}>
-        <View style={styles.sheetBody}>
+        <View style={sheetStyles.sheetBody}>
           <TextInput
-            style={[styles.input, bad && styles.inputBad]}
+            style={[sheetStyles.input, bad && sheetStyles.inputBad]}
             placeholder={t('mobile.vault.new_owner_address')}
             placeholderTextColor={c.subtext}
             autoCapitalize="none"
@@ -190,8 +191,8 @@ function KeyOwnership() {
             value={addr}
             onChangeText={setAddr}
           />
-          {bad ? <Text style={styles.err}>{t('mobile.vault.transfer_bad_address')}</Text> : null}
-          <Text style={styles.warn}>{t('mobile.vault.transfer_ownership_confirm')}</Text>
+          {bad ? <Text style={sheetStyles.err}>{t('mobile.vault.transfer_bad_address')}</Text> : null}
+          <Text style={sheetStyles.warn}>{t('mobile.vault.transfer_ownership_confirm')}</Text>
           <ConfirmButton onPress={transfer} gas={relayGasFor({})} disabled={!canTransfer} />
         </View>
       </Sheet>

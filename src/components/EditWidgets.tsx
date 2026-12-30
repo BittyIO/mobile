@@ -15,7 +15,7 @@ import {DAYS, HOME_WIDGETS, ROWS, useHomeWidgets, useWidgetOptions, widgetOption
 import {useWidgetsOf} from '@/core/widgets-of';
 import {isAssetsList, unnamedListLabel, useWatchLists, watchListLabel, type WatchList} from '@/core/favorites-store';
 import {useT} from '@/i18n';
-import {useColors, useStyles, type Colors} from '@/theme';
+import {useColors, useSheetStyles, useStyles, type Colors} from '@/theme';
 
 /** How long the sheets take to leave, before the page one leads to is pushed. */
 const LEAVE_MS = 350;
@@ -103,6 +103,7 @@ function Lists({group, onSettings}: {group: string; onSettings: (w: HomeWidget) 
 function WatchOptions({group, visible, onClose, onLeave}: {group: string; visible: boolean; onClose: () => void; onLeave: () => void}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
+  const sheetStyles = useSheetStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const watch = useWatchLists();
   const lists = watch.lists.filter((l) => !isAssetsList(l.id));
@@ -127,7 +128,7 @@ function WatchOptions({group, visible, onClose, onLeave}: {group: string; visibl
         }))}
         rest={[]}
         last={
-          <View style={styles.group}>
+          <View style={sheetStyles.group}>
             <Picks label={t('mobile.widgets.rows')} of={ROWS.watchlist} value={rows} onPick={(n) => set(group, 'watchlist', {rows: n})} />
           </View>
         }
@@ -141,19 +142,20 @@ function WatchOptions({group, visible, onClose, onLeave}: {group: string; visibl
 function Options({group, widget, visible, onClose}: {group: string; widget: ListWidget; visible: boolean; onClose: () => void}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
+  const sheetStyles = useSheetStyles(makeStyles);
   const {rows, hideSmall, days} = widgetOptions(useWidgetOptions((s) => s.of[group]), widget);
   const set = useWidgetOptions((s) => s.set);
   return (
     <Sheet visible={visible} title={t('mobile.widgets.settings_of', {name: t(`mobile.widgets.${widget}`)})} onClose={onClose}>
-      <View style={styles.group}>
+      <View style={sheetStyles.group}>
         {widget === 'activity' ? (
           <Picks label={t('mobile.widgets.days')} of={DAYS} value={days} onPick={(n) => set(group, widget, {days: n})} />
         ) : null}
         <Picks label={t(widget === 'assets' ? 'mobile.widgets.top_assets' : 'mobile.widgets.rows')} of={ROWS[widget]} value={rows} onPick={(n) => set(group, widget, {rows: n})} line={widget === 'activity'} />
         {widget === 'assets' ? (
-          <View style={[styles.row, styles.line]}>
-            <Text style={styles.label}>{t('mobile.widgets.hide_small')}</Text>
-            <Switch style={styles.toggle} value={hideSmall} onValueChange={(v) => set(group, widget, {hideSmall: v})} accessibilityLabel={t('mobile.widgets.hide_small')} />
+          <View style={[sheetStyles.row, sheetStyles.line]}>
+            <Text style={sheetStyles.label}>{t('mobile.widgets.hide_small')}</Text>
+            <Switch style={sheetStyles.toggle} value={hideSmall} onValueChange={(v) => set(group, widget, {hideSmall: v})} accessibilityLabel={t('mobile.widgets.hide_small')} />
           </View>
         ) : null}
       </View>

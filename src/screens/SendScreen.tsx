@@ -48,7 +48,7 @@ import type {Position} from '@/vault/positions';
 import {isQueuedStake} from '@/vault/lido';
 
 import {useT} from '@/i18n';
-import {useColors, useStyles, type Colors, MONO} from '@/theme';
+import {useColors, useSheetStyles, useStyles, type Colors, MONO} from '@/theme';
 import {displaySymbol, fmtNum, fmtShort, asShown, shortAddress} from '@/core/format';
 import {quoteRelayFeeUsd, relayGasFor} from '@/vault/fee-quote';
 import {useFeeFloor} from '@/vault/useFeeFloor';
@@ -153,6 +153,7 @@ function AvatarIcon({color}: {color: string}) {
 export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
+  const sheetStyles = useSheetStyles(makeStyles);
   const c = useColors();
   const {height: screenHeight} = useWindowDimensions();
   const unlocked = useWallet((s) => s.unlocked);
@@ -1003,28 +1004,28 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
                 return (
                   <Pressable
                     key={key}
-                    style={[styles.pickRow, (o.queued || o.blocked || payeeOnly) && styles.pickRowOff]}
+                    style={[sheetStyles.pickRow, (o.queued || o.blocked || payeeOnly) && sheetStyles.pickRowOff]}
                     disabled={o.queued || o.blocked || payeeOnly}
                     onPress={() => choose(picker.k, o.asset.symbol, o.source)}>
                     <TokenIcon symbol={sym} size={30} badgeOnly={pastedOnly(o.asset.symbol)} network={network} />
-                    <View style={styles.pickCol}>
-                      <Text style={styles.pickLabel}>{o.source === 'free' ? sym : `${sym} ${sourceLabel(o.source)}`}</Text>
+                    <View style={sheetStyles.pickCol}>
+                      <Text style={sheetStyles.pickLabel}>{o.source === 'free' ? sym : `${sym} ${sourceLabel(o.source)}`}</Text>
                       {/* A pasted token is known by its address, not its name: shown in full. */}
-                      {pasted && !positionTokenOf(o.asset.symbol) ? <Text style={styles.pickAddr}>{asShown(pasted.address)}</Text> : null}
+                      {pasted && !positionTokenOf(o.asset.symbol) ? <Text style={sheetStyles.pickAddr}>{asShown(pasted.address)}</Text> : null}
                       {/* stETH: what goes to Bitty before the send, or why it cannot go yet. */}
                       {payeeOnly ? (
-                        <Text style={styles.pickNote}>{t('mobile.payments.position_token_payee_only', {token: sym})}</Text>
+                        <Text style={sheetStyles.pickNote}>{t('mobile.payments.position_token_payee_only', {token: sym})}</Text>
                       ) : o.blocked ? (
-                        <Text style={styles.pickNote}>{t('mobile.payments.position_token_blocked')}</Text>
+                        <Text style={sheetStyles.pickNote}>{t('mobile.payments.position_token_blocked')}</Text>
                       ) : Number(positionTokenOf(o.asset.symbol)?.fee ?? 0) > 0 ? (
-                        <Text style={styles.pickNote}>
+                        <Text style={sheetStyles.pickNote}>
                           {t('mobile.payments.position_token_fee', {fee: fmtShort(Number(positionTokenOf(o.asset.symbol)!.fee)), token: sym})}
                         </Text>
                       ) : null}
                       {/* Lido's ETH: shown so the vault's holding is not missing, but it pays out only after a claim. */}
-                      {o.queued ? <Text style={styles.pickNote}>{t('mobile.payments.source_needs_claim')}</Text> : null}
+                      {o.queued ? <Text style={sheetStyles.pickNote}>{t('mobile.payments.source_needs_claim')}</Text> : null}
                     </View>
-                    <Text style={styles.pickSub}>
+                    <Text style={sheetStyles.pickSub}>
                       {(o.source === 'free' || o.source === 'reserve') && balanceReadFailed(bal.balances, o.asset.symbol)
                         ? '—'
                         : o.queued
@@ -1040,13 +1041,13 @@ export function SendScreen({anyone = false}: {anyone?: boolean} = {}) {
                 );
               })}
           {(picker == null ? [] : elsewhereFor(picker.k)).map((r) => (
-            <Pressable key={`${r.network}:${r.address}`} style={styles.pickRow} onPress={() => chooseOn(r.network, r.symbol)}>
+            <Pressable key={`${r.network}:${r.address}`} style={sheetStyles.pickRow} onPress={() => chooseOn(r.network, r.symbol)}>
               <TokenIcon symbol={r.symbol} uri={r.icon} size={30} network={r.network} />
-              <View style={styles.pickCol}>
-                <Text style={styles.pickLabel}>{displaySymbol(r.symbol)}</Text>
-                <Text style={styles.pickNote}>{networkLabel(r.network, t)}</Text>
+              <View style={sheetStyles.pickCol}>
+                <Text style={sheetStyles.pickLabel}>{displaySymbol(r.symbol)}</Text>
+                <Text style={sheetStyles.pickNote}>{networkLabel(r.network, t)}</Text>
               </View>
-              <Text style={styles.pickSub}>{fmtNum(r.free ?? 0)}</Text>
+              <Text style={sheetStyles.pickSub}>{fmtNum(r.free ?? 0)}</Text>
             </Pressable>
           ))}
           <AddByAddress

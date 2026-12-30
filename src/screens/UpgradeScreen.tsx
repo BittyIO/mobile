@@ -74,8 +74,10 @@ export function UpgradeScreen() {
   const allConfirm = useConfirmAction();
   const adapterUps = (adapters.statuses ?? []).flatMap((s) => (s.upgrade ? [s.upgrade] : []));
   const items = [
-    ...(version.target ? [{label: t('mobile.settings.upgrade_vault_name'), from: version.target.from ?? '?', to: version.target.to ?? '?'}] : []),
+    ...(version.target ? [{key: 'vault', icon: <Image source={require('@/assets/logo.png')} style={styles.logo} />, label: t('mobile.settings.upgrade_vault_name'), from: version.target.from ?? '?', to: version.target.to ?? '?'}] : []),
     ...adapterUps.map((u) => ({
+      key: u.oldProtocol as string,
+      icon: <ProtocolIcon name={protocolDisplayName(u.name)} size={29} />,
       label: t('mobile.settings.upgrade_adapter', {name: protocolDisplayName(u.name)}),
       from: formatVersion(u.currentVersion),
       to: formatVersion(u.latestVersion),
@@ -116,7 +118,7 @@ export function UpgradeScreen() {
     if (!upgradeGate.allowed) return Alert.alert(t('mobile.settings.upgrade_all'), t(gateReasonKey(upgradeGate)!));
     allConfirm.ask({
       title: t('mobile.settings.upgrade_all'),
-      message: items.map((i) => `${i.label}: ${i.from} → ${i.to}`).join('\n'),
+      rows: items.map((i) => ({key: i.key, icon: i.icon, label: i.label, value: `${i.from} → ${i.to}`})),
       gas: relayGasFor({setup: true}),
       run: runAll,
     });

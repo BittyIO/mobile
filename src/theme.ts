@@ -1,4 +1,4 @@
-import {useEffect, useMemo} from 'react';
+import {createContext, useContext, useEffect, useMemo} from 'react';
 import {Appearance, Platform, StyleSheet, useColorScheme} from 'react-native';
 import {create} from 'zustand';
 import {MMKV} from 'react-native-mmkv';
@@ -67,6 +67,20 @@ export const DARK: Colors = {
   buy: '#059669',
   sell: '#E11D48',
   overlay: 'rgba(0,0,0,0.6)',
+};
+
+/**
+ * Dark, inside a popup sheet: every surface one step up, as iOS draws what is presented over a page.
+ * The pages' ground is black, and a sheet on it in the same black could not be told from the page.
+ */
+export const DARK_SHEET: Colors = {
+  ...DARK,
+  bg: '#1C1C1E',
+  card: '#2C2C2E',
+  cardAlt: '#3A3A3C',
+  buttonSecondary: '#3A3A3C',
+  elevated: '#3A3A3C',
+  border: '#48484A',
 };
 
 export const LIGHT: Colors = {
@@ -146,9 +160,19 @@ export function useIsDark(): boolean {
   return appearance === 'system' ? system !== 'light' : appearance === 'dark';
 }
 
-/** The active palette. */
+/** Whether this is drawn in a popup sheet, which has surfaces of its own in the dark ({@link DARK_SHEET}). */
+export const InSheet = createContext(false);
+export const useInSheet = () => useContext(InSheet);
+
+/** The active palette: the sheets' own, for anything drawn in one. */
 export function useColors(): Colors {
-  return useIsDark() ? DARK : LIGHT;
+  const inSheet = useInSheet();
+  return useIsDark() ? (inSheet ? DARK_SHEET : DARK) : LIGHT;
+}
+
+/** The sheets' palette, for a page that styles what it puts in a sheet: its own hooks run outside it. */
+export function useSheetColors(): Colors {
+  return useIsDark() ? DARK_SHEET : LIGHT;
 }
 
 /**
@@ -157,5 +181,11 @@ export function useColors(): Colors {
  */
 export function useStyles<T extends StyleSheet.NamedStyles<T>>(make: (c: Colors) => T): T {
   const c = useColors();
+  return useMemo(() => make(c), [c, make]);
+}
+
+/** {@link useStyles} in the sheets' palette ({@link useSheetColors}). */
+export function useSheetStyles<T extends StyleSheet.NamedStyles<T>>(make: (c: Colors) => T): T {
+  const c = useSheetColors();
   return useMemo(() => make(c), [c, make]);
 }

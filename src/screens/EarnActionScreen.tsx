@@ -36,7 +36,7 @@ import {feeWeth, feeCoinForSpend, resolveFeeReserve, reserveHeld, useWethFeeCoin
 import type {RootStackParamList} from '@/App';
 import {FormSheet, FORM_SHEET_BODY} from '@/components/FormSheet';
 import {AvailableLine} from '@/components/AvailableLine';
-import {useColors, useStyles, type Colors, MONO} from '@/theme';
+import {useColors, useSheetStyles, useStyles, type Colors, MONO} from '@/theme';
 import {displaySymbol, fmtNum, fmtShort, floor6, round6} from '@/core/format';
 import {useT} from '@/i18n';
 import {useAssetCatalog} from '@/core/asset-catalog';
@@ -57,6 +57,7 @@ const FIRST_STAKE = '0.0001';
 export function EarnActionScreen() {
   const {t} = useT();
   const styles = useStyles(makeStyles);
+  const sheetStyles = useSheetStyles(makeStyles);
   const c = useColors();
   const {params} = useRoute<RouteProp<RootStackParamList, 'EarnAction'>>();
   const isDeposit = params.mode === 'deposit';
@@ -572,11 +573,11 @@ export function EarnActionScreen() {
             carries. On a deposit it is the vault's balance; on a withdrawal it is what the position
             holds, which the route hands over. */}
         <AvailableLine amount={Number(max ?? 0)} symbol={targetSymbol} onPress={() => setAmount(max!)} />
-        <View style={styles.field}>
-          <Text style={styles.fieldLabel}>{t('vault.amount')}</Text>
-          <View style={styles.fieldRight}>
+        <View style={sheetStyles.field}>
+          <Text style={sheetStyles.fieldLabel}>{t('vault.amount')}</Text>
+          <View style={sheetStyles.fieldRight}>
             <TextInput
-              style={[styles.fieldInput, over && styles.fieldInputOver]}
+              style={[sheetStyles.fieldInput, over && sheetStyles.fieldInputOver]}
               keyboardType="decimal-pad"
               placeholder="0"
               placeholderTextColor={c.subtext}
@@ -590,8 +591,8 @@ export function EarnActionScreen() {
             {Number(amount) > 0 ? (
               <ClearBtn onPress={() => setAmount('')} />
             ) : hasMax ? (
-              <Pressable onPress={() => setAmount(max!)} style={styles.maxPill}>
-                <Text style={styles.maxText}>{t('common.max')}</Text>
+              <Pressable onPress={() => setAmount(max!)} style={sheetStyles.maxPill}>
+                <Text style={sheetStyles.maxText}>{t('common.max')}</Text>
               </Pressable>
             ) : null}
             {/**
@@ -608,12 +609,12 @@ export function EarnActionScreen() {
               * and a withdrawal is pinned to the position it is taking apart.
               */}
             {canPickSource ? (
-              <Pressable style={styles.symPill} onPress={() => setPicker(true)} hitSlop={6}>
+              <Pressable style={sheetStyles.symPill} onPress={() => setPicker(true)} hitSlop={6}>
                 <TokenIcon symbol={targetSymbol} size={20} network={network} />
-                <Text style={styles.fieldSym}>{displaySymbol(targetSymbol)}</Text>
+                <Text style={sheetStyles.fieldSym}>{displaySymbol(targetSymbol)}</Text>
                 {/* Where it comes from, when not the free balance — as the order sheet's pay pill says. */}
                 {tickedPositions.length ? (
-                  <Text style={styles.sourceTag}>
+                  <Text style={sheetStyles.sourceTag}>
                     {[...new Set(tickedPositions.map((p) => t(p.kind === 'supplied' ? 'vault.lending' : 'vault.yielding')))].join(' · ')}
                   </Text>
                 ) : null}
@@ -629,9 +630,9 @@ export function EarnActionScreen() {
                 </Svg>
               </Pressable>
             ) : (
-              <View style={styles.symPill}>
+              <View style={sheetStyles.symPill}>
                 <TokenIcon symbol={targetSymbol} size={20} network={network} />
-                <Text style={styles.fieldSym}>{displaySymbol(targetSymbol)}</Text>
+                <Text style={sheetStyles.fieldSym}>{displaySymbol(targetSymbol)}</Text>
               </View>
             )}
           </View>
@@ -639,7 +640,7 @@ export function EarnActionScreen() {
 
         {/* The error stays with the field that caused it, where the order sheet puts its own. */}
         {over ? (
-          <Text style={styles.overText}>
+          <Text style={sheetStyles.overText}>
             {t('vault.exceeds_balance')} · {fmtNum(Number(max))} {displaySymbol(targetSymbol)}
           </Text>
         ) : null}
@@ -653,45 +654,45 @@ export function EarnActionScreen() {
         />
 
         {offerStopAuto ? (
-          <View style={styles.stopAuto}>
-            <View style={styles.stopAutoRow}>
-              <Text style={styles.stopAutoLabel}>{t(params.lend ? 'mobile.earn.stop_auto_supply' : 'mobile.earn.stop_auto_yield')}</Text>
+          <View style={sheetStyles.stopAuto}>
+            <View style={sheetStyles.stopAutoRow}>
+              <Text style={sheetStyles.stopAutoLabel}>{t(params.lend ? 'mobile.earn.stop_auto_supply' : 'mobile.earn.stop_auto_yield')}</Text>
               <Switch value={stopAuto} onValueChange={setStopAuto} />
             </View>
-            <Text style={styles.stopAutoWhy}>{t('mobile.earn.stop_auto_why', {symbol: displaySymbol(targetSymbol)})}</Text>
+            <Text style={sheetStyles.stopAutoWhy}>{t('mobile.earn.stop_auto_why', {symbol: displaySymbol(targetSymbol)})}</Text>
           </View>
         ) : null}
 
-        {reserveNotice ? <Text style={styles.notice}>{t(reserveNotice)}</Text> : null}
+        {reserveNotice ? <Text style={sheetStyles.notice}>{t(reserveNotice)}</Text> : null}
         {firstDeposit ? (
-          <Text style={styles.notice}>
+          <Text style={sheetStyles.notice}>
             {t(firstStakeShort ? 'mobile.earn.first_stake_short' : 'mobile.earn.first_stake', {amount: FIRST_STAKE})}
           </Text>
         ) : null}
 
-        {status === 'error' && err ? <Text style={styles.err}>{err}</Text> : null}
+        {status === 'error' && err ? <Text style={sheetStyles.err}>{err}</Text> : null}
 
         {/* Directly under the field, the way the order sheet puts its confirm under the amount.
             Pinned to the bottom it floated a long way from the thing it confirms, and in a short
             sheet it collided with it. */}
         {/* A lock refuses a deposit; a withdrawal still goes through. */}
         {walletOn ? (
-          <ConfirmButton onPress={onSubmit} disabled={!canSubmit} style={styles.submit} fee={walletFeeUsd != null} networkFeeUsd={walletFeeUsd ?? undefined} />
+          <ConfirmButton onPress={onSubmit} disabled={!canSubmit} style={sheetStyles.submit} fee={walletFeeUsd != null} networkFeeUsd={walletFeeUsd ?? undefined} />
         ) : (
           <>
             {/* Bitty's share of what it earns, last thing read before confirming: with the crown and the
                 full rate struck when premium is on, or bought with this deposit. */}
             {isDeposit && fee.full > 0 ? (
-              <View style={styles.feeLine}>
-                {premium.crown ? <PremiumIcon inline={false} /> : <Text style={styles.feeLabel}>{t('mobile.trade.bitty_fee')}</Text>}
+              <View style={sheetStyles.feeLine}>
+                {premium.crown ? <PremiumIcon inline={false} /> : <Text style={sheetStyles.feeLabel}>{t('mobile.trade.bitty_fee')}</Text>}
                 {/* The rate, then the crown that buys premium with this deposit. */}
-                <View style={styles.feeLead}>
-                  <EarnFeeRate style={styles.feeLabel} full={fee.full / 100} half={fee.premium / 100} halved={feeHalved} />
+                <View style={sheetStyles.feeLead}>
+                  <EarnFeeRate style={sheetStyles.feeLabel} full={fee.full / 100} half={fee.premium / 100} halved={feeHalved} />
                   {premium.element}
                 </View>
               </View>
             ) : null}
-            <ConfirmButton onPress={onSubmit} disabled={!canSubmit} gas={feeGas} style={styles.submit} locked={isDeposit && !depositGate.allowed} />
+            <ConfirmButton onPress={onSubmit} disabled={!canSubmit} gas={feeGas} style={sheetStyles.submit} locked={isDeposit && !depositGate.allowed} />
           </>
         )}
       </ScrollView>

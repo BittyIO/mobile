@@ -13,7 +13,7 @@ import {FIT} from '@/core/text-scale';
 import {protocolDisplayName} from '@/core/protocols';
 import type {HoldingData} from '@/vault/holding-rows';
 import {useT} from '@/i18n';
-import {useStyles, type Colors} from '@/theme';
+import {useSheetStyles, useStyles, type Colors} from '@/theme';
 
 /**
  * One asset on every network, in every wallet shown: what is held on each, tapped to trade it there. Where some of it earns,
@@ -52,6 +52,7 @@ export function AssetNetworksSheet({
 }) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
+  const sheetStyles = useSheetStyles(makeStyles);
   /** The rows whose positions were closed: they are open from the start. */
   const [shut, setShut] = useState<string[]>([]);
   useEffect(() => setShut([]), [row]);
@@ -65,44 +66,44 @@ export function AssetNetworksSheet({
   });
   return (
     <Sheet visible={visible} title={displaySymbol(row?.symbol)} bare onClose={onClose} onClosed={onClosed}>
-      <ScrollView showsVerticalScrollIndicator={false} bounces={false} style={styles.scroll}>
-        <View style={styles.list}>
+      <ScrollView showsVerticalScrollIndicator={false} bounces={false} style={sheetStyles.scroll}>
+        <View style={sheetStyles.list}>
           {items.map(({part, on, id, trade, legs, whose}) => {
             const open = legs.length > 0 && !shut.includes(id);
             return (
-              <View key={id} style={styles.card}>
+              <View key={id} style={sheetStyles.card}>
                 <Pressable
                   disabled={!trade}
                   accessibilityRole={trade ? 'button' : undefined}
-                  style={({pressed}) => [styles.row, pressed && styles.pressed]}
+                  style={({pressed}) => [sheetStyles.row, pressed && sheetStyles.pressed]}
                   onPress={() => {
                     if (trade) onSelect(trade);
                     onClose();
                   }}>
                   {/* The asset's own mark with the network's on its corner; the network is also read aloud. */}
                   <TokenIcon symbol={part.symbol} uri={part.icon} size={36} network={on} />
-                  <View style={styles.names}>
+                  <View style={sheetStyles.names}>
                     <Text
-                      style={styles.name}
+                      style={sheetStyles.name}
                       numberOfLines={1}
                       accessibilityLabel={on && t('mobile.home.asset_on_network', {symbol: displaySymbol(part.symbol), network: networkLabel(on, t)})}>
                       {displaySymbol(part.symbol)}
                     </Text>
                     {whose ? (
-                      <Text style={styles.whose} numberOfLines={1}>
+                      <Text style={sheetStyles.whose} numberOfLines={1}>
                         {whose}
                       </Text>
                     ) : null}
                   </View>
                   {/* Its own target where there is something to open; else a part of the row. */}
                   <Pressable
-                    style={styles.amounts}
+                    style={sheetStyles.amounts}
                     hitSlop={10}
                     disabled={!legs.length}
                     accessibilityRole={legs.length ? 'button' : undefined}
                     accessibilityState={legs.length ? {expanded: open} : undefined}
                     onPress={() => setShut((f) => (f.includes(id) ? f.filter((n) => n !== id) : [...f, id]))}>
-                    <Text {...FIT} style={[styles.total, !hidden && !part.total && styles.none]}>
+                    <Text {...FIT} style={[sheetStyles.total, !hidden && !part.total && sheetStyles.none]}>
                       {hidden ? (
                         MASK
                       ) : part.total == null ? (
@@ -110,18 +111,18 @@ export function AssetNetworksSheet({
                       ) : part.earned > 0 ? (
                         <>
                           <Amount v={fmtHolding(part.total - part.earned)} size={16} weight="600" />{' '}
-                          <Text style={styles.earned}>
-                            + <Amount v={fmtShort(part.earned)} size={13} color={styles.earned.color} weight="600" />
+                          <Text style={sheetStyles.earned}>
+                            + <Amount v={fmtShort(part.earned)} size={13} color={sheetStyles.earned.color} weight="600" />
                           </Text>
                         </>
                       ) : (
-                        <Amount v={fmtHolding(part.total)} size={16} weight="600" color={part.total ? undefined : styles.none.color} />
+                        <Amount v={fmtHolding(part.total)} size={16} weight="600" color={part.total ? undefined : sheetStyles.none.color} />
                       )}
                     </Text>
                   </Pressable>
                 </Pressable>
                 {open ? (
-                  <View style={styles.legs}>
+                  <View style={sheetStyles.legs}>
                     <Leg
                       icon={<TokenIcon symbol={part.symbol} uri={part.icon} size={20} />}
                       label={t('vault.balance')}

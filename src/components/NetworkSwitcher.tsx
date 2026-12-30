@@ -5,7 +5,7 @@ import {Sheet} from '@/components/Sheet';
 import {useT} from '@/i18n';
 import {kindOf, useNetwork, useNetworks, networkLabel, type NetworkKind} from '@/core/network-store';
 import Svg, {Circle, G, Path, Rect} from 'react-native-svg';
-import {useColors, useIsDark} from '@/theme';
+import {useColors, useIsDark, useSheetColors} from '@/theme';
 import type {Network} from '@/core/chain';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
@@ -181,7 +181,7 @@ function NetworkSheet({
   onClose: () => void;
 }) {
   const {t} = useT();
-  const c = useColors();
+  const c = useSheetColors();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 
   const columns = (['mainnets', 'testnets'] as const)
