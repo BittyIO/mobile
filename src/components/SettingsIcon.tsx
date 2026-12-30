@@ -227,8 +227,11 @@ export function SettingsIcon({name, size = 29, round = false}: {name: SettingsIc
           // lucide Zap: Quick actions.
           <Path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" {...c} />
         ) : name === 'activity' ? (
-          // lucide Activity.
-          <Path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" {...c} />
+          // The clock of Home's Activity button (ActionIcon `history`): all that was done, not only trades.
+          <>
+            <Circle cx={12} cy={12} r={9} {...c} />
+            <Path d="M12 7.5V12l3 2" {...c} />
+          </>
         ) : name === 'rate' ? (
           // lucide Star: rate Bitty in the App Store or Google Play.
           <Path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" {...c} />

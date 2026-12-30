@@ -4,6 +4,7 @@ import {parseAbi, type Address} from 'viem';
 import {walletMode} from '@/core/account-mode';
 import {vaultAddressOf} from '@/core/active-vault';
 import {isTronNetwork, publicClientFor, type Network} from '@/core/chain';
+import {useAllNetworks} from '@/core/network-view';
 import {getPref, setPref} from '@/core/prefs';
 import {useVaults, walletKeyOf, type VaultRef} from '@/core/vault-store';
 import {onlyWatched, type Says} from '@/core/watch-rule';
@@ -135,6 +136,23 @@ export function useWatchOnly(entries: VaultRef[], networks: Network[]): Set<numb
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sig, watched, vaults, laterKeys, seen],
   );
+}
+
+/** Whether the entry `index` can only be watched on every network: its icon is the eye then. By what is known; the page reads it ({useWatchOnly}). */
+export function useOnlyWatched(index: number | undefined): boolean {
+  const every = useAllNetworks();
+  const vaults = useVaults((s) => s.vaults);
+  const laterKeys = useRotationStore((s) => s.keys);
+  const seen = useOwners((s) => s.seen);
+  const nets = every.join(',');
+  return useMemo(() => {
+    const v = index == null ? undefined : vaults.find((x) => x.index === index);
+    if (!v) return false;
+    if (v.watch) return true;
+    const at = walletKeyOf(v.index, vaults);
+    return at.startsWith('0x') && onlyWatched(every.filter((n) => !isTronNetwork(n)).map((n) => saysOf(n, at, vaults, seen)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index, nets, vaults, laterKeys, seen]);
 }
 
 /** The smart wallet in front can only be watched on `network`: its pages show it, their buttons are off. */

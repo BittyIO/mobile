@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Animated, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
+import {initialWindowMetrics, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {InSheet, SHEET_RADIUS} from '@/components/SheetCard';
 import {useSheetAnim} from '@/components/useSheetAnim';
 import {useT} from '@/i18n';
@@ -33,6 +34,7 @@ export function Sheet({
   onClosed,
   children,
   height,
+  tall = false,
   done,
   right,
   titleNode,
@@ -49,6 +51,8 @@ export function Sheet({
   children: React.ReactNode;
   /** Overrides the shared height, in points. */
   height?: number;
+  /** As tall as the forms (Supply, Deposit: {FormSheet}), up to the same line under the clock: for a list too long for the shared height. */
+  tall?: boolean;
   /**
    * Label the dismiss control "Done" instead of drawing a ✕.
    *
@@ -70,6 +74,7 @@ export function Sheet({
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const {height: screenHeight} = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const {mounted, sheetStyle, backdropStyle, panHandlers, requestClose} = useSheetAnim(visible, onClose);
   const wasMounted = useRef(mounted);
   const closed = useRef(onClosed);
@@ -147,8 +152,9 @@ export function Sheet({
 
   // 72 leaves a strip of backdrop above the card, so it never reads as a full-screen page.
   // A height of its own is of what is in it, reckoned before what is under the title was in a card.
-  const wanted = height != null ? height + SHEET_TOP + 20 : Math.round(screenHeight * SHEET_HEIGHT_RATIO);
-  const sheetHeight = Math.min(wanted, screenHeight - keyboard - 72);
+  const above = tall ? (insets.top || initialWindowMetrics?.insets.top || 44) + 8 : 72;
+  const wanted = tall ? screenHeight : height != null ? height + SHEET_TOP + 20 : Math.round(screenHeight * SHEET_HEIGHT_RATIO);
+  const sheetHeight = Math.min(wanted, screenHeight - keyboard - above);
   return (
     <Modal transparent visible={mounted} animationType="none" onRequestClose={requestClose}>
       <Animated.View style={[StyleSheet.absoluteFill, styles.shade, backdropStyle]} />

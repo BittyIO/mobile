@@ -80,7 +80,7 @@ export function AccountActivityScreen() {
           {failed.length ? <Text style={styles.err}>{t('mobile.home.activity_incomplete', {networks: failed.map((n) => networkLabel(n, t)).join(', ')})}</Text> : null}
         </>
       }
-      ListEmptyComponent={waiting ? <ActivityIndicator color={c.accent} /> : <Text style={styles.note}>{t('vault.no_operations')}</Text>}
+      ListEmptyComponent={waiting ? <ActivityIndicator color={c.accent} /> : <Text style={styles.note}>{t('mobile.home.no_activity')}</Text>}
       onEndReached={() => more && setPages((n) => n + 1)}
       onEndReachedThreshold={0.6}
       ListFooterComponent={more || (waiting && rows.length > 0) ? <ActivityIndicator color={c.subtext} style={styles.more} /> : null}

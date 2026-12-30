@@ -5,6 +5,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Path} from 'react-native-svg';
 import {create} from 'zustand';
 import {AddAccountSheet} from '@/components/AddAccountSheet';
+import {DragList} from '@/components/DragList';
 import {SideSwipe, type SideDrag} from '@/components/SideSwipe';
 import {PhraseAvatar, useGroupName} from '@/components/PhraseAvatar';
 import {TabIcon} from '@/components/TabIcon';
@@ -17,12 +18,14 @@ import {keepNamesOf} from '@/core/user-names';
 import {keepPicturesOf} from '@/core/user-pictures';
 import {useVaults} from '@/core/vault-store';
 import {groupOf, otherUsers, ownGroupOf, pickGroup, useGroup, walletsOf} from '@/core/wallet-groups';
+import {inOrder, keepOrderOf, useWalletOrder} from '@/core/wallet-order';
 import {listPhrases, usePhrasesVersion} from '@/wallet/keyring';
 import {useT} from '@/i18n';
 import {useColors, useIsDark, useStyles, type Colors} from '@/theme';
 
 /** Whether the drawer is out, or being pulled out or not by a finger (`dragging`). */
 const useDrawer = create<{open: boolean; dragging: boolean}>(() => ({open: false, dragging: false}));
+const keepOrder = (ids: string[]) => useWalletOrder.getState().set(ids);
 /** How far out it is, 0 to 1: moved by the finger, else on its way to where `open` says. */
 const shown = new Animated.Value(0);
 const drawerWidth = () => Math.min(330, Dimensions.get('window').width * 0.84);
@@ -127,7 +130,7 @@ export function DrawerFrame({children}: {children: React.ReactNode}) {
 /**
  * Choose account, in the drawer. Every account: the seed phrases, then each imported key, multisig and watched
  * address. The one in front has its row tinted; tapping another puts it in front; Home is of it. A ⋯ opens an account's
- * details, the one place its name and picture are changed (AccountDetailScreen). A new one is the plus beside the
+ * details, the one place its name and picture are changed (AccountDetailScreen). Held, a row is moved to another place. A new one is the plus beside the
  * title (AddAccountSheet). Last, always in sight, Settings, the whole app's.
  */
 function Accounts() {
@@ -147,6 +150,7 @@ function Accounts() {
     keepNamesOf(ids);
     keepWidgetsOf(ids);
     keepListsOf(ids);
+    keepOrderOf(ids);
   }, []);
 
   const details = (id: string) => {
@@ -164,6 +168,7 @@ function Accounts() {
   // The accent's tint as it is over the drawer's own colour: solid, for the rings between the little icons to match.
   const chosen = useIsDark() ? '#192F46' : '#E2F0FF';
 
+  const accounts = inOrder([...listPhrases().map((p) => p.id), ...otherUsers(vaults)], useWalletOrder((s) => s.order));
   const row = (id: string) => {
     const wallets = walletsOf(id, vaults);
     const count = wallets.length;
@@ -171,7 +176,6 @@ function Accounts() {
     const on = id === front;
     return (
       <Pressable
-        key={id}
         style={({pressed}) => [styles.row, styles.wallet, on && {backgroundColor: chosen}, pressed && styles.pressed]}
         onPress={() => {
           // One with every wallet hidden has nothing to put in front.
@@ -203,7 +207,6 @@ function Accounts() {
     );
   };
 
-  const accounts = [...listPhrases().map((p) => p.id), ...otherUsers(vaults)];
   return (
     <View style={[styles.all, {paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8}]} accessibilityViewIsModal>
       <View style={styles.head}>
@@ -222,7 +225,8 @@ function Accounts() {
         </Pressable>
       </View>
       <ScrollView style={styles.all} showsVerticalScrollIndicator={false}>
-        {accounts.map(row)}
+        {/* Not from the ⋯: held or not, that is the way to the details. */}
+        <DragList ids={accounts} render={row} onOrder={keepOrder} look={{radius: 16, inset: 8, rest: c.card, up: c.elevated, end: 52}} />
       </ScrollView>
       <Pressable style={({pressed}) => [styles.row, styles.divider, pressed && styles.pressed]} onPress={settings} accessibilityRole="button">
         <TabIcon name="Settings" color={c.text} size={24} />
@@ -244,7 +248,7 @@ const makeStyles = (c: Colors) =>
     title: {color: c.text, fontSize: 22, fontWeight: '700', flexShrink: 1},
     row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 68, paddingVertical: 12, paddingHorizontal: 16},
     // In from the drawer's sides, for the tint's round corners; what is in it stays in line with the title.
-    wallet: {marginHorizontal: 8, paddingHorizontal: 8, borderRadius: 16},
+    wallet: {paddingHorizontal: 8, borderRadius: 16},
     divider: {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
     text: {flex: 1, gap: 4},
     name: {color: c.text, fontSize: 16, fontWeight: '600'},

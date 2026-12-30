@@ -1,4 +1,4 @@
-import {Alert, Linking} from 'react-native';
+import {Alert, Linking, Platform} from 'react-native';
 import {API_BASE, apiFetch} from '@/core/chain';
 import {APP_VERSION} from '@/core/app-version';
 
@@ -10,8 +10,14 @@ import {APP_VERSION} from '@/core/app-version';
  * TestFlight, which the lookup does not know, and the server answers for both — its own figures now,
  * the App Store's once the app is listed there. `minimum` is the floor below which the prompt has no
  * "Later".
+ *
+ * The two stores hold different versions, so the question says which phone is asking. Android always
+ * goes to our download page, which has the APK beside Google Play: many Android phones have no
+ * Google Play, and a TestFlight link opens nothing there.
  */
 export type UpdateInfo = {latest: string; minimum: string; url: string};
+
+const DOWNLOAD_PAGE = 'https://bitty.io/download';
 
 const CURRENT = APP_VERSION.replace(/^v/, '');
 
@@ -29,10 +35,11 @@ export function compareVersions(a: string, b: string): number {
 /** The server's answer, or null when it could not be asked. */
 export async function fetchUpdateInfo(): Promise<UpdateInfo | null> {
   try {
-    const res = await apiFetch(`${API_BASE}/api/app/version`);
+    const res = await apiFetch(`${API_BASE}/api/app/version?platform=${Platform.OS}`);
     if (!res.ok) return null;
     const j = (await res.json()) as Partial<UpdateInfo>;
-    return j.latest && j.url ? {latest: j.latest, minimum: j.minimum ?? '0', url: j.url} : null;
+    const url = Platform.OS === 'android' ? DOWNLOAD_PAGE : j.url;
+    return j.latest && url ? {latest: j.latest, minimum: j.minimum ?? '0', url} : null;
   } catch {
     return null;
   }

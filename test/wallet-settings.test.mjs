@@ -271,8 +271,15 @@ test('an imported key, a multisig or a watched address already on the phone move
   // On from one wallet to another, taking along what had been added to it.
   p.vaults().add('0x5555555555555555555555555555555555555555', {phrase: 'two', account: 0});
   assert.deepEqual(can('two'), [KEY, MULTI, WATCH]);
+  // Any of them, inside a wallet, can be one of its own: from the plus of Choose wallet.
+  const inside = () => Array.from(p.groups.importedInside(p.vaults().vaults), (x) => x.own);
+  assert.deepEqual(inside(), [KEY, MULTI, WATCH]);
+  p.groups.moveOut(MULTI);
+  assert.deepEqual([inside(), others(), count('main')], [[KEY, WATCH], [MULTI], 4]);
+  p.groups.moveToAccount(MULTI, 'main');
   p.groups.moveToAccount(WATCH, KEY);
   p.groups.moveToAccount(KEY, 'two');
+  assert.deepEqual(inside(), [KEY, MULTI, WATCH]);
   assert.deepEqual([count('main'), count('two'), others()], [3, 3, []]);
   // And out again, by itself with what was added to it; the same after a relaunch.
   p.groups.moveOut(KEY);
