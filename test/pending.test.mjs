@@ -313,10 +313,52 @@ test('foreground checks the receipt before showing confirmation unavailable afte
   assert.equal(shown.includes(true), false);
 });
 
-test('old pending payments stop tracking and old legacy drops stay out of the polling queue', async t => {
+test('a foreground RPC outage gets two short retries before slow polling resumes', async t => {
+  const app = tracker(t, () => { throw outage(); });
+  app.send();
+  await flush();
+  app.appState.moveTo('background');
+  t.mock.timers.setTime(1_000 + 31 * 60_000);
+  app.appState.moveTo('active');
+  await flush();
+  const reads = () => app.calls.filter(([method]) => method === 'eth_getTransactionReceipt').length;
+  assert.equal(reads(), 2);
+  assert.equal(app.notice().kind, 'pending');
+  t.mock.timers.tick(POLL);
+  await flush();
+  assert.equal(reads(), 3);
+  assert.equal(app.notice().kind, 'pending');
+  t.mock.timers.tick(POLL);
+  await flush();
+  assert.equal(reads(), 4);
+  assert.equal(app.notice().kind, 'unconfirmed');
+  t.mock.timers.tick(5 * 60_000 - 1);
+  await flush();
+  assert.equal(reads(), 4);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(reads(), 5);
+});
+
+test('after a day away the last receipt check settles a mined payment before tracking stops', async t => {
+  const app = tracker(t, () => Date.now() >= DAY ? receipt(hash, '0x1') : null, {readNonce: () => '0x7'});
+  app.send();
+  await flush();
+  app.appState.moveTo('background');
+  t.mock.timers.setTime(1_000 + DAY + POLL);
+  app.appState.moveTo('active');
+  await flush();
+  assert.equal(app.notice().kind, 'success');
+  assert.equal(app.calls.filter(([method]) => method === 'eth_getTransactionReceipt').length, 2);
+});
+
+test('old pending payments get one final receipt check and old legacy drops stay out of the polling queue', async t => {
   const common = {network: 'mainnet', title: 'Send ETH', submittedAt: 1_000};
   const nearingDeadline = '0x' + '9'.repeat(64);
-  const app = tracker(t, () => { throw outage(); }, {saved: [
+  const app = tracker(t, id => {
+    if (id === hash) return receipt(hash, '0x0');
+    throw outage();
+  }, {saved: [
     {...common, hash, status: 'pending'},
     {...common, hash: replacement, status: 'dropped'},
     {...common, hash: nearingDeadline, submittedAt: 16_000, status: 'pending'},
@@ -324,10 +366,11 @@ test('old pending payments stop tracking and old legacy drops stay out of the po
   t.mock.timers.setTime(1_000 + DAY);
   app.resumePending();
   await flush();
-  assert.equal(app.usePending.getState().txs[0].status, 'unresolved');
+  assert.equal(app.usePending.getState().txs[0].status, 'failed');
   assert.equal(app.usePending.getState().txs[1].status, 'dropped');
   assert.equal(app.usePending.getState().txs[2].status, 'pending');
-  assert.deepEqual(app.calls.filter(([method]) => method === 'eth_getTransactionReceipt').map(([, params]) => params[0]), [nearingDeadline]);
+  const reads = () => app.calls.filter(([method]) => method === 'eth_getTransactionReceipt').map(([, params]) => params[0]);
+  assert.deepEqual(reads(), [hash, nearingDeadline]);
 
   const beforeExpiry = app.calls.length;
   t.mock.timers.tick(15_000);
@@ -335,5 +378,6 @@ test('old pending payments stop tracking and old legacy drops stay out of the po
   assert.equal(app.usePending.getState().txs[2].status, 'unresolved');
   app.reopen().resumePending();
   await flush();
-  assert.equal(app.calls.length, beforeExpiry);
+  assert.deepEqual(reads(), [hash, nearingDeadline, nearingDeadline]);
+  assert.equal(app.calls.length, beforeExpiry + 1);
 });

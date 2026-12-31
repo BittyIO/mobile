@@ -249,6 +249,7 @@ async function watchEvm(hash: Hex, network: Network) {
   let match: {hash: Hex; samePayment: boolean} | undefined;
   let wake: (() => void) | undefined;
   let resumed = false;
+  let resumeRetries = 0;
   const sub = AppState.addEventListener('change', (state) => {
     if (state === 'active') {
       resumed = true;
@@ -260,10 +261,15 @@ async function watchEvm(hash: Hex, network: Network) {
     for (let tx = pendingTx(hash); tx; tx = pendingTx(hash)) {
       const deadline = tx.submittedAt + MAX_TRACKING_AGE_MS;
       if (Date.now() >= deadline) {
-        finishCheck(hash, 'unresolved');
+        // The app may have slept through mining. Check once without starting another polling cycle.
+        const result = await readEvmReceipt(client, hash);
+        finishCheck(hash, result ?? 'unresolved');
         return;
       }
       const fastUntil = tx.submittedAt + FAST_POLL_WINDOW_MS;
+      // Connectivity can lag behind the foreground event. Retry errors briefly at the normal cadence.
+      if (resumed) resumeRetries = 2;
+      let retrySoon = false;
       resumed = false;
       if (AppState.currentState === 'active') {
         const result = await readEvmReceipt(client, hash);
@@ -271,6 +277,8 @@ async function watchEvm(hash: Hex, network: Network) {
           finishCheck(hash, result);
           return;
         }
+        retrySoon = result === undefined && resumeRetries > 0;
+        resumeRetries = retrySoon ? resumeRetries - 1 : 0;
 
         let evm = tx.evm;
         if (!evm) {
@@ -316,7 +324,7 @@ async function watchEvm(hash: Hex, network: Network) {
           finishCheck(hash, 'dropped');
           return;
         }
-        if (AppState.currentState === 'active' && Date.now() >= fastUntil && !tx.confirmationUnavailable) {
+        if (!retrySoon && AppState.currentState === 'active' && Date.now() >= fastUntil && !tx.confirmationUnavailable) {
           finishCheck(hash, 'unconfirmed');
         }
       }
@@ -324,7 +332,7 @@ async function watchEvm(hash: Hex, network: Network) {
       const now = Date.now();
       let next = deadline;
       if (AppState.currentState === 'active') {
-        next = now < fastUntil ? Math.min(now + POLL_MS, fastUntil) : now + RECHECK_MS;
+        next = now < fastUntil ? Math.min(now + POLL_MS, fastUntil) : now + (retrySoon ? POLL_MS : RECHECK_MS);
       }
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, Math.max(0, Math.min(next, deadline) - now));
