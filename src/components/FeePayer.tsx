@@ -2,7 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
 import {SettingsGroup, makeSettingsStyles} from '@/components/SettingsRow';
 import {showAddress} from '@/components/ReceiveSheet';
-import {CopyButton} from '@/components/CopyButton';
+import {QrIcon} from '@/components/QrButton';
 import {Amount} from '@/components/Amount';
 import {useNetwork} from '@/core/network-store';
 import {useActiveFeePayer} from '@/vault/useFeePayer';
@@ -56,8 +56,8 @@ export function OwnerWalletCard() {
           <Text style={styles.addr} numberOfLines={2}>
             {wrappableAddress(owner)}
           </Text>
-          {/* Copies it here; the row's own tap opens the QR. */}
-          <CopyButton address={owner} />
+          {/* The row's own tap: copied there, by the network it counts on. */}
+          <QrIcon color={c.subtext} size={16} />
         </Pressable>
         <View style={styles.row}>
           <Text style={styles.rowTitle}>{t('mobile.fees.balance')}</Text>

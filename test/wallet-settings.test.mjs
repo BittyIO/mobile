@@ -53,6 +53,8 @@ function start(disk = {}) {
     groups: load('@/core/wallet-groups'),
     names: () => load('@/core/user-names'),
     widgets: () => load('@/core/home-widgets'),
+    find: () => load('@/core/find-account'),
+    home: () => load('@/core/home-view'),
     store: () => load('@/core/vault-store'),
     vaults: () => get('@/core/vault-store', 'useVaults'),
     language: () => get('@/core/language-store', 'useLanguage'),
@@ -451,4 +453,72 @@ test('a multisig is found though the key that created its wallet is here too, an
   assert.equal(its.safe, undefined);
   assert.equal(multisigEntryOf(its.index)?.safe, safe);
   assert.equal(multisigEntryOf(1), undefined);
+});
+
+test('Home on one account: only where the wallet has others, kept over a relaunch, each with widgets of its own', () => {
+  const p = start(before());
+  const {groupOf} = p.groups;
+  const all = () => p.vaults().vaults;
+  const ones = (x) => [...x.widgets().useHomeOne.getState().of];
+  const wallet = groupOf(all()[0], all());
+  assert.equal(groupOf(all()[1], all()), wallet);
+  p.home().homeOnFront();
+  assert.deepEqual(ones(p), [wallet]);
+  assert.deepEqual(ones(start(p.disk)), [wallet]);
+  // All accounts chosen again.
+  p.widgets().useHomeOne.getState().set(wallet, false);
+  assert.deepEqual(ones(start(p.disk)), []);
+  // Changed for one account: not for the other, nor for All accounts.
+  const {accountWidgets, useHomeWidgets, keepWidgetsOf} = p.widgets();
+  const {walletKeyOf} = p.store();
+  const [a, b] = [0, 1].map((i) => accountWidgets(walletKeyOf(i, all())));
+  assert.notEqual(a, b);
+  useHomeWidgets.getState().set(a, ['activity']);
+  assert.deepEqual({...useHomeWidgets.getState().of, [a]: [...useHomeWidgets.getState().of[a]]}, {[a]: ['actions', 'activity']});
+  // Its wallet gone, so is the choice; the accounts still on the phone keep theirs.
+  p.widgets().useHomeOne.getState().set(wallet, true);
+  keepWidgetsOf([a]);
+  assert.deepEqual(ones(p), []);
+  assert.deepEqual(Object.keys(useHomeWidgets.getState().of), [a]);
+});
+
+test('A wallet with one account has no choice to make', () => {
+  const p = start({'bitty.vaults': {vaults: JSON.stringify([{index: 0, name: '', owner: A}]), active: 0}});
+  p.home().homeOnFront();
+  assert.deepEqual([...p.widgets().useHomeOne.getState().of], []);
+});
+
+test('An account is found by its name or its address, and a long list opens on the one chosen', () => {
+  const {isAccount, rowInView} = start({}).find();
+  const one = (q) => isAccount(q, 'Savings 2', [A, SAFE]);
+  for (const q of ['', '  ', 'sav', 'SAVINGS', '2', A, A.toUpperCase().replace('0X', '0x'), '3333']) assert.equal(one(q), true, q);
+  // Two letters of an address are in nearly every one.
+  for (const q of ['0x', '11', 'trading', B]) assert.equal(one(q), false, q);
+  // 20 rows of 50 in a window of 400.
+  assert.equal(rowInView(-1, 20, 1000, 400), 0);
+  assert.equal(rowInView(1, 20, 1000, 400), 0);
+  assert.equal(rowInView(10, 20, 1000, 400), 325);
+  assert.equal(rowInView(19, 20, 1000, 400), 600);
+  // All in sight.
+  assert.equal(rowInView(5, 6, 300, 400), 0);
+});
+
+test('Hiding the account in front goes to another of its own wallet', () => {
+  const other = {index: 0, name: '', owner: SAFE, imported: true};
+  const p = start({'bitty.vaults': {vaults: JSON.stringify([other, {index: 1, name: '', owner: A}, {index: 2, name: '', owner: B}]), active: 1}});
+  p.home().hideAccount(1);
+  assert.equal(p.vaults().activeIndex, 2);
+  assert.equal(p.vaults().vaults.find((v) => v.index === 1).hidden, true);
+  // The last of its wallet: to the next wallet there is.
+  p.home().hideAccount(2);
+  assert.equal(p.vaults().activeIndex, 0);
+  // The last on the phone stays.
+  p.home().hideAccount(0);
+  assert.ok(!p.vaults().vaults.find((v) => v.index === 0).hidden);
+});
+
+test('Accounts by what they hold: the most first, not known yet after, given away last', () => {
+  const {byWorth} = start({}).find();
+  const holds = {a: 5, b: null, c: 90, d: 0, e: 200, f: 5};
+  assert.deepEqual([...byWorth(['a', 'b', 'c', 'd', 'e', 'f'], (x) => holds[x], (x) => x === 'e')], ['c', 'a', 'f', 'd', 'b', 'e']);
 });

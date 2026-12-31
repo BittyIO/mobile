@@ -1,5 +1,6 @@
 import {Alert} from 'react-native';
 import {showToast} from '@/components/Toast';
+import {nextInFront} from '@/core/home-view';
 import {useVaults, vaultLabel, type VaultRef} from '@/core/vault-store';
 import type {useT} from '@/i18n';
 import {multisigsOwnedBy} from '@/vault/safe-owners';
@@ -41,8 +42,10 @@ export async function confirmDeleteKey(key: `0x${string}`, t: T, onDeleted: () =
   ].filter(Boolean);
   const go = async () => {
     if (!(await unlockImported(key).catch(() => null))) return;
+    const next = nextInFront((v) => signedBy(v, key));
     try {
       await useWallet.getState().removeKey(key);
+      if (next != null) useWallet.getState().selectVault(next);
     } catch (e) {
       Alert.alert(t('vault.failed'), String((e as Error)?.message ?? e));
       return;

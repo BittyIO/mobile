@@ -9,17 +9,17 @@ import {useVaults} from '@/core/vault-store';
 import {importedElsewhere, importedInside, userKind} from '@/core/wallet-groups';
 import {useT} from '@/i18n';
 
+type Way = {key: string; icon: SettingsIconName; label: string; sub?: string; go: () => void};
+
 /**
- * Every way to get another account, in a sheet: a seed phrase, new or from elsewhere, a private key, a multisig,
- * an address to watch, or a hardware wallet. From the plus beside Choose account; there, in a
- * section under them, one of the imported accounts the phone has inside its wallets, to be a wallet of its own.
+ * Every way to get another account, each opening its own page: a seed phrase, new or from elsewhere, a private key, a multisig,
+ * an address to watch, or a hardware wallet; and, `second`, one of the imported accounts the phone has inside its wallets, to be a
+ * wallet of its own.
  *
- * `into`, from the plus on an account's details ({NewWalletButton}): a wallet for that account, so no other seed
- * phrases, and on a seed phrase's own its next wallet first; then, where there is any, one the phone already has
- * in another account. Each opens its own page
- * once the sheet has left the screen, after `onLeave`.
+ * `into`: a wallet for that account, so no other seed phrases, and on a seed phrase's own its next wallet first; then, where there is
+ * any, one the phone already has in another account.
  */
-export function AddAccountSheet({visible, into, onClose, onLeave}: {visible: boolean; into?: string; onClose: () => void; onLeave?: () => void}) {
+export function useAddWays(into?: string): {items: Way[]; second: Way[]} {
   const {t} = useT();
   const network = useNetwork((s) => s.network);
   // Tron has no multisigs.
@@ -27,7 +27,7 @@ export function AddAccountSheet({visible, into, onClose, onLeave}: {visible: boo
 
   const nav = navigationRef;
   const vaults = useVaults((s) => s.vaults);
-  const row = (key: string, icon: SettingsIconName, label: string, go: () => void, sub?: string): PickerItem & {go: () => void} => ({key, label, sub, icon: <SettingsIcon name={icon} size={36} />, go});
+  const row = (key: string, icon: SettingsIconName, label: string, go: () => void, sub?: string): Way => ({key, icon, label, sub, go});
   // Chosen on a page of its own (ImportedAccountsScreen).
   const imported = row('imported', 'wallet', t('mobile.walleticon.from_imported'), () => nav.navigate('ImportedAccounts', {into}));
   const items = [
@@ -52,26 +52,28 @@ export function AddAccountSheet({visible, into, onClose, onLeave}: {visible: boo
     ...(!into && __DEV__ && Platform.OS === 'android' ? [row('hardware', 'wallet', t('mobile.hardware.title'), () => nav.navigate('HardwareWallets'), 'USB')] : []),
   ];
 
-  const second = !into && importedInside(vaults).length ? [imported] : [];
+  return {items, second: !into && importedInside(vaults).length ? [imported] : []};
+}
 
+/** Those of the wallet `into`, in a sheet, from the ⋯ on its details ({WalletMenu}); the page comes once the sheet has left the screen. The drawer's are a page (AddWalletScreen). */
+export function AddAccountSheet({visible, into, onClose}: {visible: boolean; into: string; onClose: () => void}) {
+  const {t} = useT();
+  const {items} = useAddWays(into);
   const picked = useRef<(() => void) | null>(null);
   return (
     <PickerSheet
       visible={visible}
-      title={t(into ? 'mobile.account.add_wallet' : 'mobile.account.add_account')}
-      items={items}
-      more={second}
+      title={t('mobile.account.add_wallet')}
+      items={items.map((w): PickerItem => ({key: w.key, label: w.label, sub: w.sub, icon: <SettingsIcon name={w.icon} size={36} />}))}
       tall
       onSelect={(key) => {
-        picked.current = [...items, ...second].find((x) => x.key === key)?.go ?? null;
+        picked.current = items.find((x) => x.key === key)?.go ?? null;
       }}
       onClose={onClose}
       onClosed={() => {
         const go = picked.current;
         picked.current = null;
-        if (!go || !nav.isReady()) return;
-        onLeave?.();
-        go();
+        if (go && navigationRef.isReady()) go();
       }}
     />
   );

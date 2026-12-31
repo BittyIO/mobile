@@ -1,7 +1,9 @@
-import React from 'react';
+import React, {useContext, useRef} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {SHEET_CARD_RADIUS} from '@/components/SheetCard';
+import {PAGE_CARD_RADIUS} from '@/components/SheetCard';
+import {SheetHeld} from '@/components/useSheetAnim';
 import {Sheet} from '@/components/Sheet';
+import {rowInView} from '@/core/find-account';
 import Svg, {Path} from 'react-native-svg';
 import {TokenIcon} from '@/components/TokenIcon';
 import {displaySymbol} from '@/core/format';
@@ -24,6 +26,8 @@ export type PickerItem = {
    * would accept; making it selectable offered a source that funds nothing.
    */
   disabled?: boolean;
+  /** Throws something away: its label in red. */
+  danger?: boolean;
   /** Beside the label: a multisig's "2/3". */
   after?: React.ReactNode;
 };
@@ -92,15 +96,55 @@ export function PickerSheet({
   };
   return (
     <Sheet visible={visible} title={title} tall={tall} onClose={onClose} onClosed={onClosed}>
-      <ScrollView showsVerticalScrollIndicator={false} style={styles.listWrap} bounces={false}>
+      <RowsScroll at={-1} count={items.length}>
         <PickerList items={items} selected={selected} onSelect={choose} />
         {more?.length ? (
           <View style={styles.second}>
             <PickerList items={more} selected={selected} onSelect={choose} />
           </View>
         ) : null}
-      </ScrollView>
+      </RowsScroll>
     </Sheet>
+  );
+}
+
+/** A list in what room there is, opened with row `at` of its `count` in sight; from the top with -1. In a sheet, a swipe down closes that only from the list's top (see {SheetHeld}). */
+export function RowsScroll({at, count, bottom, children}: {at: number; count: number; bottom?: number; children: React.ReactNode}) {
+  const styles = useStyles(makeStyles);
+  const list = useRef<ScrollView>(null);
+  const size = useRef({view: 0, content: 0, done: at < 0});
+  const held = useContext(SheetHeld);
+  const down = useRef(0);
+  const hold = (on: boolean) => {
+    if (held) held.current = on;
+  };
+  const place = (of: {view?: number; content?: number}) => {
+    const s = Object.assign(size.current, of);
+    if (s.done || !s.view || !s.content) return;
+    s.done = true;
+    const y = rowInView(at, count, s.content - (bottom ?? 0), s.view - (bottom ?? 0));
+    if (y > 0) list.current?.scrollTo({y, animated: false});
+  };
+  return (
+    <ScrollView
+      ref={list}
+      scrollEventThrottle={16}
+      onScroll={(e) => {
+        down.current = e.nativeEvent.contentOffset.y;
+      }}
+      onTouchStart={() => hold(down.current > 1)}
+      onTouchEnd={() => hold(false)}
+      onTouchCancel={() => hold(false)}
+      showsVerticalScrollIndicator={false}
+      style={styles.listWrap}
+      contentContainerStyle={bottom ? {paddingBottom: bottom} : undefined}
+      bounces={false}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      onLayout={(e) => place({view: e.nativeEvent.layout.height})}
+      onContentSizeChange={(_w, h) => place({content: h})}>
+      {children}
+    </ScrollView>
   );
 }
 
@@ -116,15 +160,20 @@ export function PickerList({
   items,
   selected,
   onSelect,
+  apart,
 }: {
   items: PickerItem[];
+  /** Each in a card of its own, as the accounts are on their wallet's page. */
+  apart?: boolean;
   selected?: string;
   onSelect: (key: string) => void;
 }) {
   const c = useColors();
   const styles = useStyles(makeStyles);
+  // In a sheet too, as round as the cards of the page under it.
+  const borderRadius = PAGE_CARD_RADIUS;
   return (
-    <View style={styles.list}>
+    <View style={apart ? styles.apart : [styles.list, {borderRadius}]}>
       {items.map((it, i) => {
         const on = it.key === selected && !it.disabled;
         return (
@@ -132,26 +181,35 @@ export function PickerList({
             key={it.key}
             disabled={it.disabled}
             onPress={() => onSelect(it.key)}
-            style={({pressed}) => [styles.row, i === 0 && styles.rowFirst, i === items.length - 1 && styles.rowLast, pressed && styles.rowPressed]}>
+            style={({pressed}) => [styles.row, ...(apart ? [styles.card, {borderRadius}] : [i === 0 && styles.rowFirst, i === items.length - 1 && styles.rowLast]), pressed && styles.rowPressed]}>
             {/* Dimmed as a whole, icon included: it is the one row here that is not an answer. */}
             <View style={it.disabled ? styles.inert : undefined}>{it.icon ?? null}</View>
             <View style={styles.rowText}>
               <View style={styles.named}>
-                <Text style={[styles.sym, it.disabled && styles.inertText]}>{it.label}</Text>
+                <Text style={[styles.sym, it.danger && {color: c.danger}, it.disabled && styles.inertText]}>{it.label}</Text>
                 {it.after ?? null}
               </View>
               {it.sub ? <Text style={styles.name}>{it.sub}</Text> : null}
             </View>
             {it.value ? <Text style={[styles.val, it.disabled && styles.inertText]}>{it.value}</Text> : null}
-            {on ? (
-              <Svg width={18} height={18} viewBox="0 0 24 24">
-                <Path d="M20 6 9 17l-5-5" stroke={c.accent} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-              </Svg>
-            ) : null}
+            {on ? <Tick /> : null}
           </Pressable>
         );
       })}
     </View>
+  );
+}
+
+/** A row, by the icon in it. */
+const ROW = 56;
+
+/** On the one chosen. */
+export function Tick() {
+  const c = useColors();
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Path d="M20 6 9 17l-5-5" stroke={c.accent} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+    </Svg>
   );
 }
 
@@ -160,8 +218,10 @@ const makeStyles = (c: Colors) =>
     // The sheet is a fixed height now, so the list takes whatever is left under the title.
     listWrap: {flex: 1},
     second: {marginTop: 16},
-    list: {backgroundColor: c.card, borderRadius: SHEET_CARD_RADIUS, paddingHorizontal: 16},
-    row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
+    list: {backgroundColor: c.card, paddingHorizontal: 16},
+    apart: {gap: 12},
+    card: {backgroundColor: c.card, borderTopWidth: 0, paddingHorizontal: 16, minHeight: 64},
+    row: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: ROW, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border},
     rowFirst: {borderTopWidth: 0, paddingTop: 16},
     rowLast: {paddingBottom: 16},
     rowPressed: {opacity: 0.6},

@@ -3,6 +3,7 @@ import {KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text,
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import {toHome} from '@/core/open-link';
 import type {RootStackParamList} from '@/App';
 import {ActionIcon} from '@/components/ActionIcon';
 import {AssetPickRow} from '@/components/AssetPickRow';
@@ -19,6 +20,7 @@ import {NETWORK_FEATURES, type Network} from '@/core/chain';
 import {assetId} from '@/core/favorites-store';
 import {findAssets, findPages, findWallets, type Page} from '@/core/find';
 import {displaySymbol, shortAddress} from '@/core/format';
+import {homeOnFront} from '@/core/home-view';
 import {networkLabel, useNetwork} from '@/core/network-store';
 import {usePageWallets} from '@/core/page-wallets';
 import {useSearchHistory} from '@/core/search-history';
@@ -152,11 +154,12 @@ export function SearchScreen() {
     if (normal) pickWallet(address as `0x${string}`, index);
     else if (walletKeyOf(activeIndex, list) !== walletKeyOf(index, list)) useWallet.getState().selectVault(index);
   };
-  // Kept by what was opened, not the letters it took. In this page's place: back from either is Home.
+  // Kept by what was opened, not the letters it took. An account is Home, on it alone.
   const openWallet = (w: Found) => {
     add(w.name);
     toFront(w.index, w.address);
-    nav.replace('WalletHome');
+    homeOnFront();
+    toHome();
   };
   const openAsset = ({part, wallet, quote}: NonNullable<ReturnType<typeof placeOf>>) => {
     const w = own.find((x) => x.index === wallet);

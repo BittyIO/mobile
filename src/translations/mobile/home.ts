@@ -3,6 +3,7 @@ import type {MobileTable} from './index';
 // Overview tab, Receive dialog, History, and the Earn action form.
 export const home: MobileTable = {
   en: {
+    hide_balances: 'Hide balances',
     asset_on_network: "{{symbol}} on {{network}}",
     upgrade_tip_title: "Upgrade your smart account",
     upgrade_tip_body: "Version {{to}} is ready. Yours runs {{from}}: some features in this app need the new version.",
@@ -61,6 +62,7 @@ export const home: MobileTable = {
     copy_error: 'Copy error',
   },
   zh: {
+    hide_balances: '隐藏余额',
     asset_on_network: "{{network}} 上的 {{symbol}}",
     upgrade_tip_title: "升级你的智能账户",
     upgrade_tip_body: "{{to}} 版本已可用。你的智能账户是 {{from}}：本应用的部分功能需要新版本。",
@@ -119,6 +121,7 @@ export const home: MobileTable = {
     copy_error: '复制错误信息',
   },
   'zh-TW': {
+    hide_balances: '隱藏餘額',
     asset_on_network: "{{network}} 上的 {{symbol}}",
     upgrade_tip_title: "升級你的智慧帳戶",
     upgrade_tip_body: "{{to}} 版本已可用。你的智慧帳戶是 {{from}}：本應用的部分功能需要新版本。",
@@ -177,6 +180,7 @@ export const home: MobileTable = {
     copy_error: '複製錯誤訊息',
   },
   ja: {
+    hide_balances: '残高を隠す',
     asset_on_network: "{{network}} の {{symbol}}",
     upgrade_tip_title: "スマートアカウントをアップグレード",
     upgrade_tip_body: "バージョン {{to}} が利用可能です。現在は {{from}}：このアプリの一部の機能には新しいバージョンが必要です。",
@@ -227,6 +231,7 @@ export const home: MobileTable = {
     only_send: "このアドレスには {{network}} の資産のみを送ってください。それ以外の資産は永久に失われます。",
   },
   ko: {
+    hide_balances: '잔액 숨기기',
     asset_on_network: "{{network}}의 {{symbol}}",
     upgrade_tip_title: "스마트 계정 업그레이드",
     upgrade_tip_body: "버전 {{to}}을(를) 사용할 수 있습니다. 현재 {{from}}: 이 앱의 일부 기능은 새 버전이 필요합니다.",
@@ -277,6 +282,7 @@ export const home: MobileTable = {
     only_send: "이 주소로는 {{network}} 자산만 보내세요. 다른 자산은 영구적으로 손실됩니다.",
   },
   fr: {
+    hide_balances: 'Masquer les soldes',
     asset_on_network: "{{symbol}} sur {{network}}",
     upgrade_tip_title: "Mettez à niveau votre compte intelligent",
     upgrade_tip_body: "La version {{to}} est prête. Le vôtre est en {{from}} : certaines fonctions de l’app ont besoin de la nouvelle version.",
@@ -327,6 +333,7 @@ export const home: MobileTable = {
     only_send: "N’envoyez que des actifs {{network}} à cette adresse, les autres actifs seront perdus définitivement.",
   },
   es: {
+    hide_balances: 'Ocultar saldos',
     asset_on_network: "{{symbol}} en {{network}}",
     upgrade_tip_title: "Actualiza tu cuenta inteligente",
     upgrade_tip_body: "La versión {{to}} está lista. La tuya es {{from}}: algunas funciones de la app necesitan la nueva versión.",
@@ -377,6 +384,7 @@ export const home: MobileTable = {
     only_send: "Envía solo activos de {{network}} a esta dirección; los demás activos se perderán para siempre.",
   },
   de: {
+    hide_balances: 'Guthaben ausblenden',
     asset_on_network: "{{symbol}} auf {{network}}",
     upgrade_tip_title: "Aktualisiere dein Smart-Konto",
     upgrade_tip_body: "Version {{to}} ist bereit. Deine läuft auf {{from}}: Einige Funktionen der App brauchen die neue Version.",
@@ -427,6 +435,7 @@ export const home: MobileTable = {
     only_send: "Sende nur {{network}}-Assets an diese Adresse, andere Assets gehen für immer verloren.",
   },
   'pt-BR': {
+    hide_balances: 'Ocultar saldos',
     asset_on_network: "{{symbol}} na {{network}}",
     upgrade_tip_title: "Atualize sua conta inteligente",
     upgrade_tip_body: "A versão {{to}} está pronta. A sua é {{from}}: alguns recursos do app precisam da nova versão.",
@@ -477,6 +486,7 @@ export const home: MobileTable = {
     only_send: "Envie apenas ativos da {{network}} para este endereço; outros ativos serão perdidos para sempre.",
   },
   hi: {
+    hide_balances: 'बैलेंस छिपाएँ',
     asset_on_network: "{{network}} पर {{symbol}}",
     upgrade_tip_title: "अपना स्मार्ट अकाउंट अपग्रेड करें",
     upgrade_tip_body: "संस्करण {{to}} तैयार है। आपका {{from}} पर है: इस ऐप की कुछ सुविधाओं को नया संस्करण चाहिए।",
@@ -527,6 +537,7 @@ export const home: MobileTable = {
     only_send: "इस पते पर केवल {{network}} एसेट भेजें, अन्य एसेट हमेशा के लिए खो जाएंगे।",
   },
   tr: {
+    hide_balances: 'Bakiyeleri gizle',
     asset_on_network: "{{symbol}} ({{network}})",
     upgrade_tip_title: "Akıllı hesabınızı yükseltin",
     upgrade_tip_body: "{{to}} sürümü hazır. Sizinki {{from}}: bu uygulamanın bazı özellikleri yeni sürümü gerektirir.",
@@ -577,6 +588,7 @@ export const home: MobileTable = {
     only_send: "Bu adrese yalnızca {{network}} varlıkları gönderin, diğer varlıklar kalıcı olarak kaybolur.",
   },
   ru: {
+    hide_balances: 'Скрыть балансы',
     asset_on_network: "{{symbol}} в {{network}}",
     upgrade_tip_title: "Обновите смарт-аккаунт",
     upgrade_tip_body: "Версия {{to}} готова. У вас {{from}}: некоторым функциям приложения нужна новая версия.",
@@ -627,6 +639,7 @@ export const home: MobileTable = {
     only_send: "Отправляйте на этот адрес только активы {{network}}, другие активы будут потеряны навсегда.",
   },
   id: {
+    hide_balances: 'Sembunyikan saldo',
     asset_on_network: "{{symbol}} di {{network}}",
     upgrade_tip_title: "Upgrade Akun Pintar Anda",
     upgrade_tip_body: "Versi {{to}} siap. Milik Anda {{from}}: beberapa fitur aplikasi ini butuh versi baru.",
@@ -677,6 +690,7 @@ export const home: MobileTable = {
     only_send: "Kirim hanya aset {{network}} ke alamat ini, aset lain akan hilang selamanya.",
   },
   vi: {
+    hide_balances: 'Ẩn số dư',
     asset_on_network: "{{symbol}} trên {{network}}",
     upgrade_tip_title: "Nâng cấp tài khoản thông minh",
     upgrade_tip_body: "Phiên bản {{to}} đã sẵn sàng. Tài khoản của bạn là {{from}}: một số tính năng của ứng dụng cần phiên bản mới.",
@@ -727,6 +741,7 @@ export const home: MobileTable = {
     only_send: "Chỉ gửi tài sản {{network}} đến địa chỉ này, tài sản khác sẽ mất vĩnh viễn.",
   },
   th: {
+    hide_balances: 'ซ่อนยอดคงเหลือ',
     asset_on_network: "{{symbol}} บน {{network}}",
     upgrade_tip_title: "อัปเกรดบัญชีอัจฉริยะ",
     upgrade_tip_body: "เวอร์ชัน {{to}} พร้อมแล้ว ของคุณคือ {{from}}: บางฟีเจอร์ในแอปนี้ต้องใช้เวอร์ชันใหม่",

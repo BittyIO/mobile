@@ -12,7 +12,7 @@ import {ownerVaultAddress} from '@/vault/read';
 import {hdPathName, hdPathOf, type HdPath} from '@/wallet/hd-path';
 import {addressesUpTo} from '@/wallet/keyring';
 import {keyPathOf} from '@/wallet/rotation-store';
-import {CopyButton} from '@/components/CopyButton';
+import {WalletQr, type ReceiveOf} from '@/components/ReceiveSheet';
 import {SettingsGroup, makeSettingsStyles} from '@/components/SettingsRow';
 import {useT} from '@/i18n';
 import {MONO, useColors, useStyles, type Colors} from '@/theme';
@@ -67,11 +67,11 @@ export function PhraseAddressesScreen() {
   // An account only just derived has no smart wallet on the list: the one the factory gives its key.
   const smart = kind === 'vault';
   const rows = entries.flatMap((e, i) => {
-    if (!smart) return e.path.kind === 'one-time' ? [] : [{path: e.path, lines: [{id: 0, name: t('mobile.account.wallet'), address: e.key}]}];
-    if (e.wallets.length) return [{path: e.path, lines: e.wallets}];
+    if (!smart) return e.path.kind === 'one-time' ? [] : [{path: e.path, key: e.key, lines: [{id: 0, name: t('mobile.account.wallet'), address: e.key}]}];
+    if (e.wallets.length) return [{path: e.path, key: e.key, lines: e.wallets}];
     // Its smart wallet moved to a one-time key, and is listed under that.
     if (e.used || !e.key) return [];
-    return [{path: e.path, lines: [{id: -1 - i, name: t('mobile.account.vault'), address: ownerVaultAddress(e.key, network)}]}];
+    return [{path: e.path, key: e.key, lines: [{id: -1 - i, name: t('mobile.account.vault'), address: ownerVaultAddress(e.key, network)}]}];
   });
 
   const accounts = entries.filter((e) => e.path.kind !== 'one-time').length;
@@ -87,13 +87,21 @@ export function PhraseAddressesScreen() {
     }
   };
 
-  const line = (key: React.Key, title: string, address: Address | null, last: boolean) => (
+  /** Whose address it is, for its QR code: a smart wallet's by its entry on the list, or by the key of one only just derived. */
+  const payAt = (w: Entry['wallets'][number], key: Address | null): ReceiveOf | null => {
+    if (!w.address) return null;
+    if (!smart) return {name: w.name, address: w.address};
+    const entry = vaults.find((v) => v.index === w.id) ?? (key ? {index: -1, name: '', owner: key} : null);
+    return entry && {name: w.name, entry};
+  };
+
+  const line = (key: React.Key, title: string, address: Address | null, of: ReceiveOf | null, last: boolean) => (
     <View key={key} style={[styles.block, !last && styles.rowDivider]}>
       <View style={styles.head}>
         <Text style={styles.name} numberOfLines={1}>
           {title}
         </Text>
-        {address ? <CopyButton address={address} size={16} /> : null}
+        {of ? <WalletQr of={of} /> : null}
       </View>
       {address ? (
         <Text style={styles.addr} selectable>
@@ -114,7 +122,7 @@ export function PhraseAddressesScreen() {
       contentContainerStyle={styles.body}>
       {rows.map((e) => (
         <SettingsGroup key={e.path.path} label={hdPathName(e.path, t)}>
-          {e.lines.map((w, i) => line(w.id, w.name, w.address, i === e.lines.length - 1))}
+          {e.lines.map((w, i) => line(w.id, w.name, w.address, payAt(w, e.key), i === e.lines.length - 1))}
         </SettingsGroup>
       ))}
       <SettingsGroup>

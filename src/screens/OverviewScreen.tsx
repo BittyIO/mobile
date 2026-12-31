@@ -1,15 +1,20 @@
 import React, {useCallback, useMemo, useRef, useState} from 'react';
 import {ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {UnderSwipe} from '@/components/SideSwipe';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import Svg, {Circle, Path} from 'react-native-svg';
 import type {RootStackParamList} from '@/App';
-import {ActionIcon} from '@/components/ActionIcon';
+import {assetId} from '@/core/favorites-store';
+import {AccountRow} from '@/components/AccountRow';
+import {AssetList, EyeIcon} from '@/components/AssetList';
 import {AssetNetworksSheet} from '@/components/AssetNetworksSheet';
 import {EditWidgets} from '@/components/EditWidgets';
+import {HomeLoading} from '@/components/HomeLoading';
 import {WalletCards} from '@/components/HomeWidgets';
 import {QuickActions} from '@/components/QuickActions';
 import {Notifications} from '@/components/Notifications';
+import {UpgradeCard} from '@/components/UpgradeCard';
 import {WatchWidget, type WatchedOn} from '@/components/WatchWidget';
 import {useBottomRoom, useTransparentHeaderInset} from '@/components/header-inset';
 import {useWalletMode, walletNumber} from '@/core/account-mode';
@@ -17,7 +22,8 @@ import {mergeAssets, placeToTrade} from '@/core/all-networks';
 import {currentCatalog, useCatalogVersion} from '@/core/asset-catalog';
 import {NETWORK_FEATURES, type Network} from '@/core/chain';
 import {displaySymbol} from '@/core/format';
-import {firstRows, useWidgetOptions, widgetOptions, widgetSections, withDollars, worthShowing, type HomeWidget} from '@/core/home-widgets';
+import {useHomeView, useHomeWaits} from '@/core/home-view';
+import {firstRows, useHomeOne, useWidgetOptions, widgetOptions, widgetSections, withDollars, worthShowing, type HomeWidget} from '@/core/home-widgets';
 import {useWidgetsOf} from '@/core/widgets-of';
 import {useNetwork} from '@/core/network-store';
 import {actOn, useAllNetworks} from '@/core/network-view';
@@ -25,8 +31,7 @@ import {getFlag, HIDE_BALANCES, setFlag} from '@/core/prefs';
 import {fmtValue} from '@/core/prices';
 import {adapterByName} from '@/core/protocols';
 import {FIT} from '@/core/text-scale';
-import {multisigEntryOf, useVaults, vaultLabel, walletKeyOf} from '@/core/vault-store';
-import {useGroup, useGroupWallets} from '@/core/wallet-groups';
+import {useVaults, vaultLabel, walletKeyOf} from '@/core/vault-store';
 import {useWalletsHoldings} from '@/vault/all-holdings';
 import {useBestEarn} from '@/vault/best-earn';
 import {emptyDollars} from '@/vault/empty-dollars';
@@ -35,22 +40,25 @@ import type {HoldingData} from '@/vault/holding-rows';
 import {quoteFor, tradePlace} from '@/vault/quote-for';
 import {useWallet} from '@/wallet/store';
 import {pickWallet} from '@/screens/WalletListScreen';
-import {AssetList, EyeIcon} from '@/screens/VaultHomeScreen';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
 
 const none = () => undefined;
 
 /**
- * What every wallet of the seed phrase in front holds, together: the total, and one row an asset. On the
- * network chosen at the top right, or on all of them. The avatar at the top left moves to another seed phrase.
+ * Home: what the wallet in front holds, all its accounts together or one of them, chosen at the top left (core/home-view): the total, and
+ * one row an asset, on every network. The avatar at the top left moves to another wallet.
  *
- * Under the total the widgets this account was given (EditWidgets), each one section and no more.
+ * Under the total the widgets it was given (EditWidgets), each one section and no more; one account has its own, and under its total its
+ * address (AccountRow).
  *
- * Nothing is done from here for one wallet: that is on its own page (VaultHomeScreen). An
- * asset opens on where it is held, which wallet and which network, and from there on Trade or Earn.
+ * With several accounts an asset opens on where it is held, which account and which network, and from there on Trade or Earn.
  */
 export function OverviewScreen() {
+  return useHomeWaits((s) => s.on) ? <HomeLoading /> : <Home />;
+}
+
+function Home() {
   const {t} = useT();
   const c = useColors();
   const styles = useStyles(makeStyles);
@@ -60,9 +68,12 @@ export function OverviewScreen() {
   const network = useNetwork((s) => s.network);
   const networks = useAllNetworks();
   const normal = useWalletMode(network);
-  const group = useGroup();
-  const widgets = useWidgetsOf(group);
-  const wallets = useGroupWallets(normal);
+  // `id`: whose widgets. A wallet's only account is as one chosen.
+  const {accounts: wallets, group, id} = useHomeView(normal);
+  const lone = wallets.length === 1;
+  const kept = useWidgetsOf(id);
+  // One account needs no card of accounts.
+  const widgets = useMemo(() => (lone ? kept.filter((w) => w !== 'wallets') : kept), [lone, kept]);
   const all = useWalletsHoldings(wallets, networks, true);
   const vaults = useVaults((s) => s.vaults);
 
@@ -74,7 +85,7 @@ export function OverviewScreen() {
 
   // By what an asset is worth on all of them together, not on each.
   const merged = useMemo(() => mergeAssets(all.rows, (r) => `${r.category}|${displaySymbol(r.symbol)}`), [all.rows]);
-  const chosen = useWidgetOptions((s) => s.of[group]);
+  const chosen = useWidgetOptions((s) => s.of[id]);
   const {rows: most, hideSmall} = widgetOptions(chosen, 'assets');
   // USDC and USDT even with none: for the wallet in front if it is this phone's to use, else the first that is.
   const front = useVaults((s) => s.activeIndex);
@@ -155,13 +166,6 @@ export function OverviewScreen() {
     return normal ? t('mobile.account.wallet_n', {n: walletNumber(v, vaults)}) : vaultLabel(v, (n) => t('mobile.app.vault_n', {n}));
   };
 
-  // A lone multisig's own page, which has what its owners still have to sign.
-  const history = () => {
-    if (wallets.length !== 1 || !multisigEntryOf(wallets[0].index, vaults)) return nav.navigate('AccountActivity');
-    toFront(wallets[0].index);
-    nav.navigate('Transactions');
-  };
-
   const [pulled, setPulled] = useState(false);
   /** Counted up by a pull, for the widgets that read for themselves. */
   const [reload, setReload] = useState(0);
@@ -185,9 +189,8 @@ export function OverviewScreen() {
   offered.current = (row) => {
     const its = best.get(row);
     if (!its) return;
-    inFront(its.part);
-    const {protocol, name, asset: of, kind} = its.route;
-    nav.navigate('EarnDetail', {protocol, asset: of.address, symbol: of.symbol, name, lend: kind === 'lending'});
+    // Everywhere it can be earned on, for the accounts Home is of.
+    nav.navigate('AccountEarn', {asset: assetId(its.route.asset.symbol), all: !lone});
   };
   const onOffer = useCallback((row: HoldingData) => offered.current(row), []);
   const assets = (
@@ -211,13 +214,13 @@ export function OverviewScreen() {
     if (w === 'wallets') {
       return (
         <WalletCards
-          group={group}
+          group={id}
           wallets={sums}
           ready={all.ready}
           hidden={hidden}
           onPress={(x) => {
             toFront(x.index);
-            nav.navigate('WalletHome');
+            useHomeOne.getState().set(group, true);
           }}
           networks={networks}
           onSend={(x) => {
@@ -227,7 +230,7 @@ export function OverviewScreen() {
         />
       );
     }
-    if (w === 'actions') return <QuickActions group={group} wallets={sums} hidden={hidden} reload={reload} toFront={toFront} />;
+    if (w === 'actions') return <QuickActions group={id} wallets={sums} reload={reload} toFront={toFront} />;
     if (w === 'activity') {
       // Read only once an account has it: it brings the whole Transactions page's code.
       const {ActivityWidget} = require('@/components/ActivityWidget') as typeof import('@/components/ActivityWidget');
@@ -248,110 +251,108 @@ export function OverviewScreen() {
   };
 
   return (
-    <ScrollView
-      showsVerticalScrollIndicator={false}
-      alwaysBounceVertical
-      scrollEnabled={!dragging}
-      style={styles.container}
-      contentContainerStyle={[styles.content, {paddingTop: 8, paddingBottom: bottomRoom + 16}]}
-      contentInset={{top: headerHeight}}
-      contentOffset={{x: 0, y: -headerHeight}}
-      scrollIndicatorInsets={{top: headerHeight}}
-      automaticallyAdjustContentInsets={false}
-      refreshControl={
-        <RefreshControl
-          refreshing={pulled && all.loading}
-          onRefresh={() => {
-            if (!all.accounts.length) return;
-            setPulled(true);
-            all.refresh();
-            setReload((n) => n + 1);
-          }}
-          tintColor={c.text}
-          colors={[c.accent]}
-        />
-      }>
-      <View>
-        {onTotal ? <View pointerEvents="none" style={[styles.ground, styles.under]} /> : null}
-        <View style={styles.hero}>
-          <View style={styles.head}>
-            <View style={styles.totalRow}>
-              {hidden ? (
-                <Text {...FIT} style={styles.total}>••••••</Text>
-              ) : !all.ready ? (
-                <View style={styles.loading}>
-                  <ActivityIndicator color={c.subtext} />
-                </View>
-              ) : (
-                <Text {...FIT} style={styles.total}>{known ? fmtValue(all.total) : '—'}</Text>
-              )}
-              {/* Off while balances are hidden: the page shows the very values the eye masks. */}
-              <Pressable
-                onPress={() => {
-                  openGroupDistribution(null, all);
-                  nav.navigate('Distribution', {vault: null, held: [], total: all.total});
-                }}
-                disabled={hidden || !known}
-                hitSlop={10}
-                accessibilityRole="button"
-                accessibilityState={{disabled: hidden || !known}}
-                accessibilityLabel={t('mobile.trade.distribution')}>
-                <Svg width={24} height={24} viewBox="0 0 24 24">
-                  <Circle cx={12} cy={12} r={9} fill={c.subtext} fillOpacity={0.22} />
-                  <Path d="M12 12 L12 3 A9 9 0 0 1 17.3 19.3 Z" fill={hidden ? c.border : c.accent} />
-                </Svg>
-              </Pressable>
-            </View>
-            {/* As on a wallet's own page. */}
-            <View style={styles.marks}>
-              <Pressable onPress={toggleHidden} hitSlop={10}>
+    <UnderSwipe>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        alwaysBounceVertical
+        scrollEnabled={!dragging}
+        style={styles.container}
+        contentContainerStyle={[styles.content, {paddingTop: 8, paddingBottom: bottomRoom + 16}]}
+        contentInset={{top: headerHeight}}
+        contentOffset={{x: 0, y: -headerHeight}}
+        scrollIndicatorInsets={{top: headerHeight}}
+        automaticallyAdjustContentInsets={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={pulled && all.loading}
+            onRefresh={() => {
+              if (!all.accounts.length) return;
+              setPulled(true);
+              all.refresh();
+              setReload((n) => n + 1);
+            }}
+            tintColor={c.text}
+            colors={[c.accent]}
+          />
+        }>
+        {lone && !normal ? <UpgradeCard reload={reload} /> : null}
+        <View>
+          {onTotal ? <View pointerEvents="none" style={[styles.ground, styles.under]} /> : null}
+          <View style={styles.hero}>
+            <View style={styles.head}>
+              <View style={styles.totalRow}>
+                {hidden ? (
+                  <Text {...FIT} style={styles.total}>••••••</Text>
+                ) : !all.ready ? (
+                  <View style={styles.loading}>
+                    <ActivityIndicator color={c.subtext} />
+                  </View>
+                ) : (
+                  <Text {...FIT} style={styles.total}>{known ? fmtValue(all.total) : '—'}</Text>
+                )}
+                {/* Off while balances are hidden: the page shows the very values the eye masks. */}
+                <Pressable
+                  onPress={() => {
+                    openGroupDistribution(null, all);
+                    nav.navigate('Distribution', {vault: null, held: [], total: all.total});
+                  }}
+                  disabled={hidden || !known}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityState={{disabled: hidden || !known}}
+                  accessibilityLabel={t('mobile.trade.distribution')}>
+                  <Svg width={24} height={24} viewBox="0 0 24 24">
+                    <Circle cx={12} cy={12} r={9} fill={c.subtext} fillOpacity={0.22} />
+                    <Path d="M12 12 L12 3 A9 9 0 0 1 17.3 19.3 Z" fill={hidden ? c.border : c.accent} />
+                  </Svg>
+                </Pressable>
+              </View>
+              <Pressable onPress={toggleHidden} hitSlop={10} accessibilityRole="switch" accessibilityState={{checked: hidden}} accessibilityLabel={t('mobile.home.hide_balances')}>
                 <EyeIcon off={hidden} color={c.subtext} />
               </Pressable>
-              <Pressable onPress={history} hitSlop={8} accessibilityRole="button" accessibilityLabel={t('mobile.widgets.activity')}>
-                <ActionIcon name="history" color={c.subtext} size={22} />
-              </Pressable>
             </View>
+            {lone ? <AccountRow key={id} name={nameOf(wallets[0].index) ?? ''} /> : null}
           </View>
+          {onTotal ? (
+            <>
+              <View style={styles.rule} />
+              {section(sections[0])}
+            </>
+          ) : null}
         </View>
-        {onTotal ? (
-          <>
-            <View style={styles.rule} />
-            {section(sections[0])}
-          </>
-        ) : null}
-      </View>
 
-      {normal ? null : <Notifications wallets={wallets} networks={networks} all={all} reload={reload} toFront={toFront} />}
+        {normal ? null : <Notifications wallets={wallets} networks={networks} all={all} reload={reload} toFront={toFront} />}
 
-      {sections.slice(onTotal ? 1 : 0).map((of) => (
-        <React.Fragment key={of.join()}>{section(of)}</React.Fragment>
-      ))}
+        {sections.slice(onTotal ? 1 : 0).map((of) => (
+          <React.Fragment key={of.join()}>{section(of)}</React.Fragment>
+        ))}
 
-      <EditWidgets group={group} wallets={sums} />
+        <EditWidgets group={id} wallets={sums} />
 
-      <AssetNetworksSheet
-        visible={open}
-        row={asset}
-        hidden={hidden}
-        nameOf={(part) => (wallets.length < 2 ? undefined : nameOf(part.wallet))}
-        canTrade={(part) => !!quoteOf(part)}
-        byWallet
-        onSelect={(part) => leave(part, () => openTrade(part))}
-        earnOf={(part, leg) => {
-          const protocol = part.wallet != null && part.network ? adapterByName(part.network as Network, leg.protocol) : null;
-          if (!protocol) return null;
-          return () =>
-            leave(part, () => nav.navigate('EarnDetail', {protocol, asset: part.address, symbol: part.symbol, name: leg.protocol, lend: leg.kind === 'supplied'}));
-        }}
-        onClose={() => setOpen(false)}
-        onClosed={() => {
-          setAsset(null);
-          const go = then.current;
-          then.current = null;
-          go?.();
-        }}
-      />
-    </ScrollView>
+        <AssetNetworksSheet
+          visible={open}
+          row={asset}
+          hidden={hidden}
+          nameOf={(part) => (lone ? undefined : nameOf(part.wallet))}
+          canTrade={(part) => !!quoteOf(part)}
+          byWallet
+          onSelect={(part) => leave(part, () => openTrade(part))}
+          earnOf={(part, leg) => {
+            const protocol = part.wallet != null && part.network ? adapterByName(part.network as Network, leg.protocol) : null;
+            if (!protocol) return null;
+            return () =>
+              leave(part, () => nav.navigate('EarnDetail', {protocol, asset: part.address, symbol: part.symbol, name: leg.protocol, lend: leg.kind === 'supplied'}));
+          }}
+          onClose={() => setOpen(false)}
+          onClosed={() => {
+            setAsset(null);
+            const go = then.current;
+            then.current = null;
+            go?.();
+          }}
+        />
+      </ScrollView>
+    </UnderSwipe>
   );
 }
 const noEarn = () => null;
@@ -367,7 +368,6 @@ const makeStyles = (c: Colors) =>
     rule: {height: StyleSheet.hairlineWidth, marginHorizontal: 16, backgroundColor: c.border},
     head: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12},
     totalRow: {flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1},
-    marks: {flexDirection: 'row', alignItems: 'center', gap: 18},
     total: {color: c.text, fontSize: 34, fontWeight: '800'},
     // The figure's own line height, so the card does not jump when it lands.
     loading: {height: 41, justifyContent: 'center'},

@@ -21,7 +21,15 @@ export function QuorumMark({of, size = 15}: {of: SharedQuorum | null | undefined
   );
 }
 
+/** That it is a multisig and, once known and the same on every network, how many of its owners sign, in one label: "Multisig 2/3". */
+export function MultisigTag({numbers}: {numbers?: string}) {
+  const {t} = useT();
+  const c = useColors();
+  return <Text style={[styles.label, {color: c.subtext, borderColor: c.border}]}>{[t('mobile.vaults.tag_safe'), numbers].filter(Boolean).join(' ')}</Text>;
+}
+
 const styles = StyleSheet.create({
+  label: {flexShrink: 0, fontSize: 11, fontWeight: '600', borderWidth: StyleSheet.hairlineWidth, borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1, overflow: 'hidden'},
   // Never cut: a long name gives way to it.
   numbers: {flexShrink: 0, fontWeight: '600'},
   tag: {flexShrink: 0, fontSize: 12, fontWeight: '600', borderWidth: StyleSheet.hairlineWidth, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden'},

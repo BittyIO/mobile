@@ -2,7 +2,10 @@ import React, {useState} from 'react';
 import {RefreshControl, ScrollView, StyleSheet} from 'react-native';
 import {useRoute, type RouteProp} from '@react-navigation/native';
 import {useColors, useStyles, type Colors} from '@/theme';
+import {isWalletAddress} from '@/core/account-mode';
 import {useNetwork} from '@/core/network-store';
+import {usePageWallets} from '@/core/page-wallets';
+import {useEarnTogether} from '@/vault/earn-menus';
 import {useVaultBalances} from '@/vault/useVaultBalances';
 import {useDailyEarnings} from '@/vault/daily-earnings';
 import {DailyEarningsCard} from '@/components/DailyEarnings';
@@ -20,9 +23,13 @@ export function DailyEarningsScreen() {
   const {params} = useRoute<RouteProp<RootStackParamList, 'DailyEarnings'>>();
   const network = useNetwork((s) => s.network);
   const vault = useVaultBalances(network).vault;
+  // Of all the wallet's accounts together, or the one in front.
+  const together = useEarnTogether(params.all);
+  const offered = usePageWallets();
+  const vaults = together ? offered.filter((w) => !isWalletAddress(w.address)).map((w) => w.address) : vault ? [vault] : [];
   const [nonce, setNonce] = useState(0);
   const [pulled, setPulled] = useState(false);
-  const daily = useDailyEarnings(vault, network, params.protocol, params.asset, nonce);
+  const daily = useDailyEarnings(vaults, network, params.protocol, params.asset, nonce);
 
   return (
     <ScrollView

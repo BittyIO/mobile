@@ -77,8 +77,8 @@ export function useGroupName(): (group: string) => string {
   };
 }
 
-/** The top left of Home: the account in front, its picture and its name; tapped, the drawer of them all (AccountDrawer). */
-export function PhraseSwitcher({onPress}: {onPress: () => void}) {
+/** The top left of Home: the wallet in front, its picture and its name, or its picture alone (`bare`); tapped, the drawer of them all (AccountDrawer). */
+export function PhraseSwitcher({onPress, bare}: {onPress: () => void; bare?: boolean}) {
   const {t} = useT();
   const c = useColors();
   const group = useGroup();
@@ -90,17 +90,19 @@ export function PhraseSwitcher({onPress}: {onPress: () => void}) {
       hitSlop={10}
       accessibilityRole="button"
       accessibilityLabel={`${t('mobile.phrases.choose')}: ${nameOf(group)}`}>
-      <PhraseAvatar group={group} size={30} />
-      <Text style={[styles.name, {color: c.text}]} numberOfLines={1} maxFontSizeMultiplier={CHROME_SCALE}>
-        {nameOf(group)}
-      </Text>
+      <PhraseAvatar group={group} size={38} />
+      {bare ? null : (
+        <Text style={[styles.name, {color: c.text}]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={CHROME_SCALE}>
+          {nameOf(group)}
+        </Text>
+      )}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   row: {flexDirection: 'row', alignItems: 'center', gap: 10, maxWidth: 280, flexShrink: 1},
-  name: {fontSize: 17, fontWeight: '600', flexShrink: 1},
+  name: {fontSize: 21, fontWeight: '500', flexShrink: 1},
   disc: {alignItems: 'center', justifyContent: 'center'},
   mark: {color: '#fff', fontWeight: '700'},
 });

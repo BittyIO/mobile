@@ -1,6 +1,6 @@
 import React from 'react';
 import {ActivityIndicator, Pressable, StyleSheet, Switch, Text, View} from 'react-native';
-import {SHEET_CARD_RADIUS} from '@/components/SheetCard';
+import {PAGE_CARD_RADIUS, SHEET_CARD_RADIUS} from '@/components/SheetCard';
 import {SettingsIcon, type SettingsIconName} from '@/components/SettingsIcon';
 import {InfoIcon} from '@/components/TradeMenu';
 import {useInSheet, useColors, useStyles, type Colors} from '@/theme';
@@ -243,7 +243,7 @@ export const makeSettingsStyles = (c: Colors) =>
     groupFooterLine: {flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6, paddingRight: 16},
     groupFooterShrink: {flexShrink: 1, paddingRight: 0, marginTop: 0},
     section: {gap: 0},
-    group: {backgroundColor: c.card, borderRadius: 20, overflow: 'hidden'},
+    group: {backgroundColor: c.card, borderRadius: PAGE_CARD_RADIUS, overflow: 'hidden'},
     groupInSheet: {borderRadius: SHEET_CARD_RADIUS},
     row: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 15, paddingHorizontal: 16, gap: 12},
     optionWrap: {paddingVertical: 15, paddingHorizontal: 16},

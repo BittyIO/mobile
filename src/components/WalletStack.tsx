@@ -10,8 +10,8 @@ const MOST = 3;
 const COUNTED = 10;
 const SIZE = 20;
 
-/** An account's wallets in short: their icons one over the next, and how many they are. `on`: the colour behind them, whose ring parts one from the next. */
-export function WalletStack({wallets, on}: {wallets: Pick<VaultRef, 'index' | 'icon'>[]; on: string}) {
+/** An account's wallets in short: their icons one over the next, and how many they are. `on`: the colour behind them, whose ring parts one from the next. `exact`: the number itself, however many. */
+export function WalletStack({wallets, on, exact}: {wallets: Pick<VaultRef, 'index' | 'icon'>[]; on: string; exact?: boolean}) {
   const c = useColors();
   return (
     <View style={styles.row}>
@@ -20,7 +20,7 @@ export function WalletStack({wallets, on}: {wallets: Pick<VaultRef, 'index' | 'i
           <WalletIcon icon={w.icon} of={w.index} size={SIZE} />
         </View>
       ))}
-      <Text style={[styles.count, {color: c.subtext}, wallets.length > 0 && styles.after]}>{wallets.length > COUNTED ? `${COUNTED}+` : wallets.length}</Text>
+      <Text style={[styles.count, {color: c.subtext}, wallets.length > 0 && styles.after]}>{!exact && wallets.length > COUNTED ? `${COUNTED}+` : wallets.length}</Text>
     </View>
   );
 }

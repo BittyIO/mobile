@@ -2,6 +2,7 @@
   "common": {
     "back": "Kembali",
     "cancel": "Batal",
+    "close": "Tutup",
     "custom": "Kustom",
     "max": "MAKS"
   },
@@ -140,6 +141,12 @@
       "err_bridge_cost": "Penawaran bridge melewati batas rute ini. Ambil penawaran baru lalu coba lagi.",
       "err_daily_loss": "Ini akan melewati batas kerugian hari ini.",
       "err_timelock_needs_limits": "Penundaan keamanan memerlukan kedua batas harian berupa jumlah, bukan tanpa batas."
-    }
+    },
+    "close": "Tutup",
+    "positions": "Posisi",
+    "unstaking": "Proses unstake",
+    "claim": "Klaim",
+    "claimable": "Dapat diklaim",
+    "cancel": "Batal"
   }
 }

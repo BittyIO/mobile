@@ -85,6 +85,7 @@ export function ImportPrivateKeyScreen() {
         <Text style={styles.warn}>{t('mobile.settings.phrase_hidden_capture')}</Text>
       ) : (
         <SecretKeyInput
+          onPage
           value={draft}
           onChangeText={(v) => {
             setDraft(v);

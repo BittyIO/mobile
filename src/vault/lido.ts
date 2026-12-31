@@ -1,4 +1,4 @@
-import {parseAbi, type Address, type Hex} from 'viem';
+import {BaseError, ContractFunctionZeroDataError, parseAbi, type Address, type Hex} from 'viem';
 import {isTronNetwork, NATIVE, publicClientFor, type Network} from '@/core/chain';
 import {adapterByName} from '@/core/protocols';
 import {getTronUnstake, TRON_STAKE} from './tron-stake';
@@ -92,6 +92,10 @@ export async function getLidoUnstake(vault: Address, protocol: Address, network:
     abi: VAULT_WITHDRAWALS_ABI,
     functionName: 'getPendingWithdrawalIds',
     args: [protocol],
+  }).catch((e) => {
+    // No contract there: a smart account not activated on this network yet has nothing queued.
+    if (e instanceof BaseError && e.walk((x) => x instanceof ContractFunctionZeroDataError)) return [] as const;
+    throw e;
   });
   if (ids.length === 0) return NO_UNSTAKE;
   const statuses = await client.readContract({

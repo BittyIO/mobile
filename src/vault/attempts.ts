@@ -45,6 +45,8 @@ export type Attempt = {
   actions: VaultAction[];
   /** Unix seconds. */
   at: number;
+  /** Whose it is, by its entry on the list, where those of several accounts are read together. */
+  wallet?: number;
 };
 
 /** Did this ever reach a chain? False for a refusal, which has nothing to link to. */

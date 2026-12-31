@@ -16,8 +16,12 @@ import {displaySymbol, fmtNum} from '@/core/format';
 import {useNetwork} from '@/core/network-store';
 import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {RootStackParamList} from '@/App';
-import {fetchTrades, type MarketTrade} from '@/vault/market-trades';
-import {fetchRecentOrders, type CowOrder} from '@/vault/limit';
+import type {MarketTrade} from '@/vault/market-trades';
+import type {CowOrder} from '@/vault/limit';
+import {fetchOrdersOf} from '@/vault/orders-of';
+import {useEarnTogether} from '@/vault/earn-menus';
+import {usePageWallets} from '@/core/page-wallets';
+import {useAccountName} from '@/components/useAccountName';
 import {cancelledAt, cancelledAtAny} from '@/vault/cancel-log';
 import {
   effectiveStatus,
@@ -36,12 +40,12 @@ import {
   type TwapGroup,
 } from '@/vault/order-view';
 import {useActiveVaultAddress} from '@/core/active-vault';
-import {fetchTwapSchedules, type TwapSchedule} from '@/vault/twap';
+import type {TwapSchedule} from '@/vault/twap';
 import {useWallet} from '@/wallet/store';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
 import {useAssetCatalog} from '@/core/asset-catalog';
-import {attemptTrade, useVaultAttempts, type Attempt, type AttemptTrade} from '@/vault/attempts';
+import {attemptTrade, type Attempt, type AttemptTrade} from '@/vault/attempts';
 
 /**
  * Every order the vault has placed, on every pair.
@@ -105,7 +109,15 @@ export function OrderHistoryScreen() {
   const styles = useStyles(makeStyles);
   const network = useNetwork((s) => s.network);
   const owner = useWallet((s) => s.address);
-  const vault = useActiveVaultAddress(network);
+  const front = useActiveVaultAddress(network);
+  const route = useRoute<RouteProp<RootStackParamList, 'OrderHistory'>>();
+  // Of all the wallet's accounts together, each order saying whose, or of the one in front.
+  const together = useEarnTogether(route.params?.all);
+  const offered = usePageWallets();
+  const vault = together ? null : front;
+  const accounts = together ? offered : front ? [{index: undefined, address: front}] : [];
+  const accountsKey = accounts.map((a) => `${a.index}:${a.address}`).join(',');
+  const accountName = useAccountName();
   const catalog = useAssetCatalog(network);
   const stables = useMemo(() => catalog.filter((a) => a.kind === 'stable'), [catalog]);
   /** USDC per receipt token where it is not one to one (sUSDS), by lowercase address. */
@@ -137,7 +149,7 @@ export function OrderHistoryScreen() {
    * Only the ones carrying a swap. The same table records deposits and cancels, which have no
    * business in a list of orders — the transaction history is where those belong.
    */
-  const {attempts: relayed} = useVaultAttempts(vault, network, nonce);
+  const [relayed, setRelayed] = useState<Attempt[]>([]);
   const attempts = useMemo(
     () =>
       relayed
@@ -188,7 +200,6 @@ export function OrderHistoryScreen() {
    * page about somebody else's day. It is a filter and not a lock — the chip beside the
    * categories changes it, and 'all' is the first entry.
    */
-  const route = useRoute<RouteProp<RootStackParamList, 'OrderHistory'>>();
   const [asset, setAsset] = useState<string>(route.params?.symbol ?? 'all');
   const [filterOpen, setFilterOpen] = useState(false);
   /**
@@ -261,27 +272,19 @@ export function OrderHistoryScreen() {
   const [details, setDetails] = useState<[string, OrderValue][] | null>(null);
 
   useEffect(() => {
-    if (!vault) return;
+    if (!accountsKey) return;
     let live = true;
     setLoading(true);
-    Promise.all([
-      fetchRecentOrders(vault, network).catch(() => [] as CowOrder[]),
-      // The swaps AND the fill times: a filled order says when it filled here too, which it could
-      // not while this screen read the feed without them. See {fetchTrades}.
-      fetchTrades(vault, network).catch(() => ({
-        trades: [] as MarketTrade[],
-        fillAt: new Map<string, number>(),
-        cancelAt: new Map<string, number>(),
-      })),
-      fetchTwapSchedules(vault, network).catch(() => [] as TwapSchedule[]),
-    ])
-      .then(([o, feed, sched]) => {
+    // The swaps AND the fill times: a filled order says when it filled here too. See {fetchTrades}.
+    fetchOrdersOf(accounts, network)
+      .then((got) => {
         if (!live) return;
-        setOrders(o);
-        setTrades(feed.trades);
-        setFillAt(feed.fillAt);
-        setCancelAt(feed.cancelAt);
-        setTwaps(new Map(sched.map((r) => [r.appData.toLowerCase(), r])));
+        setOrders(got.orders);
+        setTrades(got.trades);
+        setFillAt(got.fillAt);
+        setCancelAt(got.cancelAt);
+        setTwaps(got.twaps);
+        setRelayed(got.attempts);
       })
       .finally(() => {
         if (!live) return;
@@ -292,7 +295,8 @@ export function OrderHistoryScreen() {
     return () => {
       live = false;
     };
-  }, [vault, network, nonce]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key stands for the accounts
+  }, [accountsKey, network, nonce]);
 
   const onRefresh = useCallback(() => {
     setPulled(true);
@@ -479,6 +483,7 @@ export function OrderHistoryScreen() {
           standalone
           key={e.key}
           badge={words(t('vault.market'), sideWord(buy))}
+          account={accountName(e.trade.wallet)}
           leg={
             buy
               ? {amount: fmtNum(e.trade.bought.amount), symbol: e.trade.bought.symbol}
@@ -518,6 +523,7 @@ export function OrderHistoryScreen() {
           // because of how it ended, and the ending has its own line at the foot. With no legs
           // the side is unknown too, so the badge drops it rather than guessing.
           badge={words(t('vault.market'), sideWord(buy))}
+          account={accountName(e.tx.wallet)}
           leg={{amount: fmtNum(leg.amount), symbol: leg.symbol}}
           /**
            * The price it was ASKED at, and marked as such by the row around it.
@@ -664,6 +670,7 @@ export function OrderHistoryScreen() {
         standalone
         key={e.key}
         badge={words(t(e.kind === 'twap' ? 'vault.twap' : 'vault.limit'), sideWord(buy))}
+        account={accountName(o.wallet)}
 
         leg={{amount: fmtNum(shown), symbol: buy ? buyM.symbol : sellM.symbol}}
         price={avg}
@@ -759,7 +766,7 @@ export function OrderHistoryScreen() {
           * more filtering here without claiming a share of the row, and it carries its own state
           * — accent while anything is narrowing the list, so a short list is never a mystery.
           */}
-        <Pressable style={styles.filterBtn} onPress={openFilter} hitSlop={10} accessibilityRole="button">
+        <Pressable style={styles.filterBtn} onPress={openFilter} hitSlop={10} accessibilityRole="button" accessibilityLabel={t('mobile.trade.filter')}>
           <Svg width={20} height={20} viewBox="0 0 24 24">
             <Path
               d="M3 5h18M6 12h12M10 19h4"
@@ -830,7 +837,7 @@ export function OrderHistoryScreen() {
         * same thing and both commit, which is why there is no Cancel beside Done: the way out
         * without choosing is to put back what was there and close.
         */}
-      <Sheet visible={filterOpen} title={t('mobile.trade.filter')} onClose={applyFilter} done>
+      <Sheet visible={filterOpen} title={t('mobile.trade.filter')} onClose={applyFilter}>
         <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={styles.filterBody}>
           {/* Asset first, status second — the order the question is actually asked in.
               Someone opening this sheet is nearly always after one asset's record; how it ended is

@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from '
 import {Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import {toHome} from '@/core/open-link';
 import type {RootStackParamList} from '@/App';
 import {Button} from '@/components/Button';
 import {PhraseAvatar, useGroupName} from '@/components/PhraseAvatar';
@@ -38,7 +39,7 @@ export function NameWalletScreen() {
   const leave = useCallback(() => {
     Keyboard.dismiss();
     if (back) nav.goBack();
-    else nav.popToTop();
+    else toHome();
   }, [nav, back]);
   // Left by Skip or Save, side by side under the name: no way back over them.
   useLayoutEffect(() => nav.setOptions({headerBackVisible: false, headerLeft: () => null}), [nav]);
