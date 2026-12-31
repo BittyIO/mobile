@@ -1,9 +1,10 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {NoActivity} from '@/components/NoActivity';
 import {useWalletMode} from '@/core/account-mode';
 import {networkLabel, useNetwork} from '@/core/network-store';
 import {useAllNetworks, useShowsAll} from '@/core/network-view';
-import {useGroupWallets} from '@/core/wallet-groups';
+import {useHomeView} from '@/core/home-view';
 import {useAccountActivity} from '@/vault/useAccountActivity';
 import {CATEGORY_ORDER, categoryName, FailedOp, Op, type Category} from '@/screens/TransactionsScreen';
 import {useT} from '@/i18n';
@@ -23,7 +24,7 @@ export function AccountActivityScreen() {
   const network = useNetwork((s) => s.network);
   const every = useAllNetworks();
   const networks = useShowsAll() ? every : [network];
-  const wallets = useGroupWallets(useWalletMode(network));
+  const wallets = useHomeView(useWalletMode(network)).accounts;
   const [reload, setReload] = useState(0);
   const {feed, scope, waiting, loading, failed, readers} = useAccountActivity(wallets, networks, reload);
 
@@ -80,7 +81,7 @@ export function AccountActivityScreen() {
           {failed.length ? <Text style={styles.err}>{t('mobile.home.activity_incomplete', {networks: failed.map((n) => networkLabel(n, t)).join(', ')})}</Text> : null}
         </>
       }
-      ListEmptyComponent={waiting ? <ActivityIndicator color={c.accent} /> : <Text style={styles.note}>{t('mobile.home.no_activity')}</Text>}
+      ListEmptyComponent={waiting ? <ActivityIndicator color={c.accent} /> : failed.length ? null : <NoActivity />}
       onEndReached={() => more && setPages((n) => n + 1)}
       onEndReachedThreshold={0.6}
       ListFooterComponent={more || (waiting && rows.length > 0) ? <ActivityIndicator color={c.subtext} style={styles.more} /> : null}
@@ -115,7 +116,6 @@ const makeStyles = (c: Colors) =>
     tab: {alignItems: 'center', paddingVertical: 6},
     tabText: {color: c.subtext, fontSize: 15, fontWeight: '600'},
     tabTextOn: {color: c.text, fontWeight: '700'},
-    note: {color: c.subtext, fontSize: 14},
     err: {color: c.danger, fontSize: 13},
     more: {paddingVertical: 8},
   });

@@ -2,6 +2,7 @@
   "common": {
     "back": "Quay lại",
     "cancel": "Hủy",
+    "close": "Đóng",
     "custom": "Tùy chỉnh",
     "max": "TỐI ĐA"
   },
@@ -140,6 +141,12 @@
       "err_bridge_cost": "Báo giá đã vượt mức tuyến này cho phép. Hãy lấy báo giá mới rồi thử lại.",
       "err_daily_loss": "Việc này sẽ vượt hạn mức lỗ hôm nay.",
       "err_timelock_needs_limits": "Độ trễ bảo mật yêu cầu cả hai hạn mức hằng ngày là số tiền, không phải không giới hạn."
-    }
+    },
+    "close": "Đóng",
+    "positions": "Vị thế",
+    "unstaking": "Đang hủy stake",
+    "claim": "Nhận",
+    "claimable": "Có thể nhận",
+    "cancel": "Hủy"
   }
 }

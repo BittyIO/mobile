@@ -3,7 +3,7 @@ import {useTransparentHeaderInset} from '@/components/header-inset';
 import {useNavigation, useRoute} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList, TradeParams} from '@/App';
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {ActivityIndicator, Alert, Animated, Keyboard, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type StyleProp, type TextStyle} from 'react-native';
 import Svg, {Circle, Path} from 'react-native-svg';
 import {TokenIcon} from '@/components/TokenIcon';
@@ -16,7 +16,7 @@ import {ammAdapters, intentAdapters, venueNames, isNamedProtocol} from '@/core/p
 import {fetchVaultVersions, currentServices, type VaultVersionsCatalog} from '@/vault/versions';
 import {assetId, isAssetsList, listHas, unnamedListLabel, useFavorites, useWatchLists, watchListLabel} from '@/core/favorites-store';
 import {useWatchDraft} from '@/core/watch-draft';
-import {useAllNetworks, useShowsAll} from '@/core/network-view';
+import {actOn, useAllNetworks, useShowsAll} from '@/core/network-view';
 import {useAllHoldings} from '@/vault/all-holdings';
 import {Amount} from '@/components/Amount';
 import {ConfirmButton} from '@/components/Button';
@@ -85,7 +85,18 @@ import {
 import {relayVaultMulticall, type VaultCall} from '@/vault/relay';
 import {VAULT_DEFI_ABI} from '@/core/abi';
 import {fetchTrades, type MarketTrade} from '@/vault/market-trades';
-import {attemptTrade, reportFailedAttempt, useVaultAttempts} from '@/vault/attempts';
+import {fetchOrdersOf} from '@/vault/orders-of';
+import {attemptTrade, reportFailedAttempt, useVaultAttempts, type Attempt} from '@/vault/attempts';
+import {AccountPicker} from '@/components/AccountPicker';
+import {useAccountName} from '@/components/useAccountName';
+import {WalletIcon} from '@/components/WalletIcon';
+import {walletToFront} from '@/components/WalletsSheet';
+import {usePageWallets} from '@/core/page-wallets';
+import {useVaults, walletKeyOf} from '@/core/vault-store';
+import {useWalletsHoldings} from '@/vault/all-holdings';
+import {heldPair} from '@/vault/quote-for';
+import {useEarnTogether} from '@/vault/earn-menus';
+import {useWatchOnly} from '@/vault/watch-only';
 import {adapterByName} from '@/core/protocols';
 import {fetchGuardProtocols} from '@/core/guard-catalog';
 import {ASSET_CATEGORIES, ammLiquidKnown, assetCategory, assetMeta, isAmmLiquid, isKnownAsset, underlyingOf, type AssetCategory} from '@/core/assets';
@@ -406,8 +417,10 @@ export function TradeScreen() {
         quoteChosen.current = true;
         setBaseSym(saved[0]);
         setQuoteSym(saved[1]);
+        setGuess(null);
         return;
       }
+      if (isPair && !isPushedPair) setGuess(network);
     }
     // Asked of this network's own list: `assets` is the previous one's for a render after a switch, and
     // would throw out a pair picked for the network just arrived on.
@@ -446,6 +459,11 @@ export function TradeScreen() {
   const isWatchlist = routeName === 'Watchlist';
   const isPair = !isWatchlist;
   const isPushedPair = routeName === 'TradePair';
+  /**
+   * The network whose pair on screen nobody chose: there was none to return to. It is then what is held the most of (see
+   * {heldPair}), and not written down as the last pair until one is picked or an order is begun on it.
+   */
+  const [guess, setGuess] = useState<Network | null>(() => (initialPair == null && isPair && !isPushedPair ? network : null));
   const toggleFavorite = useFavorites((st) => st.toggle);
   /**
    * The watch list this page is editing — always the one the Overview has in front.
@@ -661,7 +679,7 @@ export function TradeScreen() {
   // switch back to this network brings it back. Only a pair that belongs to the network on screen:
   // both sides in its catalog, and its saved pair already put back after a switch.
   useEffect(() => {
-    if (!baseSym || !quoteSym || baseSym === quoteSym || pairFor.current !== network) return;
+    if (guess || !baseSym || !quoteSym || baseSym === quoteSym || pairFor.current !== network) return;
     const have = new Set(currentCatalog(network).map((a) => a.symbol));
     if (!have.has(baseSym) || !have.has(quoteSym)) return;
     const pair = `${baseSym}/${quoteSym}`;
@@ -670,7 +688,7 @@ export function TradeScreen() {
     // Not on `network`: a switch alone changes no pair, and the pair on screen at that moment is
     // still the previous network's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseSym, quoteSym]);
+  }, [baseSym, quoteSym, guess]);
 
   const [tab, setTab] = useState<Tab>('open');
   /**
@@ -704,6 +722,10 @@ export function TradeScreen() {
    */
   const lastSide = useRef<Side>('buy');
   if (sheetSide) lastSide.current = sheetSide;
+  // An order begun on the pair makes it the user's.
+  useEffect(() => {
+    if (sheetSide) setGuess(null);
+  }, [sheetSide]);
   const shownSide = sheetSide ?? lastSide.current;
   const [mode, setMode] = useState<Mode>('Market');
   // Market trade slippage in 24 hours at $0: the owner turned market trading off (see `marketOk`).
@@ -723,6 +745,20 @@ export function TradeScreen() {
   // A locked vault cancels nothing (nor will the orderbook take an off-chain cancel from it): the
   // Cancel stays, dimmed, and says why and when the order runs out on its own.
   const cancelGate = capability('cancelIntentOrder', vaultGate);
+  /**
+   * Of all the wallet's accounts together (`all`): the orders are everyone's, each saying whose. All else here stays the
+   * account in front's, so what is done brings the one it is for in front first ({doing}).
+   */
+  const together = useEarnTogether((route.params as {all?: boolean} | undefined)?.all) && isPair && !walletOn;
+  const offered = usePageWallets();
+  const allOf = together ? offered : [];
+  const entries = useVaults((s) => s.vaults);
+  const frontKey = useVaults((s) => walletKeyOf(s.activeIndex, s.vaults));
+  const accountName = useAccountName();
+  const here = useMemo(() => [network], [network]);
+  const counted = together ? offered : guess ? offered.filter((w) => walletKeyOf(w.index, entries) === frontKey) : [];
+  const heldBy = useWalletsHoldings(counted, here, counted.length > 0);
+  const onlyWatched = useWatchOnly(together ? entries.filter((v) => offered.some((w) => w.index === v.index)) : [], here);
   const explainNoCancel = (validTo?: number) =>
     Alert.alert(
       t('vault.cancel'),
@@ -871,6 +907,21 @@ export function TradeScreen() {
     if (want) setQuoteSym(want);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [balances.balances]);
+  /** With no pair to return to: what is held the most of, once that is known, and once for each account, so no refresh moves it. */
+  const guessedFor = useRef('');
+  const guessKey = guess === network && heldBy.ready && heldBy.known && counted.length ? `${network}:${counted.map((w) => w.address).join(',')}` : '';
+  useLayoutEffect(() => {
+    if (!guessKey || guessedFor.current === guessKey) return;
+    guessedFor.current = guessKey;
+    const here = currentCatalog(network);
+    const held = heldPair(heldBy.rows, here);
+    const first = held.base ?? defaultBase(network, here);
+    if (first) setBaseSym(first);
+    const against = held.quote ?? preferredQuote(first);
+    if (against) setQuoteSym(against);
+    quoteChosen.current = held.quote != null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guessKey]);
   // Pull-to-refresh: re-reads prices, the pool quote, the chart, balances and orders together.
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [pulled, setPulled] = useState(false);
@@ -1294,8 +1345,39 @@ export function TradeScreen() {
 
   // An answer for the account or network left behind is dropped.
   const ordersOf = useRef('');
+  // As it is now, for a read asked for a moment ago.
+  const everyone = useRef(allOf);
+  everyone.current = allOf;
+  const allKey = allOf.map((w) => `${w.index}:${w.address}`).join(',');
+  /** All the accounts' have been read once: until then an empty list is not known to be empty. */
+  const [allRead, setAllRead] = useState('');
+  const [everyones, setEveryones] = useState<Attempt[]>([]);
+  /** The last answer came from the server in one: as light to ask for as one account's. */
+  const [inOne, setInOne] = useState(false);
   const refreshOrders = () => {
     if (!owner) return;
+    if (everyone.current.length) {
+      const of = `${network}:${everyone.current.map((w) => `${w.index}:${w.address}`).join(',')}`;
+      if (ordersOf.current !== of) {
+        setOrders([]);
+        setMarketTrades([]);
+        setTwaps(new Map());
+        setEveryones([]);
+      }
+      ordersOf.current = of;
+      void fetchOrdersOf(everyone.current, network).then((got) => {
+        if (ordersOf.current !== of) return;
+        setOrders(got.orders);
+        setMarketTrades(got.trades);
+        setFillAt(got.fillAt);
+        setCancelAt(got.cancelAt);
+        setTwaps(got.twaps);
+        setEveryones(got.attempts);
+        setInOne(got.inOne);
+        setAllRead(of);
+      });
+      return;
+    }
     // The wallet's own orders and swaps in wallet mode: CoW lists any owner's.
     const vault = (walletOn ? activeAccount(network).address : activeVaultAddress(network))!;
     if (!vault) return;
@@ -1348,13 +1430,14 @@ export function TradeScreen() {
     refreshOrders();
     for (const ms of [2000, 6000]) setTimeout(refreshOrders, ms);
   };
-  useEffect(refreshOrders, [owner, network, status, tradeVault]);
+  useEffect(refreshOrders, [owner, network, status, together ? allKey : tradeVault]);
   // Poll so a fill / expiry moves an order out of Open without needing a remount.
   useEffect(() => {
-    const id = setInterval(refreshOrders, 15000);
+    // Less often the more accounts there are to ask about.
+    const id = setInterval(refreshOrders, inOne ? 15000 : Math.max(15000, allOf.length * 5000));
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [owner, network]);
+  }, [owner, network, allOf.length, inOne]);
 
   /**
    * An order filling moves the balances, and nothing else would say so.
@@ -1388,6 +1471,7 @@ export function TradeScreen() {
   const pickedPairLeg = () => setOthers(false);
 
   const selectAsset = (sym: string) => {
+    setGuess(null);
     setBaseSym(sym);
     if (sym === quoteSym) {
       const other = preferredQuote(sym);
@@ -1669,6 +1753,7 @@ export function TradeScreen() {
     const {slot, symbol, clear} = assetPick;
     if (!slot || !symbol) return;
     if (slot === 'quote') {
+      setGuess(null);
       quoteChosen.current = true;
       setQuoteSym(symbol);
       pickedPairLeg();
@@ -1728,7 +1813,10 @@ export function TradeScreen() {
   // Plain (no thousands separators, so Number() round-trips) price string for the input default.
   const priceToInput = (p: number) => (p >= 1000 ? p.toFixed(0) : p >= 1 ? p.toFixed(2) : p.toPrecision(4));
 
+  /** Which opening of the form this is: an order sent from an earlier one says how it went in its toast, not in here. */
+  const formAt = useRef(0);
   const openSheet = (side: Side) => {
+    formAt.current++;
     setSheetSide(side);
     if (marketOff && intentable && !tradingOff && mode === 'Market') setMode('Limit');
     setSpendSource('free');
@@ -1743,6 +1831,28 @@ export function TradeScreen() {
     setFundAmt({vault: '', sky: '', aave: ''});
     setPriceEdited(false);
     setPrice(pairPrice ? priceToInput(pairPrice) : '');
+  };
+
+  /** Asked for with all the accounts on the page: done once the one it is for is in front, and known. */
+  const [doing, setDoing] = useState<{index: number; what: Side | CowOrder | TwapGroup} | null>(null);
+  const doAs = (index: number | undefined, what: Side | CowOrder | TwapGroup) => {
+    const w = offered.find((x) => x.index === index);
+    if (!w) return;
+    // The pair is the one on the page, whatever this account holds.
+    quoteChosen.current = true;
+    walletToFront(w, false);
+    actOn(network);
+    setDoing({index: w.index, what});
+  };
+  const [asking, setAsking] = useState<Side | null>(null);
+  const [picking, setPicking] = useState(false);
+  const thenAs = useRef<(() => void) | null>(null);
+  const trade = (side: Side) => {
+    // The pair tapped on, whatever is learnt of the holdings meanwhile.
+    setGuess(null);
+    if (!together) return openSheet(side);
+    setAsking(side);
+    setPicking(true);
   };
 
   /**
@@ -1993,6 +2103,12 @@ export function TradeScreen() {
     if (overBalance) return setErr(t('vault.insufficient_balance', {token: displaySymbol(spendSym)})), setStatus('error');
     setStatus('busy');
     setErr(null);
+    const form = formAt.current;
+    const say = (st: 'done' | 'error', why: string | null = null) => {
+      if (formAt.current !== form) return;
+      setErr(why);
+      setStatus(st);
+    };
     /**
      * Both legs, in the user's words: "Pay 100 USDC to buy 0.1 ETH" / "Sell 0.1 ETH for 250 USDC".
      *
@@ -2052,8 +2168,7 @@ export function TradeScreen() {
           const recvNum = Number(receiveInput) > 0 ? Number(receiveInput) : effPrice > 0 && Number(amount) > 0 ? (paysBase ? Number(amount) * effPrice : Number(amount) / effPrice) : 0;
           if (!(recvNum > 0)) {
             tx.done();
-            setErr(t('mobile.trade.enter_receive'));
-            setStatus('error');
+            say('error', t('mobile.trade.enter_receive'));
             return;
           }
           const buyAmount = parseUnits(recvNum.toFixed(Math.min(recv.decimals, 8)) as `${number}`, recv.decimals);
@@ -2062,14 +2177,13 @@ export function TradeScreen() {
         } else {
           throw new Error(t('mobile.account.vault_only'));
         }
-        setStatus('done');
+        say('done');
         refreshOrders();
         for (const ms of [2000, 6000]) setTimeout(refreshOrders, ms);
       } catch (e) {
         const msg = String((e as Error)?.message ?? e);
         tx.error(msg);
-        setErr(msg);
-        setStatus('error');
+        say('error', msg);
       }
       return;
     }
@@ -2228,8 +2342,7 @@ export function TradeScreen() {
         const recvNum = Number(receiveInput) > 0 ? Number(receiveInput) : effPrice > 0 && Number(amount) > 0 ? (paysBase ? Number(amount) * effPrice : Number(amount) / effPrice) : 0;
         if (!(recvNum > 0)) {
           tx.done();
-          setErr(t('mobile.trade.enter_receive'));
-          setStatus('error');
+          say('error', t('mobile.trade.enter_receive'));
           return;
         }
         const minRecv = recvNum.toFixed(Math.min(recvAsset.decimals, 8));
@@ -2256,7 +2369,7 @@ export function TradeScreen() {
          */
         tx.success();
       }
-      setStatus('done');
+      say('done');
       // CoW indexes a new order a moment after accepting it; look again so it lands in Open.
       refreshOrders();
       for (const ms of [2000, 6000]) setTimeout(refreshOrders, ms);
@@ -2290,8 +2403,7 @@ export function TradeScreen() {
       } else {
         refreshOrders();
       }
-      setErr(msg);
-      setStatus('error');
+      say('error', msg);
     }
   };
 
@@ -2413,6 +2525,7 @@ export function TradeScreen() {
   const showPairFor = (sellToken: string, buyToken: string) => {
     const {base: next, quote} = pairOf(network, sellToken, buyToken, quoteSym);
     if (next === quote || !assets.some((a) => a.symbol === next) || !assets.some((a) => a.symbol === quote)) return;
+    setGuess(null);
     setBaseSym(next);
     setQuoteSym(quote);
   };
@@ -2537,6 +2650,50 @@ export function TradeScreen() {
     : null;
 
   const [cancellingTwap, setCancellingTwap] = useState<string | null>(null);
+  /** Its Cancel was tapped, and its account is on its way to the front. */
+  const waiting = doing && typeof doing.what !== 'string' ? ('uid' in doing.what ? doing.what.uid : doing.what.appData) : null;
+  const isCancelling = (id: string) => id === waiting || id === cancelling || id === cancellingTwap;
+  const askCancel = (o: CowOrder) => {
+    if (!cancelGate.allowed) return explainNoCancel(o.validTo);
+    ask({
+      title: t('mobile.actions.cancel_intent'),
+      message: describeOrder(o, network),
+      gas: relayGasFor({}),
+      run: () => onCancel(o),
+    });
+  };
+  const askCancelTwap = (g: TwapGroup) =>
+    !cancelGate.allowed
+      ? explainNoCancel()
+      : ask({
+          title: t('mobile.actions.cancel_intent'),
+          gas: relayGasFor({}),
+          run: () => onCancelTwap(g),
+        });
+  // A cancel waits for what this account's own page would know by then: its balances, for the fee, and its lock.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    setLate(false);
+    if (!doing) return;
+    const timer = setTimeout(() => setLate(true), 4000);
+    return () => clearTimeout(timer);
+  }, [doing]);
+  const known = (balances.balances != null && vaultGate.lockLevel != null) || late;
+  useEffect(() => {
+    if (!doing) return;
+    // Another account was brought in front meanwhile: not to come up when this one is there again.
+    if (walletKeyOf(doing.index, entries) !== frontKey) return late ? setDoing(null) : undefined;
+    const {what} = doing;
+    if (what === 'buy' || what === 'sell') {
+      setDoing(null);
+      return openSheet(what);
+    }
+    if (!known) return;
+    setDoing(null);
+    if ('uid' in what) askCancel(what);
+    else askCancelTwap(what);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once it is in front and known
+  }, [doing, frontKey, known, late]);
   /**
    * Cancelling a TWAP is two things, not one: invalidate the part orders already posted, and tell
    * the server to stop posting the rest. Cancelling the open part alone left the cron to post the
@@ -2549,7 +2706,7 @@ export function TradeScreen() {
     const tx = showTx(t('mobile.actions.cancel_intent'), network);
     try {
       const acct = await getSigner();
-      await cancelTwap({
+      const hash = await cancelTwap({
         account: acct,
         vault: activeVaultAddress(network)!,
         network,
@@ -2558,6 +2715,7 @@ export function TradeScreen() {
         openPartUids: g.openUids as `0x${string}`[],
         stableCoin: pickFeeCoin(),
       });
+      tx.success(hash);
       markCancelled(g.openUids);
       refreshOrders();
     } catch (e) {
@@ -2594,7 +2752,8 @@ export function TradeScreen() {
    * confirmed arrives in the feed below as a real swap. The order history reads the same list with
    * the same rule, so the two cannot disagree — see {attempts} there.
    */
-  const {attempts: relayed} = useVaultAttempts(balances.vault, network, refreshNonce);
+  const {attempts: own} = useVaultAttempts(together ? null : balances.vault, network, refreshNonce);
+  const relayed = together ? everyones : own;
   const failedSwaps = useMemo(() => {
     const pair = new Set([displaySymbol(baseSym), displaySymbol(quoteSym)]);
     return relayed
@@ -2829,7 +2988,10 @@ export function TradeScreen() {
    * no intent adapter for a Limit. The mode tabs were simply empty then, the sheet stayed on
    * Market, and a Buy or Sell opened a market form whose trade the vault refuses.
    */
-  const untradable = ammKnown && !marketOk && !intentable;
+  // What this pair has at all, where the account is still to be chosen: its own allowances are said on the form.
+  const untradable = ammKnown && !(together ? marketable : marketOk) && !intentable;
+  /** There is no account here this phone can trade with. */
+  const noOne = together ? offered.every((w) => onlyWatched.has(w.index)) : watching;
 
   const MODES: {key: Mode; label: string}[] = [
     ...(marketable ? [{key: 'Market' as Mode, label: t('vault.market')}] : []),
@@ -3081,8 +3243,7 @@ export function TradeScreen() {
               visible={picker === 'source'}
               title={t('vault.asset')}
               onClose={() => setPicker(null)}
-              // Ticks and amounts apply as they are made, so closing confirms: "Done", not ✕.
-              done
+              // Ticks and amounts apply as they are made: closing keeps them.
               // Taller than a plain picker: three rows, each with a keypad target and a row of
               // fractions, and the keyboard has to leave something to read.
               height={Math.round(screenHeight * 0.8)}>
@@ -3212,6 +3373,8 @@ export function TradeScreen() {
    * A function of the tab rather than of `tab`, because both tabs are built at once now: they are
    * the two pages of a pager, so the one not being looked at has to exist to be swiped to.
    */
+  /** Whose the order is can only be watched. */
+  const cancelOff = (of?: number) => (together ? of == null || onlyWatched.has(of) : watching);
   const orderList = (which: Tab) => {
     const rows: {at: number; node: React.ReactElement<{last?: boolean}>}[] = [];
     for (const g of twapsFor(which)) {
@@ -3279,6 +3442,7 @@ export function TradeScreen() {
         <OrderRow
           key={key}
           badge={words(t('vault.twap'), sideWord(isBuy))}
+          account={accountName(g.rep.wallet)}
           /* A schedule has no status of its own: it ended badly if it was called off, or if
              its window closed on slots it never got through. See {twapTimeLine}. */
           outcome={twapStatus(g)}
@@ -3360,19 +3524,11 @@ export function TradeScreen() {
           cancel={
             canCancel ? (
               <Pressable
-                onPress={() =>
-                  !cancelGate.allowed
-                    ? explainNoCancel()
-                    : ask({
-                        title: t('mobile.actions.cancel_intent'),
-                        gas: relayGasFor({}),
-                        run: () => onCancelTwap(g),
-                      })
-                }
-                disabled={watching || cancellingTwap === g.appData}
+                onPress={() => (together ? doAs(g.rep.wallet, g) : askCancelTwap(g))}
+                disabled={cancelOff(g.rep.wallet) || isCancelling(g.appData)}
                 hitSlop={8}>
-                <Text style={[styles.cancelInline, (watching || !cancelGate.allowed) && styles.cancelOff]}>
-                  {cancellingTwap === g.appData ? t('mobile.trade.cancelling') : t('vault.cancel')}
+                <Text style={[styles.cancelInline, (cancelOff(g.rep.wallet) || (!together && !cancelGate.allowed)) && styles.cancelOff]}>
+                  {isCancelling(g.appData) ? t('mobile.trade.cancelling') : t('vault.cancel')}
                 </Text>
               </Pressable>
             ) : undefined
@@ -3444,6 +3600,7 @@ export function TradeScreen() {
              a bare "Buy" looked like a different, nameless thing rather than the limit
              order it is. */
           badge={words(t(isTwap ? 'vault.twap' : 'vault.limit'), sideWord(isBuy))}
+          account={accountName(o.wallet)}
           leg={{amount: fmtNum(isBuy ? buyNum : sellNum), symbol: isBuy ? buySym : sellSym}}
           price={fmtPrice(avgPx)}
           /* Only a sell can come out of a position, and only the leg on screen can say
@@ -3474,17 +3631,12 @@ export function TradeScreen() {
               <Pressable
                 onPress={(ev) => {
                   ev.stopPropagation();
-                  if (!cancelGate.allowed) return explainNoCancel(o.validTo);
-                  ask({
-                    title: t('mobile.actions.cancel_intent'),
-                    message: describeOrder(o, network),
-                    gas: relayGasFor({}),
-                    run: () => onCancel(o),
-                  });
+                  if (together) doAs(o.wallet, o);
+                  else askCancel(o);
                 }}
-                disabled={watching || cancelling === o.uid}
+                disabled={cancelOff(o.wallet) || isCancelling(o.uid)}
                 hitSlop={8}>
-                <Text style={[styles.cancelInline, (watching || !cancelGate.allowed) && styles.cancelOff]}>{cancelling === o.uid ? t('mobile.trade.cancelling') : t('common.cancel')}</Text>
+                <Text style={[styles.cancelInline, (cancelOff(o.wallet) || (!together && !cancelGate.allowed)) && styles.cancelOff]}>{isCancelling(o.uid) ? t('mobile.trade.cancelling') : t('common.cancel')}</Text>
               </Pressable>
             ) : null
           }
@@ -3519,6 +3671,7 @@ export function TradeScreen() {
         <OrderRow
           key={m.txHash}
           badge={words(t('vault.market'), sideWord(isBuy))}
+          account={accountName(m.wallet)}
           leg={{
             amount: fmtNum(isBuy ? m.bought.amount : m.sold.amount),
             symbol: isBuy ? m.bought.symbol : m.sold.symbol,
@@ -3554,6 +3707,7 @@ export function TradeScreen() {
         <OrderRow
           key={key}
           badge={words(t('vault.market'), sideWord(tr!.buy))}
+          account={accountName(a.wallet)}
           leg={{amount: fmtNum(leg.amount), symbol: leg.symbol}}
           /* The price it was ASKED at — it never got one of its own. */
           price={
@@ -3605,6 +3759,7 @@ export function TradeScreen() {
       for (let i = rows.length - 1; i >= 0; i--)
         if (!inRecentWindow(rows[i].at)) rows.splice(i, 1);
     rows.sort((a, b) => b.at - a.at);
+    if (rows.length === 0 && together && allRead !== `${network}:${allKey}`) return <ActivityIndicator color={c.accent} style={styles.empty} />;
     if (rows.length === 0)
       return <Text style={styles.empty}>{t(`mobile.trade.no_${which}_orders`)}</Text>;
     // The card's own padding frames the list: the last row adds no bottom padding.
@@ -3815,7 +3970,7 @@ export function TradeScreen() {
                 // Opens pre-filtered to the asset in front of the user — the record of THIS pair is
                 // what they are most likely after from here. It is a filter and not a lock: the
                 // page's own asset chip reaches the whole record (other pairs, cancelled orders).
-                onPress={() => nav.navigate('OrderHistory', {symbol: baseSym})}
+                onPress={() => nav.navigate('OrderHistory', {symbol: baseSym, all: together})}
                 hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel={t('mobile.trade.order_history')}>
@@ -3831,7 +3986,8 @@ export function TradeScreen() {
             </Pressable>
           </View>
 
-          {tab === 'open' && openUids.length > 1 ? (
+          {/* One transaction, so of one account. */}
+          {tab === 'open' && openUids.length > 1 && !together ? (
             <Pressable
               style={styles.cancelAllRow}
               onPress={() =>
@@ -3940,20 +4096,49 @@ export function TradeScreen() {
         // BAR_HEIGHT / BAR_SLIDE / the content padding stay consistent (the bar grows down by
         // exactly the gap it used to float above). When hidden it slides its full height clear.
         style={[styles.bar, {bottom: 0, paddingBottom: 18 + barBottom, transform: [{translateY: barY}]}]}>
-        <Pressable style={[styles.barBtn, {backgroundColor: c.buy}, (untradable || watching) && styles.dim]} disabled={watching} onPress={() => (untradable ? explainUntradable() : openSheet('buy'))}>
+        <Pressable style={[styles.barBtn, {backgroundColor: c.buy}, (untradable || noOne) && styles.dim]} disabled={noOne} onPress={() => (untradable ? explainUntradable() : trade('buy'))}>
           <Text style={styles.barText}>{t('vault.buy')}</Text>
         </Pressable>
-        <Pressable style={[styles.barBtn, {backgroundColor: c.sell}, (untradable || watching) && styles.dim]} disabled={watching} onPress={() => (untradable ? explainUntradable() : openSheet('sell'))}>
+        <Pressable style={[styles.barBtn, {backgroundColor: c.sell}, (untradable || noOne) && styles.dim]} disabled={noOne} onPress={() => (untradable ? explainUntradable() : trade('sell'))}>
           <Text style={styles.barText}>{t('vault.sell')}</Text>
         </Pressable>
       </Animated.View>
       ) : null}
+
+      {/* Which account, with what each has to pay with. */}
+      <AccountPicker
+        visible={picking}
+        title={t('mobile.account.choose_wallet')}
+        items={offered.map((w) => {
+          const pays = asking === 'sell' ? baseSym : quoteSym;
+          const slot = heldBy.slotOf(network, w.index);
+          return {
+            key: String(w.index),
+            label: accountName(w.index) ?? '',
+            icon: <WalletIcon icon={entries.find((v) => v.index === w.index)?.icon} of={w.index} size={32} />,
+            value: slot ? `${fmtNum(slot.find((r) => r.symbol === pays)?.free ?? 0)} ${displaySymbol(pays)}` : undefined,
+            disabled: onlyWatched.has(w.index),
+          };
+        })}
+        onSelect={(key) => {
+          const side = asking;
+          if (side) thenAs.current = () => doAs(Number(key), side);
+        }}
+        onClose={() => setPicking(false)}
+        onClosed={() => {
+          const go = thenAs.current;
+          thenAs.current = null;
+          go?.();
+        }}
+      />
 
       {/* Order form bottom sheet. The card, the backdrop, the inset, the ✕ and the drag are
           {FormSheet}'s — the same ones the Earn form stands in. `busy` withholds every way out at
           once while an order is going out. */}
       <FormSheet
         visible={sheetSide != null}
+        // The page says all of them: the form, whose money it is.
+        title={together ? accountName(entries.find((v) => walletKeyOf(v.index, entries) === frontKey)?.index) : undefined}
         onClose={() => setSheetSide(null)}
         closable={!busy}
         overlay={orderOverlay}>
@@ -4376,7 +4561,7 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   quoteValue: {color: c.text, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums']},
   // The accent is what marks it as the one figure on this panel that can be changed.
   quoteLink: {color: c.accent},
-  validRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: c.input, borderRadius: 12, borderWidth: 1, borderColor: c.border, paddingLeft: 14, paddingRight: 6, height: 52},
+  validRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: c.input, borderRadius: SHEET_CARD_RADIUS, borderWidth: 1, borderColor: c.border, paddingLeft: 14, paddingRight: 6, height: 52},
   validChips: {flexDirection: 'row', alignItems: 'center', gap: 4},
   vdays: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8},
   vdaysOn: {backgroundColor: c.accentSoft},

@@ -1,9 +1,9 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Animated, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
 import {initialWindowMetrics, useSafeAreaInsets} from 'react-native-safe-area-context';
+import {SheetClose} from '@/components/SheetClose';
 import {SHEET_RADIUS, sheetTop} from '@/components/SheetCard';
-import {useSheetAnim} from '@/components/useSheetAnim';
-import {useT} from '@/i18n';
+import {SheetHeld, useSheetAnim} from '@/components/useSheetAnim';
 import {InSheet, useSheetStyles, type Colors} from '@/theme';
 
 /**
@@ -35,7 +35,6 @@ export function Sheet({
   children,
   height,
   tall = false,
-  done,
   right,
   titleNode,
   bare = false,
@@ -54,14 +53,6 @@ export function Sheet({
   /** As tall as the forms (Supply, Deposit: {FormSheet}), up to the same line under the clock: for a list too long for the shared height. */
   tall?: boolean;
   /**
-   * Label the dismiss control "Done" instead of drawing a ✕.
-   *
-   * For a sheet the user composes something in — ticking sources, setting amounts — every edit
-   * is already applied, so a ✕ reads as "discard" when closing in fact commits. Sheets that
-   * pick one thing and close, or that carry their own confirm button, keep the ✕.
-   */
-  done?: boolean;
-  /**
    * Something to show at the right of the title INSTEAD of the dismiss control — a figure the sheet
    * is about. The backdrop and the swipe still close it, so a read-only sheet needs no ✕.
    */
@@ -71,11 +62,10 @@ export function Sheet({
   /** No title row at all, for a sheet whose rows say what it is. Swiped down, or closed from the backdrop. */
   bare?: boolean;
 }) {
-  const {t} = useT();
   const styles = useSheetStyles(makeStyles);
   const {height: screenHeight} = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const {mounted, sheetStyle, backdropStyle, panHandlers, requestClose} = useSheetAnim(visible, onClose);
+  const {mounted, sheetStyle, backdropStyle, panHandlers, held, requestClose} = useSheetAnim(visible, onClose);
   const wasMounted = useRef(mounted);
   const closed = useRef(onClosed);
   closed.current = onClosed;
@@ -166,14 +156,10 @@ export function Sheet({
               {bare ? null : (
                 <View style={styles.head}>
                   {titleNode ?? <Text style={styles.title}>{title}</Text>}
-                  {right ?? (
-                    <Pressable onPress={requestClose} hitSlop={10}>
-                      <Text style={done ? styles.done : styles.close}>{done ? t('vault.done') : '✕'}</Text>
-                    </Pressable>
-                  )}
+                  {right ?? <SheetClose onPress={requestClose} />}
                 </View>
               )}
-              <View style={[styles.body, bare && styles.bare]}>{children}</View>
+              <View style={[styles.body, bare && styles.bare]}><SheetHeld.Provider value={held}>{children}</SheetHeld.Provider></View>
               </InSheet.Provider>
             </Pressable>
           </Animated.View>
@@ -200,6 +186,4 @@ const makeStyles = (c: Colors) =>
     body: {flex: 1, padding: 16, paddingBottom: 34, gap: 12},
     bare: {paddingTop: SHEET_TOP},
     title: {color: c.text, fontSize: 18, fontWeight: '700'},
-    close: {color: c.subtext, fontSize: 18},
-    done: {color: c.accent, fontSize: 16, fontWeight: '600'},
   });

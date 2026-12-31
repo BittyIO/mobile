@@ -4,6 +4,8 @@ type Route = {protocol: string; name: string; kind: 'staking' | 'lending'; asset
 
 export type EarnNetwork<N, R> = {
   network: N;
+  /** Whose, where the page is of several accounts: the same network once for each. */
+  wallet?: number;
   routes: R[];
   /** What the account holds there; null while unknown. */
   held: Holding[] | null;
@@ -15,6 +17,9 @@ export type EarnNetwork<N, R> = {
 
 export type EarnAllRow<N, R> = {
   network: N;
+  /** Whose, of several accounts; `of`: theirs, where it is all of them ({earnTogether}). */
+  wallet?: number;
+  of?: EarnAllRow<N, R>[];
   route: R;
   /** In the position; null while unknown. */
   amount: number | null;
@@ -36,7 +41,7 @@ const byMoney = (a: {usd: number | null}, b: {usd: number | null}) => (b.usd ?? 
  * where something is in it, as on one network's page.
  */
 export function earnAllRows<N, R extends Route>(networks: EarnNetwork<N, R>[], minApy: number): EarnAllRow<N, R>[] {
-  const rows = networks.flatMap(({network, routes, held, has, apy}) =>
+  const rows = networks.flatMap(({network, wallet, routes, held, has, apy}) =>
     routes.map((route): EarnAllRow<N, R> => {
       const h = held?.find((x) => x.symbol === route.asset.symbol);
       const mine = (h?.legs ?? []).filter((l) => l.protocol.toLowerCase() === route.name.toLowerCase());
@@ -46,6 +51,7 @@ export function earnAllRows<N, R extends Route>(networks: EarnNetwork<N, R>[], m
       const price = route.asset.kind === 'stable' ? 1 : (h?.price ?? null);
       return {
         network,
+        wallet,
         route,
         amount,
         earned: inIt.reduce((s, l) => s + l.earned, 0),
@@ -60,6 +66,31 @@ export function earnAllRows<N, R extends Route>(networks: EarnNetwork<N, R>[], m
   return rows
     .filter((r) => inUse(r) || r.apy == null || r.apy >= minApy)
     .sort((a, b) => Number(inUse(b)) - Number(inUse(a)) || (inUse(a) ? byMoney(a, b) : stable(b) - stable(a) || (b.apy ?? 0) - (a.apy ?? 0)));
+}
+
+/** The amounts that are known, added up; null while none is. */
+const sum = (list: (number | null)[]): number | null => {
+  const known = list.filter((v): v is number => v != null);
+  return known.length ? known.reduce((a, b) => a + b, 0) : null;
+};
+
+/** Several accounts' rows as one for each network's market, what they have there added up; `of`: each account's own. In the order they came. */
+export function earnTogether<N, R extends Route>(rows: EarnAllRow<N, R>[]): EarnAllRow<N, R>[] {
+  const by = new Map<string, EarnAllRow<N, R>[]>();
+  for (const r of rows) {
+    const id = `${r.network}:${r.route.protocol.toLowerCase()}:${r.route.asset.symbol}`;
+    by.set(id, [...(by.get(id) ?? []), r]);
+  }
+  return [...by.values()].map((of) => ({
+    ...of[0],
+    wallet: undefined,
+    amount: sum(of.map((r) => r.amount)),
+    earned: of.reduce((s, r) => s + r.earned, 0),
+    queued: of.reduce((s, r) => s + r.queued, 0),
+    free: sum(of.map((r) => r.free)),
+    usd: sum(of.map((r) => r.usd)),
+    of,
+  }));
 }
 
 export type EarnAsset<N, R> = {
@@ -84,10 +115,7 @@ export function earnAssets<N, R extends Route>(rows: EarnAllRow<N, R>[], idOf: (
     const id = `${idOf(r.route.asset.symbol)}:${r.route.name.toLowerCase()}`;
     by.set(id, [...(by.get(id) ?? []), r]);
   }
-  const add = (list: EarnAllRow<N, R>[], k: 'amount' | 'free' | 'usd') => {
-    const known = list.map((r) => r[k]).filter((v): v is number => v != null);
-    return known.length ? known.reduce((a, b) => a + b, 0) : null;
-  };
+  const add = (list: EarnAllRow<N, R>[], k: 'amount' | 'free' | 'usd') => sum(list.map((r) => r[k]));
   return [...by.entries()]
     .map(([id, list]) => ({
       id,

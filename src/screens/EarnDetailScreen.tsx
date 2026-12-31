@@ -1,16 +1,19 @@
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useState} from 'react';
 import {Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
-import Svg, {Path, Rect} from 'react-native-svg';
+import {CalendarButton} from '@/components/EarnBar';
 import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {Address} from 'viem';
 import {SheetCard} from '@/components/SheetCard';
 import type {RootStackParamList} from '@/App';
+import {EarnTogetherScreen} from '@/screens/EarnTogetherScreen';
+import {useEarnTogether} from '@/vault/earn-menus';
 import {TokenIcon} from '@/components/TokenIcon';
 import {Amount} from '@/components/Amount';
 import {PendingSwitch} from '@/components/PendingSwitch';
 import {useConfirmAction} from '@/components/ConfirmAction';
 import {showTx} from '@/components/Toast';
+import {useVaults, walletKeyOf} from '@/core/vault-store';
 import {useWallet} from '@/wallet/store';
 import {useWatching} from '@/vault/watch-only';
 import {useNetwork} from '@/core/network-store';
@@ -67,6 +70,13 @@ import {useCapability} from '@/vault/gate';
  * asset, so nothing stale is carried through the navigation.
  */
 export function EarnDetailScreen() {
+  const {all} = useRoute<RouteProp<RootStackParamList, 'EarnDetail'>>().params;
+  // Anew for another account: what is read of one is never shown under another's name.
+  const of = useVaults((s) => walletKeyOf(s.activeIndex, s.vaults));
+  return useEarnTogether(all) ? <EarnTogetherScreen /> : <OnePosition key={of} />;
+}
+
+function OnePosition() {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -132,20 +142,10 @@ export function EarnDetailScreen() {
     nav.setOptions({
       headerRight: () =>
         noDaily ? null : (
-        <Pressable
-          onPress={() => nav.navigate('DailyEarnings', {protocol, asset, symbol: sym, decimals})}
-          hitSlop={10}
-          style={styles.headerBtn}
-          accessibilityRole="button"
-          accessibilityLabel={t('mobile.earn.daily_title')}>
-          <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
-            <Rect x={3.5} y={5} width={17} height={15.5} rx={3} stroke={c.accent} strokeWidth={2} />
-            <Path d="M3.5 10h17M8 3v4M16 3v4" stroke={c.accent} strokeWidth={2} strokeLinecap="round" />
-          </Svg>
-        </Pressable>
+        <CalendarButton onPress={() => nav.navigate('DailyEarnings', {protocol, asset, symbol: sym, decimals})} />
       ),
     });
-  }, [nav, t, c, styles, protocol, asset, sym, decimals, noDaily]);
+  }, [nav, protocol, asset, sym, decimals, noDaily]);
   const held = Number(position?.formatted ?? '0');
   /**
    * Anything at all in the vault opens the deposit form — the relayer's float is NOT subtracted
@@ -636,7 +636,6 @@ function Row({label, value, tone}: {label: string; value: string; tone?: 'good'}
 
 const makeStyles = (c: Colors) =>
   StyleSheet.create({
-    headerBtn: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
     nudge: {paddingHorizontal: 0, paddingBottom: 4},
     container: {flex: 1, backgroundColor: c.bg},
     body: {flexGrow: 1, padding: 16, paddingBottom: 32, gap: 12},

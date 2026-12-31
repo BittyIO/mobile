@@ -134,6 +134,8 @@ export function SettingsScreen() {
         visible={picker === 'language'}
         title={t('mobile.settings.language')}
         items={LANGUAGES.map((l) => ({key: l.code, label: l.label}))}
+        // Fifteen of them: as much of the screen as a sheet can have.
+        tall
         selected={language}
         onSelect={(code) => setLanguage(code as (typeof LANGUAGES)[number]['code'])}
         onClose={() => setPicker(null)}
@@ -142,6 +144,7 @@ export function SettingsScreen() {
         visible={picker === 'currency'}
         title={t('mobile.settings.currency')}
         items={CURRENCIES.map((x) => ({key: x.code, label: currencyLabel(x.code)}))}
+        tall
         selected={currency}
         onSelect={(code) => setCurrency(code as Currency)}
         onClose={() => setPicker(null)}

@@ -1,13 +1,18 @@
 import React from 'react';
 import {StyleSheet, View, type StyleProp, type ViewStyle} from 'react-native';
-import {useStyles, type Colors} from '@/theme';
+import {useInSheet, useStyles, type Colors} from '@/theme';
 
 /**
  * How every popup sheet looks: its top corners as round as the app's buttons read, the pages' ground
- * all over, its title too, and on that what it holds, in cards with a small corner.
+ * all over, its title too, and on that what it holds, in cards with the corner a page's have.
  */
 export const SHEET_RADIUS = 36;
-export const SHEET_CARD_RADIUS = 12;
+/** A card, a notice or a field straight on a page, not in another card. */
+export const PAGE_CARD_RADIUS = 20;
+/** The same in a sheet: one card looks alike wherever it is. */
+export const SHEET_CARD_RADIUS = PAGE_CARD_RADIUS;
+/** The corner of a card that is drawn on both. */
+export const useCardRadius = (): number => (useInSheet() ? SHEET_CARD_RADIUS : PAGE_CARD_RADIUS);
 
 /**
  * Where the tallest sheets start: a little over the bar with the back button, so none of it shows

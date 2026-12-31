@@ -1,7 +1,8 @@
 import React, {useEffect, useState} from 'react';
-import {Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {SheetCard, SHEET_RADIUS} from '@/components/SheetCard';
+import {Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
+import {initialWindowMetrics, useSafeAreaInsets} from 'react-native-safe-area-context';
+import {useOver} from '@/components/Popup';
+import {SheetCard, SHEET_RADIUS, sheetTop} from '@/components/SheetCard';
 import {TERMS, TERMS_UPDATED, type TermsSection} from '@/core/terms';
 import {PRIVACY, PRIVACY_UPDATED} from '@/core/privacy';
 import {SHEET_TOP} from '@/components/Sheet';
@@ -46,6 +47,9 @@ export function LegalSheet({doc, onClose}: {doc: 'terms' | 'privacy' | null; onC
   const styles = useSheetStyles(makeStyles);
   const {height} = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  // Just over Settings, a sheet itself on iOS; on Android, a page, as tall as the tallest sheets.
+  const under = useOver((s) => s.height);
+  const tall = Platform.OS === 'ios' && under ? under : height - sheetTop(insets.top || initialWindowMetrics?.insets.top || 44);
   // The last one shown stays put while the sheet slides away.
   const [shown, setShown] = useState(doc ?? 'terms');
   useEffect(() => {
@@ -56,7 +60,7 @@ export function LegalSheet({doc, onClose}: {doc: 'terms' | 'privacy' | null; onC
     <Modal visible={!!doc} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.root}>
         <Pressable style={[StyleSheet.absoluteFill, styles.shade]} onPress={onClose} accessibilityLabel={t('common.close')} />
-        <View style={[styles.card, {height: Math.round(height * 0.85), paddingBottom: insets.bottom}]}>
+        <View style={[styles.card, {height: tall, paddingBottom: insets.bottom}]}>
           <View style={styles.head}>
             <Text style={styles.title}>{t(title)}</Text>
             <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button">

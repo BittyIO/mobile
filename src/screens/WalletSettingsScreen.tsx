@@ -9,7 +9,7 @@ import {useT} from '@/i18n';
 import {useStyles, type Colors} from '@/theme';
 
 /**
- * A wallet's own settings, from the top right of its page. The app's are in the drawer's Settings. A normal
+ * A wallet's own settings, from the top right of its details page. The app's are in the drawer's Settings. A normal
  * wallet has none, nor a watched address that is no smart wallet: their pages have no way here.
  *
  * The security level and the network fee are of every network at once, a row each opening its own; the other rows' pages of one, chosen at its own top right (App.tsx `perNetwork`).

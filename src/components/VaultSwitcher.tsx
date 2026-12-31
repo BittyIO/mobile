@@ -1,10 +1,10 @@
 import React from 'react';
 import {Pressable, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {PhraseAvatar, useGroupName} from '@/components/PhraseAvatar';
 import {WalletIcon} from '@/components/WalletIcon';
-import {PhraseAvatar} from '@/components/PhraseAvatar';
+import {useGroup} from '@/core/wallet-groups';
 import {QuorumMark} from '@/components/QuorumMark';
 import {useVaults, vaultLabel} from '@/core/vault-store';
-import {useGroup} from '@/core/wallet-groups';
 import {useNetwork} from '@/core/network-store';
 import {useWalletMode, walletNumber} from '@/core/account-mode';
 import {useT} from '@/i18n';
@@ -17,19 +17,13 @@ import {useAllNetworks, useShowsAll} from '@/core/network-view';
 import {useOnlyWatched, useWatchOnly} from '@/vault/watch-only';
 
 /**
- * The vault in front, on the page about one wallet: its account's picture, then its name. In wallet mode, the wallet's: "Wallet 1", "Wallet 2" (core/account-mode `walletNumber`).
- *
- * Opposite the chain in the right-hand corner ({NetworkSwitcher}), because the two together say
- * whose money the page is showing: which vault, on which chain. The address is not here: it sits
- * under the total on the Overview, beside the vault / wallet switch, and is copied from there.
- *
- * `picker`: the wallet alone, at the top right of Earn, Trade and Bridge, a button where there is a list to open (`onWallet`), else only said.
+ * The account in front, at the top right of Earn, Trade and Bridge: a button where there is a list to open (`onWallet`), else only said. In
+ * wallet mode, the wallet's: "Wallet 1", "Wallet 2" (core/account-mode `walletNumber`).
  */
-export function VaultSwitcher({stack = false, home = false, picker = false, beside, onWallet}: {stack?: boolean; home?: boolean; picker?: boolean; beside?: number; onWallet?: () => void} = {}) {
+export function VaultSwitcher({home = false, beside, onWallet}: {home?: boolean; beside?: number; onWallet?: () => void}) {
   const {width} = useWindowDimensions();
   const {t} = useT();
   const c = useColors();
-  const group = useGroup();
   const network = useNetwork((s) => s.network);
   const wallet = useWalletMode(network);
   const current = useVaults((s) => s.vaults.find((v) => v.index === s.activeIndex) ?? s.vaults[0]);
@@ -49,56 +43,56 @@ export function VaultSwitcher({stack = false, home = false, picker = false, besi
   const marks = (
     <>
       {/* Only where its own icon, the eye, is not already there. */}
-      {watched.has(current.index) && !(picker && eye) ? <WatchMark /> : null}
+      {watched.has(current.index) && !eye ? <WatchMark /> : null}
       <QuorumMark of={quorum} />
     </>
   );
   const spoken = `${label}${quorum === 'mixed' ? `, ${t('mobile.vaults.tag_safe')}` : quorum ? ` ${quorum.threshold}/${quorum.owners}` : ''}${watched.has(current.index) ? `, ${t('mobile.watch.label')}` : ''}`;
-  if (picker) {
-    return (
-      // As wide as leaves the way back and the title their places: any wider and iOS folds that into a ⋯ of its own.
-      <View style={[styles.row, {maxWidth: beside ? width - beside : width / 2}]}>
-        <Pressable
-          onPress={onWallet}
-          disabled={!onWallet}
-          hitSlop={6}
-          style={({pressed}) => [styles.names, pressed && styles.pressed]}
-          accessibilityRole={onWallet ? 'button' : 'header'}
-          accessibilityLabel={spoken}>
-          <View style={[styles.row, styles.wallet, onWallet && [styles.button, {backgroundColor: c.card}]]}>
-            <WalletIcon icon={current.icon} of={wallet ? undefined : current.index} size={18} />
-            <Text style={[styles.name, styles.gray, {color: c.subtext}]} numberOfLines={1} maxFontSizeMultiplier={CHROME_SCALE}>
-              {label}
-            </Text>
-            {marks}
-          </View>
-        </Pressable>
-      </View>
-    );
-  }
-  // In the native bar (iOS, see App.tsx), which keeps its own inset: as wide as leaves the way back and the settings clear.
   return (
-    <View style={[styles.row, stack ? {maxWidth: width - 160} : styles.pill]}>
-      <View
-        style={[styles.row, styles.nameBtn]}
-        accessible
-        accessibilityRole="header"
+    // As wide as leaves the way back and the title their places: any wider and iOS folds that into a ⋯ of its own.
+    <View style={[styles.row, {maxWidth: beside ? width - beside : width / 2}]}>
+      <Pressable
+        onPress={onWallet}
+        disabled={!onWallet}
+        hitSlop={6}
+        style={({pressed}) => [styles.names, pressed && styles.pressed]}
+        accessibilityRole={onWallet ? 'button' : 'header'}
         accessibilityLabel={spoken}>
-        <PhraseAvatar group={group} size={28} />
-        <Text style={[styles.name, {color: c.text}]} numberOfLines={1} maxFontSizeMultiplier={CHROME_SCALE}>
-          {label}
-        </Text>
-        {marks}
-      </View>
+        <View style={[styles.row, styles.wallet, onWallet && [styles.button, {backgroundColor: c.card}]]}>
+          <WalletIcon icon={current.icon} of={wallet ? undefined : current.index} size={18} />
+          <Text style={[styles.name, styles.gray, {color: c.subtext}]} numberOfLines={1} maxFontSizeMultiplier={CHROME_SCALE}>
+            {label}
+          </Text>
+          {marks}
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
+/** In its place where the page is of all the wallet's accounts: the wallet, by its picture and name. */
+export function WalletButton({beside, onPress}: {beside: number; onPress?: () => void}) {
+  const {width} = useWindowDimensions();
+  const {t} = useT();
+  const c = useColors();
+  const group = useGroup();
+  const name = useGroupName()(group);
+  return (
+    <View style={[styles.row, {maxWidth: width - beside}]}>
+      <Pressable onPress={onPress} hitSlop={6} style={({pressed}) => [styles.names, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`${name}, ${t('mobile.account.all_accounts')}`}>
+        <View style={[styles.row, styles.wallet, styles.button, {backgroundColor: c.card}]}>
+          <PhraseAvatar group={group} size={20} />
+          <Text style={[styles.name, styles.gray, {color: c.subtext}]} numberOfLines={1} maxFontSizeMultiplier={CHROME_SCALE}>
+            {name}
+          </Text>
+        </View>
+      </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   row: {flexDirection: 'row', alignItems: 'center', gap: 8},
-  // The bar's own inset, on the side the control sits — the mirror of NetworkSwitcher's.
-  pill: {marginLeft: 10, maxWidth: 250},
-  nameBtn: {flexShrink: 1},
   names: {flexShrink: 1},
   wallet: {gap: 6},
   // As Home's Edit widgets.

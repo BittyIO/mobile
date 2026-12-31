@@ -1,6 +1,10 @@
+import {createContext, useContext} from 'react';
 import {useHeaderHeight} from '@react-navigation/elements';
 import {Platform} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
+
+/** The bar takes its own room, on iOS too: over the drawer (Popup `PopupHeader`). */
+export const OwnBar = createContext(false);
 
 /**
  * How far a page must push its content down to clear the navigation header.
@@ -11,7 +15,8 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
  */
 export function useTransparentHeaderInset(): number {
   const height = useHeaderHeight();
-  return Platform.OS === 'ios' ? height : 0;
+  const own = useContext(OwnBar);
+  return Platform.OS === 'ios' && !own ? height : 0;
 }
 
 /**

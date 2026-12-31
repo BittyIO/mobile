@@ -1,10 +1,12 @@
 import React, {useRef, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import type {Address} from 'viem';
 import type {RootStackParamList} from '@/App';
 import {ActionIcon} from '@/components/ActionIcon';
-import {PickerSheet} from '@/components/AssetPicker';
+import {AccountPicker} from '@/components/AccountPicker';
+import {QrAfter} from '@/components/AccountQr';
 import {ChooseList} from '@/components/ChooseList';
 import {FormSheet} from '@/components/FormSheet';
 import type {WalletSum} from '@/components/HomeWidgets';
@@ -12,15 +14,14 @@ import {showAddress} from '@/components/ReceiveSheet';
 import {TabIcon} from '@/components/TabIcon';
 import {WalletIcon} from '@/components/WalletIcon';
 import {useWalletMode} from '@/core/account-mode';
+import {shortAddress} from '@/core/format';
 import {QUICK_ACTIONS, shownActions, useQuickActions, type QuickAction} from '@/core/home-widgets';
+import {sendsFrom, useHomeView} from '@/core/home-view';
 import {useNetwork} from '@/core/network-store';
-import {useAllNetworks, useShowsAll} from '@/core/network-view';
 import {usePageWallets} from '@/core/page-wallets';
-import {fmtValue} from '@/core/prices';
 import {acrossServes} from '@/vault/bridge';
 import {useGuardedWallets} from '@/vault/account-guards';
 import {useGuardSummary} from '@/vault/all-guards';
-import {useWatchOnly} from '@/vault/watch-only';
 import {useT} from '@/i18n';
 import {useColors, useStyles, type Colors} from '@/theme';
 
@@ -39,56 +40,46 @@ function useOffered(): readonly QuickAction[] {
   const network = useNetwork((s) => s.network);
   const normal = useWalletMode(network);
   const none = useGuardedWallets().length === 0;
-  const some = usePageWallets().length > 0;
+  const {accounts} = useHomeView(normal);
+  // With Home on one account, one that those pages can be of.
+  const some = usePageWallets().some((w) => accounts.some((a) => a.index === w.index));
   const there = {security: !normal && !none, earn: some, trade: some, bridge: some && acrossServes(network)};
   return QUICK_ACTIONS.filter((a) => (a in there ? there[a as keyof typeof there] : true));
 }
 
 /**
- * Home's Quick actions: what is done most, for the whole account. Send and Receive ask which wallet first, where there is
- * more than one it could be; which there are is chosen in Edit widgets; Security says how many changes wait, never a level: that differs by wallet and by network.
+ * Home's Quick actions: what is done most, for the whole account. Receive asks which wallet first, where there is
+ * more than one; the other pages have it to choose at their top; which there are is chosen in Edit widgets; Security says how many changes wait, never a level: that differs by wallet and by network.
  */
-export function QuickActions({group, wallets, hidden, reload, toFront}: {group: string; wallets: WalletSum[]; hidden: boolean; reload: number; toFront: (index: number) => void}) {
+export function QuickActions({group, wallets, reload, toFront}: {group: string; wallets: WalletSum[]; reload: number; toFront: (index: number) => void}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const network = useNetwork((s) => s.network);
   const normal = useWalletMode(network);
-  const every = useAllNetworks();
-  const networks = useShowsAll() ? every : [network];
   const actions = shownActions(useQuickActions((s) => s.of[group]), useOffered());
 
   const guard = useGuardSummary(useGuardedWallets().flatMap((w) => w.sources), actions.includes('security'), reload);
-  // What this phone can only look at sends nothing.
-  const watched = useWatchOnly(wallets.flatMap((w) => w.entry ?? []), networks);
-
-  // What the wallet is chosen for, apart from the sheet being open: it still says it on the way out.
-  type Asks = 'send' | 'receive';
-  const [picking, setPicking] = useState<Asks>('send');
   const [open, setOpen] = useState(false);
   const [across, setAcross] = useState(0);
   const some = actions.length > 5;
   const each = across / inView(actions.length);
   const then = useRef<(() => void) | null>(null);
-  const go = (what: Asks, w: WalletSum) => {
-    if (what === 'receive') return showAddress(w.entry ? {name: w.name, entry: w.entry} : {name: w.name, address: w.address});
-    return normal ? nav.navigate('WalletSend') : nav.navigate('Payees');
-  };
+  const show = (w: WalletSum) => showAddress(w.entry ? {name: w.name, entry: w.entry} : {name: w.name, address: w.address});
   const press = (a: QuickAction) => {
     if (a === 'security') return nav.navigate('AccountSecurity');
     // Their pages have the wallet to choose.
     if (a === 'bridge') return nav.navigate('AccountTrade', {tab: 'bridge'});
-    if (a === 'earn') return nav.navigate('AccountEarn');
-    if (a === 'trade') return nav.navigate('AccountTrade');
-    // One wallet, or for Send one that can: nothing to ask. A lone one only watched goes too: Send has its button off.
-    const can = a === 'send' ? wallets.filter((w) => !watched.has(w.index)) : wallets;
-    const only = wallets.length === 1 ? wallets[0] : can.length === 1 ? can[0] : null;
-    if (only) {
-      // Its address is only shown: the wallet in front stays.
-      if (a !== 'receive') toFront(only.index);
-      return go(a, only);
+    if (a === 'earn') return nav.navigate('AccountEarn', {all: wallets.length > 1});
+    if (a === 'trade') return nav.navigate('AccountTrade', {all: wallets.length > 1});
+    if (a === 'send') {
+      // Of all the accounts: from the one last chosen there.
+      const from = wallets.length > 1 ? sendsFrom(group, wallets) : undefined;
+      if (from != null) toFront(from);
+      return normal ? nav.navigate('WalletSend') : nav.navigate('Payees');
     }
-    setPicking(a);
+    // One wallet: nothing to ask.
+    if (wallets.length === 1) return show(wallets[0]);
     setOpen(true);
   };
 
@@ -113,25 +104,21 @@ export function QuickActions({group, wallets, hidden, reload, toFront}: {group: 
           ))}
         </ScrollView>
       </View>
-      <PickerSheet
+      <AccountPicker
         visible={open}
-        title={t(picking === 'send' ? 'mobile.widgets.send_from' : 'mobile.account.choose_wallet')}
-        items={wallets.map((w) => {
-          const off = picking === 'send' && watched.has(w.index);
-          return {
-            key: String(w.index),
-            label: w.name,
-            icon: <WalletIcon icon={w.icon} of={w.entry?.index} size={32} />,
-            value: hidden ? '••••••' : w.total == null ? undefined : fmtValue(w.total),
-            disabled: off,
-          };
-        })}
+        // The sheet the drawer's QR code asks in, its rows too. Android's is a page either way, and that one goes back to the drawer.
+        menu={Platform.OS === 'ios' ? true : undefined}
+        title={t('mobile.account.choose_wallet')}
+        items={wallets.map((w) => ({
+          key: String(w.index),
+          label: w.name,
+          sub: shortAddress(w.address),
+          after: <QrAfter index={w.index} address={w.address as Address} />,
+          icon: <WalletIcon icon={w.icon} of={w.entry?.index} size={32} />,
+        }))}
         onSelect={(key) => {
           const w = wallets.find((x) => x.index === Number(key));
-          if (!w) return;
-          then.current = () => go(picking, w);
-          // While the sheet slides away, a beat in; the page after it has gone.
-          if (picking !== 'receive') setTimeout(() => toFront(w.index), 50);
+          if (w) then.current = () => show(w);
         }}
         onClose={() => setOpen(false)}
         onClosed={() => {

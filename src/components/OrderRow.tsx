@@ -58,6 +58,8 @@ export type OrderRowProps = {
    * description rather than a figure, and nothing should look like an amount that is not one.
    */
   title?: string;
+  /** Whose it is, where the list is of several accounts. */
+  account?: string;
   /** What it went at, or what it asks. Lighter than the amount; omitted when there is none. */
   price?: string | null;
   /** Trails the leg in the label colour — Trade's "(yielding)" on a sale out of a position. */
@@ -129,6 +131,7 @@ export type OrderRowProps = {
 
 export function OrderRow({
   badge,
+  account,
   leg,
   title,
   price,
@@ -180,7 +183,16 @@ export function OrderRow({
   const head = (
     <>
       <View style={styles.headLeft}>
-        <Text style={styles.badgeText}>{badge}</Text>
+        {account ? (
+          <View style={styles.whose}>
+            <Text style={styles.badgeText}>{badge}</Text>
+            <Text style={styles.account} numberOfLines={1}>
+              {account}
+            </Text>
+          </View>
+        ) : (
+          <Text style={styles.badgeText}>{badge}</Text>
+        )}
         {right ? legView : null}
       </View>
       {right ?? legView}
@@ -399,6 +411,8 @@ const makeStyles = (c: Colors) =>
      * The side is not lost by dropping the colour: the word says it, and the row's own figures and
      * its Pay / Receive lines say it again in terms that cannot be mistaken for decoration.
      */
+    whose: {flexShrink: 1, gap: 2},
+    account: {color: c.subtext, fontSize: 12},
     badgeText: {color: c.subtext, fontSize: 13, fontWeight: '400'},
     legWrap: {flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0},
     leg: {color: c.text, fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums'], flexShrink: 1},

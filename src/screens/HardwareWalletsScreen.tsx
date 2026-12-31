@@ -21,7 +21,7 @@ const BRANDS: Brand[] = [
   {name: 'Trezor', tint: '#0F6148', via: null},
 ];
 
-/** Add a new wallet › Connect hardware wallet: which one to connect, a large card for each. */
+/** Add wallet › Connect hardware wallet: which one to connect, a large card for each. */
 export function HardwareWalletsScreen() {
   const {t} = useT();
   const styles = useStyles(makeStyles);

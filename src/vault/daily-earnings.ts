@@ -1,5 +1,6 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {apiFetch, apiUrl, type Network} from '@/core/chain';
+import {sumDays} from '@/core/daily-sum';
 
 /**
  * What one Earn position made each day, from the server (GET /api/ethereum/vaults/earnings).
@@ -39,21 +40,32 @@ export async function fetchDailyEarnings(
   return {today: j.data?.today ?? new Date().toISOString().slice(0, 10), days};
 }
 
-/** The position's daily earnings, loaded on mount and again whenever `nonce` changes (a pull). */
-export function useDailyEarnings(vault: string | null | undefined, network: Network, protocol: string, asset: string, nonce = 0) {
+/** How many accounts are asked about at once: each can read a year of past balances on the server. */
+const AT_ONCE = 4;
+
+/** The daily earnings of that position of all of `vaults` together, loaded on mount and again whenever `nonce` changes (a pull). All of them or none: short of one, a day would say too little. */
+export function useDailyEarnings(vaults: string[], network: Network, protocol: string, asset: string, nonce = 0) {
   const [data, setData] = useState<DailyEarnings | null>(null);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(false);
+  const vault = vaults.join(',');
+  const asked = useRef(0);
   const load = useCallback(async () => {
     if (!vault) return;
+    const mine = ++asked.current;
     setLoading(true);
     try {
-      setData(await fetchDailyEarnings(vault, network, protocol, asset));
+      const got: DailyEarnings[] = [];
+      const all = vault.split(',');
+      for (let i = 0; i < all.length; i += AT_ONCE) got.push(...(await Promise.all(all.slice(i, i + AT_ONCE).map((v) => fetchDailyEarnings(v, network, protocol, asset)))));
+      // Another account was chosen meanwhile.
+      if (mine !== asked.current) return;
+      setData(got.length === 1 ? got[0] : sumDays(got));
       setError(false);
     } catch {
-      setError(true);
+      if (mine === asked.current) setError(true);
     } finally {
-      setLoading(false);
+      if (mine === asked.current) setLoading(false);
     }
   }, [vault, network, protocol, asset]);
   useEffect(() => {

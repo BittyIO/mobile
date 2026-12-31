@@ -91,6 +91,8 @@ export type MarketTrade = {
   ts?: number; // unix seconds
   sold: {address: string; symbol: string; amount: number};
   bought: {address: string; symbol: string; amount: number};
+  /** Whose it is, by its entry on the list, where those of several accounts are read together. */
+  wallet?: number;
 };
 
 /** Split one tx's legs (gas-fee legs already removed) into the market swap, if any. */
@@ -235,14 +237,19 @@ export function tradeFeedFromTransfers(legs: TransferRow[]): TradeFeed {
   return {trades: trades.sort((a, b) => b.blockNum - a.blockNum), cowFills, cancels: new Map()};
 }
 
+/** The transfer feed, once read. */
+export const tradeFeedOf = (json: {data?: TransferRow[]; actions?: Record<string, VaultAction[]>}): TradeFeed => ({
+  ...tradeFeedFromTransfers(json.data ?? []),
+  cancels: cancelTimes(json.data ?? [], json.actions ?? {}),
+});
+
 /** One read of the transfer feed, as both of the things it carries. Best-effort — empty on failure. */
 export async function fetchTradeFeed(vault: string, network: Network): Promise<TradeFeed> {
   try {
     const res = await apiFetch(apiUrl(`/api/ethereum/vaults/transfers/${vault}`, network));
     if (!res.ok) return {trades: [], cowFills: new Map(), cancels: new Map()};
     const json = (await res.json()) as {data?: TransferRow[]; actions?: Record<string, VaultAction[]>};
-    const rows = json.data ?? [];
-    return {...tradeFeedFromTransfers(rows), cancels: cancelTimes(rows, json.actions ?? {})};
+    return tradeFeedOf(json);
   } catch {
     return {trades: [], cowFills: new Map(), cancels: new Map()};
   }
@@ -270,6 +277,11 @@ export async function fetchTrades(
     fetchTradeFeed(vault, network),
     fetchFillTxs(vault as Address, network),
   ]);
+  return tradesOf(feed, fillTxs);
+}
+
+/** The two joined: which transaction filled an order, and when that was. */
+export function tradesOf(feed: TradeFeed, fillTxs: Map<string, string>): {trades: MarketTrade[]; fillAt: Map<string, number>; cancelAt: Map<string, number>} {
   const fillAt = new Map<string, number>();
   for (const [uid, tx] of fillTxs) {
     const ts = feed.cowFills.get(tx);

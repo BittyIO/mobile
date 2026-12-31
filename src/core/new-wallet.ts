@@ -1,5 +1,6 @@
 import {StackActions, type NavigationProp} from '@react-navigation/native';
 import type {RootStackParamList} from '@/App';
+import {toHome} from '@/core/open-link';
 import {useVaults, walletKeyOf, type VaultRef} from '@/core/vault-store';
 import {groupOf} from '@/core/wallet-groups';
 
@@ -15,13 +16,14 @@ export function afterAdding(nav: Pick<NavigationProp<RootStackParamList>, 'dispa
   if (into) {
     const at = walletKeyOf(activeIndex, vaults);
     const had = before.some((v) => walletKeyOf(v.index, before) === at);
-    nav.dispatch(had ? StackActions.popTo('AccountDetail', {id: into}) : StackActions.replace('NewWallet', {index: activeIndex}));
+    nav.dispatch(had ? StackActions.popTo('AccountDetail', {id: into}, {merge: true}) : StackActions.replace('NewWallet', {index: activeIndex}));
     return;
   }
   const front = vaults.find((v) => v.index === activeIndex);
   const id = front && groupOf(front, vaults);
   const had = !id || before.some((v) => groupOf(v, before) === id);
-  nav.dispatch(had ? StackActions.popToTop() : StackActions.replace('NameWallet', {id}));
+  if (had) toHome();
+  else nav.dispatch(StackActions.replace('NameWallet', {id}));
 }
 
 /** The phone's first wallet is made before there are any pages: asked about once they are up (App.tsx). */

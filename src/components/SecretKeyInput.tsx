@@ -1,4 +1,5 @@
 import React, {useState} from 'react';
+import {PAGE_CARD_RADIUS} from '@/components/SheetCard';
 import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import Svg, {Circle, Path} from 'react-native-svg';
@@ -20,12 +21,15 @@ export function SecretKeyInput({
   onSubmit,
   error,
   onFocus,
+  onPage,
 }: {
   value: string;
   onChangeText: (v: string) => void;
   onSubmit?: () => void;
   error?: boolean;
   onFocus?: () => void;
+  /** Straight on the page, with a card's corners; else it is in one. */
+  onPage?: boolean;
 }) {
   const {t} = useT();
   const c = useColors();
@@ -35,7 +39,7 @@ export function SecretKeyInput({
   const shown = wantShown && !captured;
 
   return (
-    <View style={[styles.wrap, error && styles.wrapError]}>
+    <View style={[styles.wrap, onPage && styles.onPage, error && styles.wrapError]}>
       <TextInput
         // Remounted on show/hide: a field does not switch between masked and multi-line in place.
         key={shown ? 'shown' : 'hidden'}
@@ -103,6 +107,7 @@ function Eye({open, color}: {open: boolean; color: string}) {
 const makeStyles = (c: Colors) =>
   StyleSheet.create({
     wrap: {flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.input, borderRadius: 14, paddingLeft: 14, paddingRight: 8, minHeight: 72, borderWidth: 1.5, borderColor: 'transparent'},
+    onPage: {borderRadius: PAGE_CARD_RADIUS},
     wrapError: {borderColor: c.danger},
     input: {flex: 1, color: c.text, fontSize: 14, fontFamily: MONO, paddingVertical: 14, minHeight: 72},
     // Shown: room for the whole key, wrapped (64 hex characters run to three or four lines).

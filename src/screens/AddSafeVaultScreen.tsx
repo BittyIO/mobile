@@ -1,4 +1,5 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {PAGE_CARD_RADIUS} from '@/components/SheetCard';
 import {ActivityIndicator, Alert, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
@@ -55,7 +56,7 @@ function Glyph({name, color, size = 20}: {name: 'scan' | 'alert'; color: string;
 }
 
 /**
- * Add a new wallet › Import a multisig (`existing`: step 2 is the Safe's address, nothing is created), and
+ * Add wallet › Import a multisig (`existing`: step 2 is the Safe's address, nothing is created), and
  * Generate a new wallet › Create multisig (a new Safe, or an existing one).
  *
  * A Safe vault is signed for by one of the Safe's owners, and that owner is a key the user already
@@ -610,7 +611,7 @@ const makeStyles = (c: Colors) =>
     planAddr: {color: c.text, fontSize: 13, fontFamily: MONO},
     planSpin: {alignSelf: 'flex-start'},
     toggleWrap: {alignItems: 'center', paddingTop: 8},
-    offer: {backgroundColor: c.card, borderRadius: 16, padding: 16, gap: 12},
+    offer: {backgroundColor: c.card, borderRadius: PAGE_CARD_RADIUS, padding: 16, gap: 12},
     offerText: {color: c.text, fontSize: 14, lineHeight: 20},
     container: {flex: 1, backgroundColor: c.bg},
     body: {padding: 16, gap: 16, paddingBottom: 40},
@@ -649,7 +650,7 @@ const makeStyles = (c: Colors) =>
     link: {color: c.accent, fontSize: 15, fontWeight: '600'},
     cancel: {color: c.subtext, fontSize: 15, fontWeight: '600'},
     hint: {color: c.subtext, fontSize: 12, lineHeight: 17},
-    banner: {flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 14, borderRadius: 14, backgroundColor: c.dangerSoft},
+    banner: {flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 14, borderRadius: PAGE_CARD_RADIUS, backgroundColor: c.dangerSoft},
     bannerText: {flex: 1, color: c.danger, fontSize: 14, lineHeight: 20},
     pressed: {opacity: 0.6},
   });

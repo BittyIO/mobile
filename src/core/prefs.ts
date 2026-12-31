@@ -1,3 +1,4 @@
+import {useCallback, useSyncExternalStore} from 'react';
 import {create} from 'zustand';
 import {MMKV} from 'react-native-mmkv';
 
@@ -13,6 +14,18 @@ const store = new MMKV({id: 'bitty.prefs'});
 export function getFlag(key: string, fallback = false): boolean {
   const v = store.getBoolean(key);
   return v === undefined ? fallback : v;
+}
+
+/** The same, for what stays on the screen while it is changed elsewhere. */
+export function useFlag(key: string): boolean {
+  const watch = useCallback(
+    (changed: () => void) => {
+      const on = store.addOnValueChangedListener((k) => k === key && changed());
+      return () => on.remove();
+    },
+    [key],
+  );
+  return useSyncExternalStore(watch, () => getFlag(key));
 }
 
 export function setFlag(key: string, value: boolean): void {

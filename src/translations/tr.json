@@ -2,6 +2,7 @@
   "common": {
     "back": "Geri",
     "cancel": "İptal",
+    "close": "Kapat",
     "custom": "Özel",
     "max": "MAKS"
   },
@@ -140,6 +141,12 @@
       "err_bridge_cost": "Köprü teklifi bu yolun izin verdiğini aştı. Yeni teklif alıp tekrar deneyin.",
       "err_daily_loss": "Bu, bugünkü kayıp limitini aşar.",
       "err_timelock_needs_limits": "Güvenlik gecikmesi için iki günlük limitin de limit yok değil, tutar olması gerekir."
-    }
+    },
+    "close": "Kapat",
+    "positions": "Pozisyonlar",
+    "unstaking": "Stake'ten çıkıyor",
+    "claim": "Talep et",
+    "claimable": "Talep edilebilir",
+    "cancel": "İptal"
   }
 }

@@ -7,16 +7,18 @@ import type {RootStackParamList} from '@/App';
 import {VAULT_OWNERSHIP_ABI} from '@/core/abi';
 import {isTronNetwork, publicClientFor, type Network} from '@/core/chain';
 import {asShown} from '@/core/format';
+import {hideAccount, nextInFront} from '@/core/home-view';
 import {networkLabel, useNetwork} from '@/core/network-store';
 import {actOn, useAllNetworks} from '@/core/network-view';
 import {usePinnedWallets, walletAddressOf, walletNumber} from '@/core/account-mode';
 import {vaultAddressOf} from '@/core/active-vault';
 import {groupOf, moveOut, ownGroupOf} from '@/core/wallet-groups';
-import {eachWallet, IMPORTED_SECTION, keyIndexOf, multisigEntryOf, phraseOf, useVaults, vaultLabel} from '@/core/vault-store';
+import {eachWallet, IMPORTED_SECTION, keyIndexOf, multisigEntryOf, phraseOf, useVaults, vaultLabel, walletKeyOf} from '@/core/vault-store';
 import {hdPathName, hdPathOf} from '@/wallet/hd-path';
 import {keyOnPhone, ownersOnPhone, readSafeState, type SafeState} from '@/vault/safe-owners';
 import {useSharedQuorum} from '@/vault/useSharedQuorum';
 import {useWatchOnly} from '@/vault/watch-only';
+import {useSmartOnes} from '@/vault/watched-smart';
 import {listPhrases, phraseLabel} from '@/wallet/keyring';
 import {isOwnKey} from '@/wallet/rotation';
 import {useWallet} from '@/wallet/store';
@@ -25,10 +27,10 @@ import {confirmDeleteKey} from '@/components/delete-key';
 import {CopyButton} from '@/components/CopyButton';
 import {showToast} from '@/components/Toast';
 import {WatchMark} from '@/components/WatchMark';
-import {QuorumMark} from '@/components/QuorumMark';
+import {MultisigTag} from '@/components/QuorumMark';
 import {PencilIcon} from '@/components/EditButton';
-import {QrButton} from '@/components/QrButton';
-import {showAddress, WalletQr, type ReceiveOf} from '@/components/ReceiveSheet';
+import {TabIcon} from '@/components/TabIcon';
+import {WalletQr, type ReceiveOf} from '@/components/ReceiveSheet';
 import {SettingsGroup, makeSettingsStyles} from '@/components/SettingsRow';
 import {useT} from '@/i18n';
 import {MONO, useColors, useStyles, type Colors} from '@/theme';
@@ -71,15 +73,31 @@ export function WalletDetailScreen() {
   const address = here ?? (elsewhere ? first!.vault! : null);
   const network = elsewhere ? (first!.network as Network) : current;
 
-  // The address as a QR code, from the header. None while the address is not known yet, nor once it is
+  // The address as a QR code, beside it. None while the address is not known yet, nor once it is
   // transferred away: what is sent to it is someone else's.
   const shownName = given ?? ((smart && listed?.name) || (v ? (smart ? vaultLabel(v, (n) => t('mobile.app.vault_n', {n})) : t('mobile.account.wallet_n', {n: walletNumber(v, vaults)})) : ''));
   const paidTo = to ? null : address;
   const paid: ReceiveOf | null = !v || !paidTo ? null : smart && first ? {name: shownName, entry: first} : {name: shownName, address: paidTo};
+
+  // Its settings, from the header. Its own only: none for a watched address that is no smart wallet, nor once transferred away.
+  const settable = useSmartOnes(smart && listed && !to ? [listed] : []).length > 0;
   useLayoutEffect(() => {
-    const show = () => v && paidTo && showAddress(smart && first ? {name: shownName, entry: first} : {name: shownName, address: paidTo});
-    nav.setOptions({headerRight: paidTo ? () => <QrButton onPress={show} /> : undefined});
-  }, [nav, paidTo, smart, shownName, v, first]);
+    // Those pages are of the account in front, so this one comes there first; were it not to, never another's.
+    const open = () => {
+      const front = () => walletKeyOf(useVaults.getState().activeIndex, useVaults.getState().vaults) === walletKeyOf(index!, useVaults.getState().vaults);
+      if (!front()) useWallet.getState().selectVault(index!);
+      if (front()) nav.navigate('WalletSettings');
+    };
+    nav.setOptions({
+      headerRight: settable
+        ? () => (
+            <Pressable onPress={open} hitSlop={6} style={({pressed}) => [styles.settings, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`${t('vault.settings')}: ${shownName}`}>
+              <TabIcon name="Settings" color={c.text} size={22} />
+            </Pressable>
+          )
+        : undefined,
+    });
+  }, [nav, settable, index, shownName, styles, c, t]);
 
   // The owner is the chain's answer: a smart wallet may have moved to a one-time key, a multisig or
   // someone else since it was created. One not activated yet belongs to the key it is derived from.
@@ -179,7 +197,7 @@ export function WalletDetailScreen() {
           text: t('mobile.walletdetail.hide'),
           style: 'destructive',
           onPress: () => {
-            if (smart) useVaults.getState().hide(listed!.index);
+            if (smart) hideAccount(listed!.index);
             else hideWallet(address!, current);
             nav.goBack();
           },
@@ -195,6 +213,8 @@ export function WalletDetailScreen() {
         text: t('mobile.watch.remove'),
         style: 'destructive',
         onPress: () => {
+          const next = nextInFront((v) => v.index === listed!.index);
+          if (next != null) useWallet.getState().selectVault(next);
           useVaults.getState().remove(listed!.index);
           useWallet.getState().selectVault(useVaults.getState().activeIndex);
           nav.goBack();
@@ -227,6 +247,8 @@ export function WalletDetailScreen() {
 
   // The wallet is its multisig's only until it moves on to another owner.
   const ownedBySafe = !!safe && !(known && known.toLowerCase() !== safe.toLowerCase());
+  // As every network has it; until that is read, as this one does.
+  const signs = quorum ? (quorum === 'mixed' ? undefined : `${quorum.threshold}/${quorum.owners}`) : typeof multisig === 'string' ? undefined : `${multisig.threshold}/${multisig.owners.length}`;
   const ownKey = smart && !v.safe && !v.watch && !to;
   /** Who owns the smart wallet, at the top of its owner's group. */
   const ownerRow = (alone?: boolean) =>
@@ -369,9 +391,13 @@ export function WalletDetailScreen() {
               {given ?? (listed?.name && smart ? listed.name : label)}
             </Text>
           )}
-          <QuorumMark of={quorum} />
-          {v.watch ? <WatchMark size={16} /> : null}
           {editable ? <PencilIcon color={c.subtext} size={16} /> : null}
+          {v.watch ? <WatchMark size={16} /> : null}
+          {quorum || ownedBySafe ? (
+            <View style={styles.atEnd}>
+              <MultisigTag numbers={signs} />
+            </View>
+          ) : null}
         </Pressable>
         {addressRow(
           t('mobile.walletdetail.address'),
@@ -483,6 +509,7 @@ export function WalletDetailScreen() {
 
 const makeStyles = (c: Colors) =>
   StyleSheet.create({
+    settings: {width: 36, height: 36, alignItems: 'center', justifyContent: 'center'},
     ...makeSettingsStyles(c),
     container: {flex: 1, backgroundColor: c.bg},
     body: {padding: 16, gap: 20, paddingBottom: 32},
@@ -492,6 +519,7 @@ const makeStyles = (c: Colors) =>
     nameText: {flex: 1},
     nameRow: {justifyContent: 'flex-start', gap: 8},
     name: {color: c.text, fontSize: 17, fontWeight: '600', flexShrink: 1},
+    atEnd: {marginLeft: 'auto', flexShrink: 0},
     nameInput: {flexShrink: 1, color: c.text, fontSize: 17, fontWeight: '600', padding: 0},
     block: {paddingVertical: 14, paddingHorizontal: 16, gap: 6},
     blockHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},

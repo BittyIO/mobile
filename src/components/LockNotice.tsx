@@ -1,4 +1,5 @@
 import React from 'react';
+import {PAGE_CARD_RADIUS} from '@/components/SheetCard';
 import {Alert, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
@@ -102,7 +103,7 @@ const makeStyles = (c: Colors) =>
       alignItems: 'flex-start',
       gap: 10,
       padding: 14,
-      borderRadius: 14,
+      borderRadius: PAGE_CARD_RADIUS,
       borderWidth: 1,
       backgroundColor: c.card,
     },
