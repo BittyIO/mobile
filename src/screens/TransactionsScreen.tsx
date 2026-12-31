@@ -1,4 +1,5 @@
 import React from 'react';
+import {NoActivity} from '@/components/NoActivity';
 import {
   ActivityIndicator,
   FlatList,
@@ -1016,7 +1017,7 @@ export function TransactionsScreen() {
         ListEmptyComponent={
           waiting && multisig ? (
             <MultisigWaiting vault={multisig} networks={(showsAll ? main : [front]).filter((n) => !isTronNetwork(n))} reload={reload} />
-          ) : error ? null : loading ? <ActivityIndicator color={c.accent} /> : <Text style={styles.note}>{t('mobile.home.no_activity')}</Text>
+          ) : error ? null : loading ? <ActivityIndicator color={c.accent} /> : failed.length ? null : <NoActivity />
         }
         // The next page while the last screenful is still in view, so it is there before the end is.
         onEndReached={loadMore}
@@ -1108,7 +1109,6 @@ const makeStyles = (c: Colors) => StyleSheet.create({
   fee: {color: c.subtext, fontSize: 12, fontVariant: ['tabular-nums']},
   link: {color: c.accent, fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums']},
   txid: {flexDirection: 'row', alignItems: 'center', gap: 6},
-  note: {color: c.subtext, fontSize: 14},
   more: {paddingVertical: 8},
   err: {color: c.danger, fontSize: 13},
 });

@@ -43,6 +43,8 @@ export type CowOrder = {
   appData?: string;
   executedSellAmount?: string;
   executedBuyAmount?: string;
+  /** Whose it is, by its entry on the list, where those of several accounts are read together. */
+  wallet?: number;
 };
 
 /**
@@ -342,11 +344,16 @@ export async function fetchRecentOrders(vault: Address, network: Network): Promi
     const res = await apiFetch(`${cowApiBase(network)}/account/${vault}/orders?limit=30`);
     return res.ok ? ((await res.json()) as CowOrder[]) : [];
   };
+  return allOrders(vault, network, cow());
+}
+
+/** CoW's orders with what CoW does not say: those placed with UniswapX, and which were cancelled. */
+export async function allOrders(vault: Address, network: Network, cow: Promise<CowOrder[]>): Promise<CowOrder[]> {
   // Where the intent adapter was UniswapX (Robinhood), its limit orders share this list: retired,
   // but an order placed before still shows, and can be cancelled, until it ends.
   const ux = (): Promise<CowOrder[]> => (uniswapXAdapter(network) ? fetchUniswapXOrders(vault, network) : Promise.resolve([]));
   try {
-    const [a, b] = await Promise.all([cow().catch(() => []), ux().catch(() => [])]);
+    const [a, b] = await Promise.all([cow.catch(() => []), ux().catch(() => [])]);
     const all = b.length ? [...a, ...b].sort((x, y) => (y.creationDate ?? '').localeCompare(x.creationDate ?? '')) : a;
     // Cancels are recorded on the vault's adapter clone, never at CoW or Uniswap: asked of it.
     return await markCancelledOrders(vault, network, all).catch(() => all);
@@ -476,7 +483,7 @@ export async function fetchFillTxs(vault: Address, network: Network): Promise<Ma
     if (!res.ok) return out;
     const trades = (await res.json()) as {orderUid: string; txHash?: string}[];
     if (!Array.isArray(trades)) return out;
-    for (const tr of trades) if (tr.txHash) out.set(tr.orderUid.toLowerCase(), tr.txHash.toLowerCase());
+    return fillTxsOf(trades);
   } catch {
     // Best effort: without it a filled order simply shows no time.
   }
@@ -503,6 +510,10 @@ export async function fetchSettlements(vault: Address, network: Network): Promis
   }
   return out;
 }
+
+/** CoW's trades, once read, as {fetchFillTxs} has them. */
+export const fillTxsOf = (trades: {orderUid: string; txHash?: string}[]): Map<string, string> =>
+  new Map(trades.flatMap((tr) => (tr.txHash ? [[tr.orderUid.toLowerCase(), tr.txHash.toLowerCase()] as const] : [])));
 
 export type CowTrade = {orderUid: string; txHash?: string};
 

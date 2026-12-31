@@ -1,4 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {PAGE_CARD_RADIUS} from '@/components/SheetCard';
 import {ActivityIndicator, Alert, Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useRoute, type RouteProp} from '@react-navigation/native';
 import {formatUnits, getAddress, isAddress, type Address} from 'viem';
@@ -521,7 +522,7 @@ const makeStyles = (c: Colors) =>
     hint: {color: c.subtext, fontSize: 12, lineHeight: 17},
     err: {color: c.danger, fontSize: 13, lineHeight: 18},
     link: {color: c.accent, fontSize: 15, fontWeight: '600'},
-    banner: {padding: 14, borderRadius: 14, backgroundColor: c.dangerSoft},
+    banner: {padding: 14, borderRadius: PAGE_CARD_RADIUS, backgroundColor: c.dangerSoft},
     bannerText: {color: c.danger, fontSize: 14, lineHeight: 20},
     pressed: {opacity: 0.6},
   });

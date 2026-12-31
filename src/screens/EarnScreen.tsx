@@ -2,7 +2,7 @@ import {isTestnet, type Network} from '@/core/chain';
 import {useBottomRoom, useTransparentHeaderInset} from '@/components/header-inset';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {useNavigation} from '@react-navigation/native';
+import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '@/App';
 import {TokenIcon} from '@/components/TokenIcon';
@@ -11,10 +11,12 @@ import {ProtocolChip} from '@/components/ProtocolIcon';
 import {networkLabel, useNetwork} from '@/core/network-store';
 import {NetworkIcon} from '@/components/NetworkSwitcher';
 import {actOn, useAllNetworks, useShowsAll} from '@/core/network-view';
-import {earnAllRows, earnAssets, type EarnAllRow, type EarnAsset} from '@/core/earn-all';
+import {earnAllRows, earnAssets, earnTogether, type EarnAllRow, type EarnAsset} from '@/core/earn-all';
 import {assetId} from '@/core/favorites-store';
 import {routeApy, useAllApy} from '@/vault/all-apy';
-import {useAllHoldings} from '@/vault/all-holdings';
+import {useAllHoldings, useWalletsHoldings} from '@/vault/all-holdings';
+import {useEarnMenus, useEarnTogether} from '@/vault/earn-menus';
+import {usePageWallets} from '@/core/page-wallets';
 import {formatUnits} from 'viem';
 import {useVaultPositions} from '@/vault/useVaultPositions';
 import {useFlows} from '@/vault/useFlows';
@@ -33,7 +35,7 @@ import {fmtNum, displaySymbol} from '@/core/format';
 import type {Position} from '@/vault/positions';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
-import {currentCatalog, useAssetCatalog, useCatalogVersion} from '@/core/asset-catalog';
+import {useAssetCatalog} from '@/core/asset-catalog';
 
 const fmt = (v: number | string): string => fmtNum(Number(v));
 /**
@@ -230,14 +232,16 @@ type AllRow = EarnAllRow<Network, Route>;
 /**
  * One asset over every network: what is in it altogether and the rates it is paid. Tapped, it opens a
  * line for each network under it, with that network's rate and part of the total; a line opens its
- * page. An asset on one network alone has no lines, and opens its page itself.
+ * page. An asset on one network alone has no lines, and opens its page itself. Of several accounts, it is
+ * what they have together.
  */
-function EarnAssetRow({asset, first, last, protocolName, queueOf, onOpen}: {
+function EarnAssetRow({asset, first, last, protocolName, startOpen, queueOf, onOpen}: {
   asset: EarnAsset<Network, Route>;
   first: boolean;
   last: boolean;
   /** Shown as a small logo after the name when the section mixes protocols (Sky / Lido). */
   protocolName?: string;
+  startOpen?: boolean;
   queueOf: (row: AllRow) => {unstaking: string; claimable: string} | null;
   onOpen: (row: AllRow) => void;
 }) {
@@ -246,11 +250,11 @@ function EarnAssetRow({asset, first, last, protocolName, queueOf, onOpen}: {
   const styles = useStyles(makeStyles);
   const symbol = asset.rows[0].route.asset.symbol;
   const several = asset.rows.length > 1;
-  const [opened, setOpened] = useState(false);
+  const [opened, setOpened] = useState(!!startOpen);
   const open = several && opened;
   const apys = asset.rows.flatMap((row) => (row.apy != null ? [row.apy] : []));
   const [low, high] = [Math.min(...apys), Math.max(...apys)];
-  const rate = !apys.length ? null : !several ? high.toFixed(2) : low.toFixed(1) === high.toFixed(1) ? high.toFixed(1) : `${low.toFixed(1)}–${high.toFixed(1)}`;
+  const rate = !apys.length ? null : low === high ? high.toFixed(2) : low.toFixed(1) === high.toFixed(1) ? high.toFixed(1) : `${low.toFixed(1)}–${high.toFixed(1)}`;
   // Open, each line says its own.
   const queues = open ? [] : asset.rows.flatMap((row) => queueOf(row) ?? []);
   const unstaking = queues.reduce((n, q) => n + Number(q.unstaking), 0);
@@ -341,36 +345,33 @@ function EarnAssetRow({asset, first, last, protocolName, queueOf, onOpen}: {
 }
 
 const MIN_APY_ALL = 0.05;
+const NO_WALLETS: ReturnType<typeof usePageWallets> = [];
 
 /**
  * Earn over every network. A deposit on Arbitrum is at the top of the page whichever network is in
  * front; opening a row puts its network there. The amounts are the Overview's ({useAllHoldings}), so
- * the two pages agree.
+ * the two pages agree. Of one asset, or all of them; of the account in front or of all the wallet's together: both are
+ * chosen in its bar (App `earnBar`).
  */
 function AllNetworksEarn() {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const {asset: only, all: every} = useRoute<RouteProp<RootStackParamList, 'AccountEarn'>>().params ?? {};
   const networks = useAllNetworks();
-  const all = useAllHoldings(true);
-  const catalogs = useCatalogVersion();
-  const list = networks.join(',');
-  const menus = useMemo(
-    () =>
-      (list ? (list.split(',') as Network[]) : []).map((network) => {
-        const assets = currentCatalog(network);
-        return {network, stake: buildStakeRoutes(network, assets), lend: buildLendRoutes(network, assets)};
-      }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the version stands for the catalogs
-    [list, catalogs],
-  );
+  const together = useEarnTogether(every);
+  const offered = usePageWallets();
+  const own = useAllHoldings(!together);
+  const joined = useWalletsHoldings(together ? offered : NO_WALLETS, networks, together);
+  const all = together ? joined : own;
+  const menus = useEarnMenus(only);
   const [tick, setTick] = useState(0);
   const rates = useAllApy(useMemo(() => menus.map((m) => ({network: m.network, routes: [...m.stake, ...m.lend]})), [menus]), tick);
 
   // How much of what is leaving a stake can be claimed already, asked only where something is.
   const leaving = all.accounts
-    .flatMap(({network, address}) => {
-      const amount = (all.slotOf(network) ?? []).flatMap((r) => r.legs).reduce((s, l) => s + (l.kind === 'unstaking' ? l.amount : 0), 0);
+    .flatMap(({network, address, wallet}) => {
+      const amount = (all.slotOf(network, wallet) ?? []).flatMap((r) => r.legs).reduce((s, l) => s + (l.kind === 'unstaking' ? l.amount : 0), 0);
       return amount > 0 ? [`${network}:${address}:${amount}`] : [];
     })
     .join(',');
@@ -391,13 +392,22 @@ function AllNetworksEarn() {
   }, [leaving, tick]);
   const queueOf = (row: AllRow) => {
     if (row.queued <= 0) return null;
-    const at = all.accounts.find((a) => a.network === row.network);
-    const q = at && queues[`${at.network}:${at.address}`];
-    if (!q) return {unstaking: String(row.queued), claimable: '0'};
     const units = queueUnits(row.network);
-    return {unstaking: formatUnits(q.unstaking, units), claimable: formatUnits(q.claimable, units)};
+    const each = (row.of ?? [row]).flatMap((r) => {
+      if (r.queued <= 0) return [];
+      const at = all.accounts.find((a) => a.network === r.network && a.wallet === r.wallet);
+      const q = at && queues[`${at.network}:${at.address}`];
+      return q ? [{unstaking: Number(formatUnits(q.unstaking, units)), claimable: Number(formatUnits(q.claimable, units))}] : [{unstaking: r.queued, claimable: 0}];
+    });
+    return {unstaking: String(each.reduce((n, q) => n + q.unstaking, 0)), claimable: String(each.reduce((n, q) => n + q.claimable, 0))};
   };
 
+  /** Its page, on the network in front: of the account in front, or of all of them as this one is. */
+  const openOne = (row: AllRow) => {
+    actOn(row.network);
+    const {protocol, asset, name, kind} = row.route;
+    nav.navigate('EarnDetail', {protocol, asset: asset.address, symbol: asset.symbol, name, lend: kind === 'lending', all: together});
+  };
   const loading = all.loading || rates.loading;
   const [pulled, setPulled] = useState(false);
   useEffect(() => {
@@ -412,34 +422,30 @@ function AllNetworksEarn() {
 
   const render = (kind: 'stake' | 'lend', empty: string) => {
     const rows = earnAllRows(
-      menus.map((m) => ({
-        network: m.network,
-        routes: m[kind],
-        held: all.slotOf(m.network),
-        has: all.accounts.some((a) => a.network === m.network),
-        apy: (r: Route) => routeApy(rates.apyOn(m.network), r),
-      })),
+      menus.flatMap((m) =>
+        (together ? offered.map((w) => w.index) : [undefined]).map((wallet) => ({
+          network: m.network,
+          wallet,
+          routes: m[kind],
+          held: all.slotOf(m.network, wallet),
+          has: all.accounts.some((a) => a.network === m.network && a.wallet === wallet),
+          apy: (r: Route) => routeApy(rates.apyOn(m.network), r),
+        })),
+      ),
       MIN_APY_ALL,
     );
     if (rows.length === 0) return <Text style={styles.empty}>{empty}</Text>;
-    return earnAssets(rows, assetId).map((asset, i, assets) => (
+    return earnAssets(together ? earnTogether(rows) : rows, assetId).map((asset, i, assets) => (
       <EarnAssetRow
-        key={asset.id}
+        // Anew for another choice: of one asset, its networks are there to see at once.
+        key={`${asset.id}:${only ?? ''}:${together}`}
+        startOpen={!!only}
         asset={asset}
         first={i === 0}
         last={i === assets.length - 1}
         protocolName={kind === 'stake' ? asset.rows[0].route.name : undefined}
         queueOf={queueOf}
-        onOpen={(row) => {
-          actOn(row.network);
-          nav.navigate('EarnDetail', {
-            protocol: row.route.protocol,
-            asset: row.route.asset.address,
-            symbol: row.route.asset.symbol,
-            name: row.route.name,
-            lend: kind === 'lend',
-          });
-        }}
+        onOpen={openOne}
       />
     ));
   };

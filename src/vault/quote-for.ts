@@ -16,6 +16,21 @@ export function quoteFor(symbol: string, catalog: {symbol: string; kind: string}
 }
 
 type Listed = {symbol: string; kind: string};
+
+/**
+ * The pair of what is held the most of, by value: the asset, and the stablecoin. Several accounts' `rows` are added up, earning
+ * or not. Null for a side nothing is held of, or nothing the network's `catalog` has.
+ */
+export function heldPair(rows: {symbol: string; usd: number | null}[], catalog: Listed[]): {base: string | null; quote: string | null} {
+  const worth = new Map<string, number>();
+  for (const r of rows) worth.set(r.symbol, (worth.get(r.symbol) ?? 0) + (r.usd ?? 0));
+  const most = (stable: boolean) =>
+    catalog
+      .filter((a) => (a.kind === 'stable') === stable && (worth.get(a.symbol) ?? 0) > 0)
+      .sort((a, b) => worth.get(b.symbol)! - worth.get(a.symbol)!)[0]?.symbol ?? null;
+  return {base: most(false), quote: most(true)};
+}
+
 type HeldAt = {wallet?: number; network?: string; symbol: string; usd: number | null; free?: number | null; viewOnly?: boolean};
 
 /**

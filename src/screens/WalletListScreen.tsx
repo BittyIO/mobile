@@ -1,8 +1,9 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {Alert, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useIsFocused, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import type {Address} from 'viem';
+import {isAccount} from '@/core/find-account';
 import type {RootStackParamList} from '@/App';
 import type {Network} from '@/core/chain';
 import {useNetwork} from '@/core/network-store';
@@ -10,10 +11,10 @@ import {useVaults, type VaultRef} from '@/core/vault-store';
 import {activeAccount, useAccountModes, useHiddenWallets, usePinnedWallets} from '@/core/account-mode';
 import {groupOf, walletRows, type WalletRow} from '@/core/wallet-groups';
 import {followActiveVault} from '@/core/active-vault';
-import {asShown} from '@/core/format';
+import {shortAddress} from '@/core/format';
 import {hideOwnerWallets} from '@/vault/owner-wallets';
 import {useWallet} from '@/wallet/store';
-import {PinMark, WalletMore} from '@/components/WalletCard';
+import {PinMark} from '@/components/WalletCard';
 import {WalletIconButton, WalletIconSheet} from '@/components/WalletIcon';
 import {WalletQr} from '@/components/ReceiveSheet';
 import {SwipeRow} from '@/components/SwipeRow';
@@ -55,15 +56,13 @@ export function pickWallet(address: Address, index: number): void {
 
 /**
  * An account's wallets in wallet mode (AccountDetailScreen): its normal ones, laid out as the smart ones are — a
- * card for each wallet, opening its own page, with its address and a ⋯ to its details, swiped left to
- * remove; between that page's `header` and `footer`.
+ * card for each wallet, opening its own page, with its address, swiped left to
+ * remove; under that page's `header`.
  *
- * Choosing one puts its entry in front and keeps the page in wallet mode — the choice is per wallet
- * (core/account-mode), and on an EVM chain a wallet never shown before would otherwise open on its
- * vault. Removing one only takes it off this list (core/account-mode `useHiddenWallets`); its vault
+ * Removing one only takes it off this list (core/account-mode `useHiddenWallets`); its vault
  * stays on Choose vault.
  */
-export function WalletListScreen({group, header, footer}: {group: string; header: React.ReactNode; footer: React.ReactNode}) {
+export function WalletListScreen({group, header, find}: {group: string; header: React.ReactNode; find: string}) {
   const {t} = useT();
   const styles = useStyles(makeStyles);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -87,37 +86,19 @@ export function WalletListScreen({group, header, footer}: {group: string; header
   const pinned = usePinnedWallets((s) => s.pinned);
   const rows = useMemo(() => shownRows(vaults, hidden, pinned).filter((r) => groupOf(r.entry, vaults) === group), [vaults, hidden, pinned, group]);
 
-  const choose = (r: WalletRow) => {
-    pickWallet(r.address, r.entry.index);
-    nav.navigate('WalletHome');
-  };
-
-  /** Remove, asked first: off this list only. See {hideWallet}. */
-  const remove = (r: WalletRow) => {
-    const label = t('mobile.account.wallet_n', {n: r.number});
-    Alert.alert(t('mobile.walletdetail.hide_title', {name: label}), t('mobile.account.hide_wallet_body'), [
-      {text: t('common.cancel'), style: 'cancel'},
-      {
-        text: t('mobile.vaults.hide'),
-        style: 'destructive',
-        onPress: () => {
-          setSwipeOpen(null);
-          hideWallet(r.address, network);
-        },
-      },
-    ]);
-  };
-
   return (
     <ScrollView
       showsVerticalScrollIndicator={false}
       alwaysBounceVertical
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       contentInsetAdjustmentBehavior="automatic"
       style={styles.container}
       contentContainerStyle={styles.body}>
       {header}
       {rows.map((r) => {
         const name = t('mobile.account.wallet_n', {n: r.number});
+        if (!isAccount(find, name, [r.address])) return null;
         return (
           <View key={r.address} style={styles.group}>
             <SwipeRow
@@ -125,11 +106,11 @@ export function WalletListScreen({group, header, footer}: {group: string; header
               onOpen={() => setSwipeOpen(r.address)}
               onClose={() => setSwipeOpen((o) => (o === r.address ? null : o))}
               actionLabel={t('mobile.vaults.hide')}
-              onAction={() => remove(r)}>
+              onAction={() => hideWallet(r.address, network)}>
               <Pressable
                 style={({pressed}) => [styles.walletRow, pressed && styles.pressed]}
-                // A row slid open closes on a tap, rather than choosing the wallet under the finger.
-                onPress={() => (swipeOpen != null ? setSwipeOpen(null) : choose(r))}>
+                // A row slid open closes on a tap, rather than opening its page.
+                onPress={() => (swipeOpen != null ? setSwipeOpen(null) : nav.navigate('WalletDetail', {kind: 'wallet', index: r.entry.index}))}>
                 <WalletIconButton icon={r.entry.icon} name={name} onPress={() => mark(r.entry.index)} />
                 <View style={styles.walletText}>
                   <View style={styles.nameLine}>
@@ -139,15 +120,13 @@ export function WalletListScreen({group, header, footer}: {group: string; header
                     <WalletQr of={{name, address: r.address}} />
                     {pinned.includes(r.address.toLowerCase()) ? <PinMark /> : null}
                   </View>
-                  <Text style={styles.addr}>{asShown(r.address)}</Text>
+                  <Text style={styles.addr}>{shortAddress(r.address)}</Text>
                 </View>
-                <WalletMore name={name} onPress={() => nav.navigate('WalletDetail', {kind: 'wallet', index: r.entry.index})} />
               </Pressable>
             </SwipeRow>
           </View>
         );
       })}
-      {footer}
       <WalletIconSheet index={iconOf} visible={marking} onClose={() => setMarking(false)} />
     </ScrollView>
   );

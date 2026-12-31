@@ -58,7 +58,9 @@ export function WhitelistScreen() {
  * to pay once (and kept as a payee). With no payee yet, it says to add one first, and how long that takes.
  */
 export function PayeesScreen() {
-  return <SelectRecipientScreen payees />;
+  // Begun again for another account, chosen at its top right: nothing read for one is left on the page of the next.
+  const front = useVaults((s) => s.activeIndex);
+  return <SelectRecipientScreen key={front} payees />;
 }
 
 export function SelectRecipientScreen({manage = false, payees = false}: {manage?: boolean; payees?: boolean}) {
@@ -169,7 +171,7 @@ export function SelectRecipientScreen({manage = false, payees = false}: {manage?
     [vaults, activeIndex, network, t],
   );
 
-  // Overview › Payees: rename and remove only in edit mode (Edit at the top right); otherwise each
+  // Overview › Payees: rename and remove only in edit mode (Edit under the list); otherwise each
   // row is a way to pay, with an arrow saying so.
   const [editing, setEditing] = useState(false);
   const setPicked = useRecipientPick((st) => st.set);
@@ -384,23 +386,10 @@ export function SelectRecipientScreen({manage = false, payees = false}: {manage?
     </Pressable>
   );
   useLayoutEffect(() => {
-    nav.setOptions({
-      headerRight: manage
-        ? () => newButton(styles.headerBtn)
-        : payees && book.length > 0
-          ? () => (
-              <Pressable
-                onPress={() => setEditing((e) => !e)}
-                hitSlop={10}
-                style={styles.headerText}
-                accessibilityRole="button">
-                <Text style={styles.link}>{editing ? t('vault.done') : t('vault.edit')}</Text>
-              </Pressable>
-            )
-          : undefined,
-    });
+    // Send's bar has the account it is from there (App `sendBar`).
+    if (!payees) nav.setOptions({headerRight: manage ? () => newButton(styles.headerBtn) : undefined});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nav, t, c, styles, manage, newOff, payees, editing, book.length]);
+  }, [nav, t, c, styles, manage, newOff, payees]);
   // The last payee removed: nothing left to edit, so out of edit mode with the button gone.
   useEffect(() => {
     if (book.length === 0) setEditing(false);
@@ -515,6 +504,12 @@ export function SelectRecipientScreen({manage = false, payees = false}: {manage?
           </>
         );
       })() : null}
+
+      {payees && book.length > 0 ? (
+        <Pressable onPress={() => setEditing((e) => !e)} hitSlop={10} style={({pressed}) => [styles.editing, pressed && styles.pressed]} accessibilityRole="button">
+          <Text style={styles.link}>{editing ? t('vault.done') : t('vault.edit')}</Text>
+        </Pressable>
+      ) : null}
 
       {/* Not payable as whitelisted yet: until then, a send to one of these is held to the daily
           send allowance, which the title says. */}
@@ -658,7 +653,7 @@ const makeStyles = (c: Colors) =>
     // Sized to the bar's 44, as the Pending page's lock: the native bar anchors a custom view by its bottom.
     headerBtn: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
     // Edit / Done: text, sized to the bar's 44 like the + (the native bar anchors a custom view by its bottom).
-    headerText: {minHeight: 44, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center'},
+    editing: {alignSelf: 'flex-end', paddingHorizontal: 4, paddingTop: 10},
     // The + after the Payees title: the title's line, not the header's 44.
     sectionAdd: {alignSelf: 'center', marginVertical: -4},
     whyText: {color: c.text, fontSize: 15, lineHeight: 22},

@@ -281,10 +281,10 @@ export async function cancelTwap(o: {
   appData: string;
   openPartUids: Hex[];
   stableCoin: Address;
-}): Promise<void> {
+}): Promise<Hex | undefined> {
   const stopped = await requestTwapStop(o);
   if (o.openPartUids.length > 0) {
-    await relayVaultWrite({
+    const {hash} = await relayVaultWrite({
       account: o.account,
       vault: o.vault,
       network: o.network,
@@ -293,7 +293,9 @@ export async function cancelTwap(o: {
       args: [o.intentProtocol, o.openPartUids],
       stableCoin: o.stableCoin,
     });
-  } else if (!stopped) {
-    throw new Error(translate(useLanguage.getState().language, 'mobile.trade.twap_stop_failed'));
+    return hash;
   }
+  // Only the server's schedule to stop: nothing on chain, so no hash.
+  if (!stopped) throw new Error(translate(useLanguage.getState().language, 'mobile.trade.twap_stop_failed'));
+  return undefined;
 }

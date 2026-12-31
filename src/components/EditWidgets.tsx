@@ -12,6 +12,7 @@ import {ChooseWallets, type WalletSum} from '@/components/HomeWidgets';
 import {Sheet} from '@/components/Sheet';
 import {SettingsIcon, type SettingsIconName} from '@/components/SettingsIcon';
 import {DAYS, HOME_WIDGETS, ROWS, useHomeWidgets, useWidgetOptions, widgetOptions, widgetSections, withWidget, type HomeWidget, type ListWidget} from '@/core/home-widgets';
+import {backIn} from '@/core/wallet-order';
 import {useWidgetsOf} from '@/core/widgets-of';
 import {isAssetsList, unnamedListLabel, useWatchLists, watchListLabel, type WatchList} from '@/core/favorites-store';
 import {useT} from '@/i18n';
@@ -23,7 +24,7 @@ const LEAVE_MS = 350;
 const ICON: Record<HomeWidget, SettingsIconName> = {wallets: 'wallet', actions: 'actions', assets: 'assets', watchlist: 'rate', activity: 'activity'};
 
 /**
- * Last on Home: Edit widgets, a sheet over nearly the whole page. On top, what account `group`'s Home shows, in its
+ * Last on Home: Edit widgets, a sheet over nearly the whole page. On top, what Home shows of what it is of, `group` (core/home-view `id`: one account's own, or All accounts'), in its
  * order: its widgets, the wallets one of them, taken off by the minus, moved by its handle (or a long press); Quick actions, always there, are a section of their own over them, its options behind the gear. Under them, what can be added. Each change
  * is kept as it is made.
  */
@@ -61,6 +62,7 @@ export function EditWidgets({group, wallets}: {group: string; wallets: WalletSum
         }>
         <Lists
           group={group}
+          lone={wallets.length < 2}
           onSettings={(w) => {
             if (w === 'actions') return setActing(true);
             if (w === 'wallets') return setChoosing(true);
@@ -74,27 +76,30 @@ export function EditWidgets({group, wallets}: {group: string; wallets: WalletSum
   );
 }
 
-function Lists({group, onSettings}: {group: string; onSettings: (w: HomeWidget) => void}) {
+/** `lone`: Home is of one account, so none to list on a card of them; one kept from when there were more stays where it was. */
+function Lists({group, lone, onSettings}: {group: string; lone: boolean; onSettings: (w: HomeWidget) => void}) {
   const {t} = useT();
-  const on = useWidgetsOf(group);
+  const kept = useWidgetsOf(group);
+  const off = (w: HomeWidget) => lone && w === 'wallets';
+  const on = kept.filter((w) => !off(w));
   const set = useHomeWidgets((s) => s.set);
   // What one is for is only said where it is offered.
   const item = (w: HomeWidget, offered: boolean) => ({
     key: w,
     name: t(`mobile.widgets.${w}`),
-    sub: offered ? t(`mobile.widgets.${w}_sub`) : undefined,
+    sub: offered ? t(lone && w === 'activity' ? 'mobile.widgets.activity_sub_one' : `mobile.widgets.${w}_sub`) : undefined,
     icon: <SettingsIcon name={ICON[w]} size={34} />,
     onSettings: offered ? undefined : () => onSettings(w),
   });
   return (
     <ChooseList
       shown={widgetSections(on).map(([w, second]) => ({...item(w, false), pinned: w === 'actions', and: second && item(second, false)}))}
-      rest={HOME_WIDGETS.filter((w) => !on.includes(w)).map((w) => item(w, true))}
+      rest={HOME_WIDGETS.filter((w) => !on.includes(w) && !off(w)).map((w) => item(w, true))}
       note={t('mobile.widgets.edit_note')}
       more={t('mobile.widgets.more')}
       noMore={t('mobile.widgets.no_more')}
-      onAdd={(w) => set(group, withWidget(on, w as HomeWidget))}
-      onChange={(ws) => set(group, ws as HomeWidget[])}
+      onAdd={(w) => set(group, withWidget(kept, w as HomeWidget))}
+      onChange={(ws) => set(group, backIn(ws, kept.filter((w) => off(w) || ws.includes(w))) as HomeWidget[])}
     />
   );
 }

@@ -1,11 +1,27 @@
 import React, {useMemo} from 'react';
-import {Gesture, GestureDetector, State} from 'react-native-gesture-handler';
+import {Platform} from 'react-native';
+import {Gesture, GestureDetector, State, type GestureType} from 'react-native-gesture-handler';
 import {runOnJS, useSharedValue, type SharedValue} from 'react-native-reanimated';
 import {staysOut} from '@/core/drawer-rest';
 
-/** How far in from the left edge a swipe may start. */
-const EDGE = 40;
+/** How far in from the left edge a swipe may start: about where a thumb does. */
+const EDGE = 96;
+/** Up or down by this much before it has gone sideways, it is a scroll. */
+const SCROLLS = 10;
 const {CANCELLED} = State;
+
+/** The swipe that brings the drawer out, for the page under it to wait for. */
+const swipeOut: React.MutableRefObject<GestureType | undefined> = {current: undefined};
+
+/**
+ * Round the scrolling page such a swipe is over: one that starts where the drawer's does scrolls, or pulls to refresh, only once it is
+ * known not to be that. A thumb goes across in an arc, and iOS's scrolling took it at the first bit of up or down. On Android the
+ * gesture library takes the touch back from the page itself.
+ */
+export function UnderSwipe({children}: {children: React.ReactElement}) {
+  const scroll = useMemo(() => Gesture.Native().requireExternalGestureToFail(swipeOut), []);
+  return Platform.OS === 'ios' ? <GestureDetector gesture={scroll}>{children}</GestureDetector> : children;
+}
 
 export type SideDrag = {
   /** How far out it is, 0 to 1: moved here, with the finger. */
@@ -38,7 +54,7 @@ export function SideSwipe({way, drag, enabled = true, children}: {way: 'out' | '
       .enabled(enabled)
       .maxPointers(1)
       .activeOffsetX(way === 'out' ? 8 : -8)
-      .failOffsetY([-14, 14])
+      .failOffsetY(way === 'out' ? [-SCROLLS, SCROLLS] : [-14, 14])
       .onStart((e) => {
         from.value = e.absoluteX;
         // Caught on its way, it goes on from there.
@@ -53,7 +69,7 @@ export function SideSwipe({way, drag, enabled = true, children}: {way: 'out' | '
       .onFinalize((e) => {
         if (e.state === CANCELLED && taken) runOnJS(taken)();
       });
-    return way === 'out' ? g.hitSlop({left: 0, width: EDGE}) : g;
+    return way === 'out' ? g.withRef(swipeOut).hitSlop({left: 0, width: EDGE}) : g;
   }, [way, at, width, start, end, taken, enabled, from, was]);
   return <GestureDetector gesture={pan}>{children}</GestureDetector>;
 }

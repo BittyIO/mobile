@@ -8,17 +8,17 @@ import {walletToFront} from '@/components/WalletsSheet';
 import {useWalletMode} from '@/core/account-mode';
 import {useNetwork} from '@/core/network-store';
 import {multisigEntryOf, useVaults} from '@/core/vault-store';
-import {useGroupWallets} from '@/core/wallet-groups';
+import {useHomeView} from '@/core/home-view';
 import {useT} from '@/i18n';
 import {useColors} from '@/theme';
 
-/** The top right of Home: the activity of the wallet in front, of all its accounts. A lone multisig's own page, which has what its owners still have to sign. */
+/** The top right of Home: the activity of the accounts Home is of (core/home-view). A lone multisig's own page, which has what its owners still have to sign. */
 export function ActivityButton() {
   const {t} = useT();
   const c = useColors();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const normal = useWalletMode(useNetwork((s) => s.network));
-  const wallets = useGroupWallets(normal);
+  const wallets = useHomeView(normal).accounts;
   const open = () => {
     if (wallets.length !== 1 || !multisigEntryOf(wallets[0].index, useVaults.getState().vaults)) return nav.navigate('AccountActivity');
     walletToFront(wallets[0], normal);

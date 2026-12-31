@@ -1194,7 +1194,6 @@ export function BridgeScreen() {
         title={t(picker === 'from' ? 'mobile.bridge.from' : picker === 'to' ? 'mobile.bridge.to' : picker === 'recipient' ? 'mobile.bridge.recipient' : 'vault.select_asset')}
         onClose={() => setPicker(null)}
         // The sources apply as they are ticked, so closing confirms, as on Trade; and taller, for the fractions and the keyboard.
-        done={picker === 'source'}
         height={Math.round(screenHeight * (picker === 'source' ? 0.8 : 0.5))}>
         <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           {picker === 'from'

@@ -1,6 +1,7 @@
 import React from 'react';
 import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import {toHome} from '@/core/open-link';
 import type {RootStackParamList} from '@/App';
 import {useFormInsets} from '@/components/header-inset';
 import {OnboardingScreen} from '@/screens/OnboardingScreen';
@@ -16,7 +17,7 @@ export function AddRecoveryPhraseScreen() {
   const room = useFormInsets();
   const onDone = (added: {id: string; existing: boolean}) => {
     // Named already; one that is new is asked about.
-    if (added.existing) return toTop ? nav.popToTop() : nav.goBack();
+    if (added.existing) return toTop ? toHome() : nav.goBack();
     nav.replace('NameWallet', {id: added.id, back: !toTop});
   };
   return <OnboardingScreen add={{mode, room, onDone}} />;

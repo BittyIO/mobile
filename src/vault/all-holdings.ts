@@ -2,6 +2,7 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 import {AppState} from 'react-native';
 import {useFocusEffect} from '@react-navigation/native';
 import {create} from 'zustand';
+import {useShallow} from 'zustand/react/shallow';
 import {formatUnits, type Address} from 'viem';
 import {accountOn, isWalletAddress, readAddressOn, useAccountModes, useDefaultAccount, useGeneralWallet, useHiddenWallets} from '@/core/account-mode';
 import {joinNetworks, markViewOnly} from '@/core/all-networks';
@@ -315,7 +316,8 @@ export type AllHoldings = {
   /** Networks whose latest figure is not in the total; empty while the first read is still out. */
   missing: Network[];
   loading: boolean;
-  slotOf: (n: Network) => HoldingData[] | null;
+  /** `wallet`: that one's, where it is of several. */
+  slotOf: (n: Network, wallet?: number) => HoldingData[] | null;
   /** One wallet's part of the total, by its entry; null when none of its networks has figures. */
   totalOf: (wallet: number) => number | null;
   refresh: () => void;
@@ -348,19 +350,42 @@ export function useAllHoldings(on: boolean): AllHoldings {
 export function useWalletsHoldings(wallets: {index: number; address: Address}[], networks: Network[], on: boolean): AllHoldings {
   const list = networks.join(',');
   const accounts = useMemo(
-    () =>
-      wallets.flatMap((w) =>
-        (list ? (list.split(',') as Network[]) : []).map((network) => ({network, address: w.address, isVault: !isWalletAddress(w.address), wallet: w.index})),
-      ),
+    () => accountsOn(wallets, list ? (list.split(',') as Network[]) : []),
     [wallets, list],
   );
   return useHoldings(accounts, on);
 }
 
+const accountsOn = (wallets: {index: number; address: Address}[], networks: Network[]): Account[] =>
+  wallets.flatMap((w) => networks.map((network) => ({network, address: w.address, isVault: !isWalletAddress(w.address), wallet: w.index})));
+
+/** Only its own accounts' slots: one read for another account draws nothing here again. */
+const useSlotsOf = (accounts: Account[]) => useSlots(useShallow((s) => accounts.map((a) => s.byKey[keyOf(a.network, a.address)])));
+
+/** Read what `wallets` hold where that is older than a few minutes: for what is outside the pages, which reads as they are opened. */
+export function readHeld(wallets: {index: number; address: Address}[], networks: Network[]): void {
+  const due = accountsOn(wallets, networks).filter((a) => {
+    const slot = useSlots.getState().byKey[keyOf(a.network, a.address)];
+    return !slot || (!slot.loading && Date.now() - slot.at >= REFRESH_MS);
+  });
+  if (due.length) void loadMany(due);
+}
+
+/** What they hold together, as last read or saved; null until any of it is known. Reads nothing, and needs no page round it. */
+export function useHeldTotal(wallets: {index: number; address: Address}[], networks: Network[]): number | null {
+  const list = networks.join(',');
+  const accounts = useMemo(() => accountsOn(wallets, list ? (list.split(',') as Network[]) : []), [wallets, list]);
+  const slots = useSlotsOf(accounts);
+  return useMemo(() => {
+    const its = joinNetworks(accounts.map((a, i) => ({network: a.network, stale: false, rows: slots[i] ? slots[i].rows : savedRows(keyOf(a.network, a.address))})));
+    return its.known ? its.total : null;
+  }, [accounts, slots]);
+}
+
 function useHoldings(accounts: Account[], on: boolean): AllHoldings {
   const vaults = useVaults((s) => s.vaults);
   const sig = accounts.map((a) => keyOf(a.network, a.address)).join(',');
-  const byKey = useSlots((s) => s.byKey);
+  const own = useSlotsOf(accounts);
   // Later keys learnt after an unlock or an import: whose the wallet is on each network is asked again.
   const laterKeys = useRotationStore((s) => s.keys);
 
@@ -408,14 +433,14 @@ function useHoldings(accounts: Account[], on: boolean): AllHoldings {
 
   const slots = useMemo(
     () =>
-      accounts.map((a) => {
+      accounts.map((a, i) => {
         const key = keyOf(a.network, a.address);
-        const slot = byKey[key] ?? {rows: savedRows(key), stale: true, loading: true, at: 0, from: 0};
+        const slot = own[i] ?? {rows: savedRows(key), stale: true, loading: true, at: 0, from: 0};
         return {network: a.network as string, wallet: a.wallet, ...slot, rows: slot.rows && markViewOnly(a.wallet == null ? slot.rows : slot.rows.map((r) => ({...r, wallet: a.wallet})), ownerOnPhone)};
       }),
     // What ownerOnPhone reads: the wallets on the phone and the later keys known.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [accounts, byKey, vaults, laterKeys],
+    [accounts, own, vaults, laterKeys],
   );
   const joined = useMemo(() => joinNetworks(slots), [slots]);
   const waiting = slots.some((s) => s.rows == null && s.at === 0);
@@ -436,7 +461,7 @@ function useHoldings(accounts: Account[], on: boolean): AllHoldings {
     known: joined.known || accounts.length === 0,
     missing: [...new Set(joined.missing)].filter((n) => late.has(n)) as Network[],
     loading: slots.some((s) => s.loading),
-    slotOf: (n) => slots.find((s) => s.network === n)?.rows ?? null,
+    slotOf: (n, wallet) => slots.find((s) => s.network === n && (wallet == null || s.wallet === wallet))?.rows ?? null,
     totalOf: (wallet) => {
       const its = joinNetworks(slots.filter((s) => s.wallet === wallet));
       return its.known ? its.total : null;

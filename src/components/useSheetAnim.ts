@@ -1,5 +1,11 @@
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {createContext, useCallback, useEffect, useRef, useState} from 'react';
 import {Animated, Easing, PanResponder, useWindowDimensions} from 'react-native';
+
+/**
+ * Set by a list inside a sheet (AssetPicker `RowsScroll`) for as long as a finger is on it that came down with the list not at its
+ * top: that swipe is the list's, up to its top and no further. With the list at its top it is the sheet's, which it closes.
+ */
+export const SheetHeld = createContext<{current: boolean} | null>(null);
 
 /**
  * A bottom sheet's motion: it rises on open, follows a downward drag, and slides back out.
@@ -21,6 +27,7 @@ export function useSheetAnim(visible: boolean, onClose: () => void) {
   const y = useRef(new Animated.Value(travel)).current;
   const [mounted, setMounted] = useState(visible);
   const closing = useRef(false);
+  const held = useRef(false);
 
   /**
    * Who is told when the exit finishes.
@@ -72,6 +79,7 @@ export function useSheetAnim(visible: boolean, onClose: () => void) {
   useEffect(() => {
     if (visible) {
       closing.current = false;
+      held.current = false;
       setMounted(true);
       y.setValue(travel);
       Animated.timing(y, {
@@ -91,7 +99,7 @@ export function useSheetAnim(visible: boolean, onClose: () => void) {
     PanResponder.create({
       // Never on start: every control in the sheet must keep its own tap.
       onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+      onMoveShouldSetPanResponder: (_, g) => !held.current && g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
       onPanResponderMove: (_, g) => y.setValue(Math.max(0, g.dy)),
       onPanResponderRelease: (_, g) => {
         // Far enough, or thrown hard enough, to mean it. Either way the sheet carries on from
@@ -119,6 +127,8 @@ export function useSheetAnim(visible: boolean, onClose: () => void) {
       opacity: y.interpolate({inputRange: [0, travel], outputRange: [1, 0], extrapolate: 'clamp'}),
     },
     panHandlers: responder.panHandlers,
+    /** For {SheetHeld}, round what is in the sheet. */
+    held,
     /** Dismiss from a control rather than a gesture — same exit, same timing. */
     requestClose: useCallback(() => {
       notify.current = true;

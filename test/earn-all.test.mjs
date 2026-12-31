@@ -123,3 +123,23 @@ test('an asset says the best rate its idle part could be paid where it is, else 
   const same = mod.bestRate([part('b', 1), part('b', 7)], () => [5], (_p, r) => r, () => false);
   assert.equal(same.part.free, 7);
 });
+
+test('several accounts: one row a market, what each has there added up and kept', () => {
+  const its = (wallet, network, holdings) => ({...on(network, [lend('USDC')], holdings), wallet});
+  const rows = mod.earnAllRows(
+    [
+      its(1, 'mainnet', [held('USDC', [leg('Aave V3', 'supplied', 2, 1)])]),
+      its(2, 'mainnet', [held('USDC', [leg('Aave V3', 'supplied', 5)], {free: 3})]),
+      its(1, 'base', null),
+      its(2, 'base', [held('USDC', [], {free: 0})]),
+    ],
+    0.05,
+  );
+  const got = mod.earnTogether(rows);
+  assert.equal(names(got), 'mainnet:USDC base:USDC');
+  assert.deepEqual([got[0].amount, got[0].free, got[0].earned, got[0].wallet], [7, 4, 1, undefined]);
+  assert.equal(got[0].of.find((r) => r.wallet === 2).amount, 5);
+  // One not read leaves the other's.
+  assert.equal(got[1].amount, 0);
+  assert.equal(mod.earnAssets(got, (s) => s)[0].amount, 7);
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {quoteFor, tradePlace} from '../src/vault/quote-for.ts';
+import {heldPair, quoteFor, tradePlace} from '../src/vault/quote-for.ts';
 
 const catalog = [{symbol: 'USDC', kind: 'stable'}, {symbol: 'USDT', kind: 'stable'}, {symbol: 'USDG', kind: 'stable'}, {symbol: 'WETH', kind: 'crypto'}];
 const q = (symbol, ...free) => quoteFor(symbol, catalog, (s) => free.includes(s));
@@ -33,4 +33,15 @@ test('a watched asset opens where it is held, else where there is money for it, 
   assert.deepEqual(place(spread, {chosen: 'base'}), [1, 'base', 'USDC']);
   assert.equal(place([], {catalogOf: () => []}), null);
   assert.equal(place([], {wallets: []}), null);
+});
+
+test('the first pair is what is held the most of, by value, over all the accounts', () => {
+  const list = [{symbol: 'WETH', kind: 'crypto'}, {symbol: 'WBTC', kind: 'crypto'}, {symbol: 'USDC', kind: 'stable'}, {symbol: 'USDT', kind: 'stable'}];
+  const h = (symbol, usd) => ({symbol, usd});
+  assert.deepEqual(heldPair([h('WETH', 50), h('WBTC', 80), h('USDC', 5), h('USDT', 9)], list), {base: 'WBTC', quote: 'USDT'});
+  // Two accounts' WETH together are more than the one WBTC.
+  assert.deepEqual(heldPair([h('WETH', 50), h('WBTC', 80), h('WETH', 40)], list), {base: 'WETH', quote: null});
+  // Unpriced, worth nothing, or not on the network's list: not picked.
+  assert.deepEqual(heldPair([h('WETH', null), h('WBTC', 0), h('PEPE', 900), h('USDC', 1)], list), {base: null, quote: 'USDC'});
+  assert.deepEqual(heldPair([], list), {base: null, quote: null});
 });

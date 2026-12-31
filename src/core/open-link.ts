@@ -1,5 +1,5 @@
 import {Linking, NativeModules} from 'react-native';
-import {createNavigationContainerRef} from '@react-navigation/native';
+import {createNavigationContainerRef, StackActions} from '@react-navigation/native';
 import type {RootStackParamList} from '@/App';
 
 /**
@@ -12,6 +12,19 @@ import type {RootStackParamList} from '@/App';
  * a row's onPress without threading navigation through every component in between.
  */
 export const navigationRef = createNavigationContainerRef<RootStackParamList>();
+
+let leaving: (() => void) | null = null;
+/** What else is to go on the way to Home: the drawer, out under the pages over it. */
+export const onHome = (go: () => void): void => {
+  leaving = go;
+};
+/** Home, from any page: a page's own `popToTop` stops at the first of the pages over the drawer (App `OverPages`). */
+export function toHome(): void {
+  if (!navigationRef.isReady()) return;
+  leaving?.();
+  const root = navigationRef.getRootState();
+  if (root) navigationRef.dispatch({...StackActions.popToTop(), target: root.key});
+}
 
 /**
  * Open a web page inside the app.

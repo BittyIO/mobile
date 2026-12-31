@@ -118,6 +118,8 @@ export const earn: MobileTable = {
     supply_cap_reached: "該借貸池中此資產的供應上限已達到，暫時無法再存入。請嘗試其他資產或協議。",
   },
   ja: {
+    unstake_wait_one: '1日',
+    unstake_wait: '{{n}}日',
     unstake_wait_label: '待機期間',
     daily_title: "日次収益",
     daily_calendar: "カレンダー",
@@ -150,6 +152,8 @@ export const earn: MobileTable = {
     supply_cap_reached: "このレンディングプールの当資産の供給上限に達しているため、現在は追加できません。別の資産またはプロトコルをお試しください。",
   },
   ko: {
+    unstake_wait_one: '1일',
+    unstake_wait: '{{n}}일',
     unstake_wait_label: '대기 기간',
     daily_title: "일별 수익",
     daily_calendar: "캘린더",
@@ -182,6 +186,8 @@ export const earn: MobileTable = {
     supply_cap_reached: "이 대출 풀의 해당 자산 공급 한도에 도달하여 지금은 더 받을 수 없습니다. 다른 자산이나 프로토콜을 사용해 보세요.",
   },
   fr: {
+    unstake_wait_one: '1 jour',
+    unstake_wait: '{{n}} jours',
     unstake_wait_label: 'Période d\'attente',
     daily_title: "Gains quotidiens",
     daily_calendar: "Calendrier",
@@ -214,6 +220,8 @@ export const earn: MobileTable = {
     supply_cap_reached: "Le plafond de dépôt de ce pool de prêt pour cet actif est atteint, il ne peut plus en accepter pour le moment. Essayez un autre actif ou protocole.",
   },
   es: {
+    unstake_wait_one: '1 día',
+    unstake_wait: '{{n}} días',
     unstake_wait_label: 'Periodo de espera',
     daily_title: "Ganancias diarias",
     daily_calendar: "Calendario",
@@ -246,6 +254,8 @@ export const earn: MobileTable = {
     supply_cap_reached: "El límite de suministro de este pool de préstamos para este activo se ha alcanzado, así que no puede aceptar más por ahora. Prueba con otro activo o protocolo.",
   },
   de: {
+    unstake_wait_one: '1 Tag',
+    unstake_wait: '{{n}} Tage',
     unstake_wait_label: 'Wartezeit',
     daily_title: "Tägliche Erträge",
     daily_calendar: "Kalender",
@@ -278,6 +288,8 @@ export const earn: MobileTable = {
     supply_cap_reached: "Die Angebotsobergrenze dieses Lending-Pools für diesen Vermögenswert ist erreicht und nimmt derzeit nichts mehr an. Versuchen Sie einen anderen Vermögenswert oder ein anderes Protokoll.",
   },
   'pt-BR': {
+    unstake_wait_one: '1 dia',
+    unstake_wait: '{{n}} dias',
     unstake_wait_label: 'Período de espera',
     daily_title: "Ganhos diários",
     daily_calendar: "Calendário",
@@ -310,6 +322,8 @@ export const earn: MobileTable = {
     supply_cap_reached: "Este pool de empréstimo atingiu o limite de fornecimento deste ativo e não aceita mais no momento. Tente outro ativo ou protocolo.",
   },
   hi: {
+    unstake_wait_one: '1 दिन',
+    unstake_wait: '{{n}} दिन',
     unstake_wait_label: 'प्रतीक्षा अवधि',
     daily_title: "दैनिक कमाई",
     daily_calendar: "कैलेंडर",
@@ -342,6 +356,8 @@ export const earn: MobileTable = {
     supply_cap_reached: "इस लेंडिंग पूल में इस एसेट की सप्लाई सीमा पूरी हो चुकी है, इसलिए अभी यह और नहीं ले सकता। कोई दूसरा एसेट या प्रोटोकॉल आज़माएं।",
   },
   tr: {
+    unstake_wait_one: '1 gün',
+    unstake_wait: '{{n}} gün',
     unstake_wait_label: 'Bekleme süresi',
     daily_title: "Günlük kazanç",
     daily_calendar: "Takvim",
@@ -374,6 +390,8 @@ export const earn: MobileTable = {
     supply_cap_reached: "Bu kredi havuzunda bu varlığın sağlama limiti doldu, şu anda daha fazlası kabul edilemiyor. Başka bir varlık veya protokol deneyin.",
   },
   ru: {
+    unstake_wait_one: '1 день',
+    unstake_wait: '{{n}} дн.',
     unstake_wait_label: 'Период ожидания',
     daily_title: "Ежедневный доход",
     daily_calendar: "Календарь",
@@ -406,6 +424,8 @@ export const earn: MobileTable = {
     supply_cap_reached: "Лимит предоставления этого актива в кредитном пуле исчерпан, поэтому сейчас он не принимает больше. Попробуйте другой актив или протокол.",
   },
   id: {
+    unstake_wait_one: '1 hari',
+    unstake_wait: '{{n}} hari',
     unstake_wait_label: 'Masa tunggu',
     daily_title: "Pendapatan harian",
     daily_calendar: "Kalender",
@@ -438,6 +458,8 @@ export const earn: MobileTable = {
     supply_cap_reached: "Batas pasokan pool pinjaman untuk aset ini sudah tercapai, jadi saat ini tidak bisa menerima lagi. Coba aset atau protokol lain.",
   },
   vi: {
+    unstake_wait_one: '1 ngày',
+    unstake_wait: '{{n}} ngày',
     unstake_wait_label: 'Thời gian chờ',
     daily_title: "Thu nhập hằng ngày",
     daily_calendar: "Lịch",
@@ -470,6 +492,8 @@ export const earn: MobileTable = {
     supply_cap_reached: "Pool cho vay này đã đạt hạn mức cung cấp cho tài sản này nên tạm thời không nhận thêm. Hãy thử tài sản hoặc giao thức khác.",
   },
   th: {
+    unstake_wait_one: '1 วัน',
+    unstake_wait: '{{n}} วัน',
     unstake_wait_label: 'ระยะเวลารอ',
     daily_title: "รายได้รายวัน",
     daily_calendar: "ปฏิทิน",

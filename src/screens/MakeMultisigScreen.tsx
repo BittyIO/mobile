@@ -1,6 +1,8 @@
 import React, {useCallback, useEffect, useState} from 'react';
+import {toHome} from '@/core/open-link';
+import {PAGE_CARD_RADIUS} from '@/components/SheetCard';
 import {ActivityIndicator, Alert, Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
-import {StackActions, useFocusEffect, useNavigation} from '@react-navigation/native';
+import {useFocusEffect, useNavigation} from '@react-navigation/native';
 import {getAddress, isAddress, type Address} from 'viem';
 import {isTronNetwork, publicClientFor} from '@/core/chain';
 import {VAULT_OWNERSHIP_ABI} from '@/core/abi';
@@ -150,7 +152,7 @@ export function MakeMultisigScreen() {
       if (active?.name && !useVaults.getState().vaults.find((v) => v.index === index)?.name) rename(index, active.name);
       saveHandover(network, vault, null);
       showToast('success', t('mobile.multisigsetup.done'));
-      nav.dispatch(StackActions.popToTop());
+      toHome();
     },
     [vault, me, network, addSafe, rename, active?.name, nav, t],
   );
@@ -477,7 +479,7 @@ const makeStyles = (c: Colors) =>
     hint: {color: c.subtext, fontSize: 13, lineHeight: 18},
     err: {color: c.danger, fontSize: 13, lineHeight: 18},
     link: {color: c.accent, fontSize: 15, fontWeight: '600'},
-    banner: {padding: 14, borderRadius: 14, backgroundColor: c.dangerSoft},
+    banner: {padding: 14, borderRadius: PAGE_CARD_RADIUS, backgroundColor: c.dangerSoft},
     bannerText: {color: c.danger, fontSize: 14, lineHeight: 20},
     pressed: {opacity: 0.6},
   });

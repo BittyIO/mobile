@@ -700,7 +700,7 @@ export function EarnActionScreen() {
           sheet opens behind the one being looked at. */}
       {/* A fixed-route deposit: the market order's funding rows — a tick, quick fractions and an
           amount per source — over the same inert fee-float row. Edits apply as they are made. */}
-      <Sheet visible={picker && multi} title={t('vault.asset')} onClose={() => setPicker(false)} done>
+      <Sheet visible={picker && multi} title={t('vault.asset')} onClose={() => setPicker(false)}>
         <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <SheetCard rows>
           {fundKeys.map((k) => {

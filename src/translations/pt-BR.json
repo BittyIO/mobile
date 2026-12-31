@@ -2,6 +2,7 @@
   "common": {
     "back": "Voltar",
     "cancel": "Cancelar",
+    "close": "Fechar",
     "custom": "Personalizado",
     "max": "MÁX"
   },
@@ -140,6 +141,12 @@
       "err_bridge_cost": "A cotação passou do que esta rota permite. Peça uma nova cotação e tente de novo.",
       "err_daily_loss": "Isso passaria do limite de perda de hoje.",
       "err_timelock_needs_limits": "Um atraso de segurança exige que os dois limites diários sejam valores, não sem limite."
-    }
+    },
+    "close": "Fechar",
+    "positions": "Posições",
+    "unstaking": "Saindo do stake",
+    "claim": "Resgatar",
+    "claimable": "Resgatável",
+    "cancel": "Cancelar"
   }
 }

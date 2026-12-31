@@ -46,6 +46,9 @@ export type SettingsIconName =
   | 'importPhrase'
   | 'importMultisig'
   | 'hidden'
+  | 'add'
+  | 'find'
+  | 'delete'
   | 'watch'
   | 'activity'
   | 'actions'
@@ -114,6 +117,9 @@ export const TINT: Record<SettingsIconName, string> = {
   actions: '#5E5CE6',
   bluetooth: '#0A84FF',
   hidden: '#5856D6',
+  add: '#0E85FF',
+  find: '#34C759',
+  delete: '#FF3B30',
 };
 
 /** `round` draws it in a circle rather than the rounded square of a Settings row (the header's lock). */
@@ -126,7 +132,14 @@ export function SettingsIcon({name, size = 29, round = false}: {name: SettingsIc
   return (
     <View style={[styles.box, {width: size, height: size, borderRadius: round ? size / 2 : size * 0.24, backgroundColor: TINT[name]}]}>
       <Svg width={g} height={g} viewBox={`0 ${lift} 24 24`}>
-        {name === 'language' ? (
+        {name === 'add' ? (
+          <Path d="M12 5v14M5 12h14" {...c} />
+        ) : name === 'find' ? (
+          <Path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14M20 20l-4-4" {...c} />
+        ) : name === 'delete' ? (
+          // lucide Trash.
+          <Path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" {...c} />
+        ) : name === 'language' ? (
           <>
             <Circle cx={12} cy={12} r={9} {...c} />
             <Path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" {...c} />

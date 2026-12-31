@@ -4,7 +4,7 @@ import {HOME_AS_MADE, useHomeWidgets, withWidget, type HomeWidget} from '@/core/
 const WITH_LISTS = withWidget(HOME_AS_MADE, 'watchlist');
 
 /**
- * What Home shows of the account in front, `group`: as its owner left it, else as made, with
+ * What Home shows of what it is of, `group` (core/home-view `id`): as its owner left it, else as made, with
  * the Watch list where it has any, Stocks too: from before Home had widgets, when they were always on it. A new one
  * has none until the widget is added.
  */

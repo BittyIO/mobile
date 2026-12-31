@@ -1,7 +1,7 @@
 import React from 'react';
 import {Animated, Keyboard, Modal, Pressable, StyleSheet, Text, View} from 'react-native';
 import {initialWindowMetrics, useSafeAreaInsets} from 'react-native-safe-area-context';
-import {DoneButton} from '@/components/DoneButton';
+import {SheetClose} from '@/components/SheetClose';
 import {SHEET_RADIUS, sheetTop} from '@/components/SheetCard';
 import {SHEET_TOP} from '@/components/Sheet';
 import {useSheetAnim} from '@/components/useSheetAnim';
@@ -36,7 +36,7 @@ export function FormSheet({
   visible: boolean;
   /** No ✕: closed by pulling it down, or by a tap on the page behind it. */
   bare?: boolean;
-  /** At the top, in the middle, with Done at the right in place of the ✕: for a sheet whose changes are already kept. */
+  /** At the top, in the middle, with the ✕ at its right. */
   title?: string;
   /** Run when the sheet has finished leaving — pop the route, clear the state, whatever opened it. */
   onClose: () => void;
@@ -100,14 +100,12 @@ export function FormSheet({
               {title}
             </Text>
             <View style={[styles.side, styles.end]}>
-              <DoneButton onPress={close} />
+              <SheetClose onPress={close} />
             </View>
           </View>
         ) : bare ? null : (
           <View style={styles.head}>
-            <Pressable onPress={close} hitSlop={10}>
-              <Text style={styles.close}>✕</Text>
-            </Pressable>
+            <SheetClose onPress={close} />
           </View>
         )}
         {/* Tapping the card's own ground puts the keyboard away. The form's controls are nested
@@ -145,10 +143,9 @@ const makeStyles = (c: Colors) =>
     ground: {flex: 1, paddingHorizontal: 16, paddingTop: 16},
     bare: {paddingTop: SHEET_TOP},
     head: {flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', paddingHorizontal: 24, paddingTop: SHEET_TOP - 6},
-    close: {color: c.subtext, fontSize: 18},
     titleRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingHorizontal: 24, paddingTop: SHEET_TOP - 4, paddingBottom: 4},
     title: {color: c.text, fontSize: 18, fontWeight: '700', flexShrink: 1, textAlign: 'center'},
-    // As much on either side, however long "Done" is in the language: the title is in the middle.
+    // As much on either side: the title is in the middle.
     side: {flexGrow: 1, flexBasis: 0, minWidth: 'auto'},
     end: {alignItems: 'flex-end'},
     /**

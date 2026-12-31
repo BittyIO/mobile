@@ -530,7 +530,7 @@ const makeStyles = (c: Colors) =>
 
     input: {
       minHeight: 72,
-      borderRadius: 12,
+      borderRadius: SHEET_CARD_RADIUS,
       backgroundColor: c.input,
       color: c.text,
       paddingHorizontal: 12,

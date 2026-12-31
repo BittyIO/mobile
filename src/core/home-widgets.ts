@@ -8,7 +8,7 @@ export type HomeWidget = (typeof HOME_WIDGETS)[number];
 /** Home until its owner edits it; with the Watch list where there is one (core/widgets-of). The wallets are at its top left. */
 export const HOME_AS_MADE: HomeWidget[] = ['actions', 'assets'];
 
-/** The widgets of each account, by its id (core/group-rule), from the top down. Nothing until they are edited. */
+/** The widgets of each wallet, by its id (core/group-rule), and of each of its accounts ({accountWidgets}), from the top down. Nothing until they are edited. */
 const store = new MMKV({id: 'bitty.home-widgets'});
 
 /** Quick actions are always there, and first: the foot of the total's own card. Home left without them gets them back. */
@@ -132,6 +132,19 @@ export function shownActions(chosen: QuickAction[] | undefined, offered: readonl
   return its.length ? its : ACTIONS_AS_MADE.filter((a) => offered.includes(a));
 }
 
+/** Wallets whose Home is of one of their accounts, the one in front, until All accounts is chosen again (core/home-view). By the wallet's id. */
+const oneStore = new MMKV({id: 'bitty.home-one'});
+export const useHomeOne = create<{of: string[]; set: (id: string, one: boolean) => void}>((set) => ({
+  of: oneStore.getAllKeys(),
+  set: (id, one) => {
+    if (one) oneStore.set(id, '1');
+    else oneStore.delete(id);
+    set({of: oneStore.getAllKeys()});
+  },
+}));
+/** Where one account's own widgets and their options are kept, by its address or entry (vault-store `walletKeyOf`): apart from its wallet's, which are All accounts'. */
+export const accountWidgets = (key: string): string => `account:${key}`;
+
 /** The most wallets the card on Home shows. */
 export const MOST_WALLETS = 3;
 /** The ones chosen for it, by account: their addresses, in the order shown. Nothing until they are chosen. */
@@ -154,9 +167,10 @@ export function shownWallets<T extends {address: string}>(wallets: T[], chosen: 
 
 /** Only what is kept for `ids` stays: that of an account gone from the phone goes. */
 export function keepWidgetsOf(ids: string[]): void {
-  for (const kept of [store, optionStore, walletStore, actionStore]) for (const id of kept.getAllKeys()) if (!ids.includes(id)) kept.delete(id);
+  for (const kept of [store, optionStore, walletStore, actionStore, oneStore]) for (const id of kept.getAllKeys()) if (!ids.includes(id)) kept.delete(id);
   useHomeWidgets.setState({of: load()});
   useWidgetOptions.setState({of: loadOptions()});
   useWidgetWallets.setState({of: loadWallets()});
   useQuickActions.setState({of: loadActions()});
+  useHomeOne.setState({of: oneStore.getAllKeys()});
 }

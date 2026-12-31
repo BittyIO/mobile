@@ -1,4 +1,5 @@
 import React, {useLayoutEffect, useState} from 'react';
+import {PAGE_CARD_RADIUS} from '@/components/SheetCard';
 import {Keyboard, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
@@ -61,6 +62,8 @@ export function WatchWalletScreen() {
         ),
         new Promise<boolean>((done) => setTimeout(() => done(false), LOOK_MS)),
       ]);
+      // The page was left meanwhile: nothing is to come in front of what is being done now.
+      if (!nav.isFocused()) return;
       const before = useVaults.getState().vaults;
       const {index, existing} = useVaults.getState().addWatch(address, plain, '');
       useWallet.getState().selectVault(index);
@@ -106,7 +109,7 @@ const makeStyles = (c: Colors) =>
   StyleSheet.create({
     container: {flex: 1, backgroundColor: c.bg},
     body: {padding: 16, gap: 16},
-    field: {flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 56, backgroundColor: c.input, borderRadius: 14, paddingLeft: 14, paddingRight: 10, borderWidth: 1, borderColor: 'transparent'},
+    field: {flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 56, backgroundColor: c.input, borderRadius: PAGE_CARD_RADIUS, paddingLeft: 14, paddingRight: 10, borderWidth: 1, borderColor: 'transparent'},
     fieldError: {borderColor: c.danger},
     input: {flex: 1, color: c.text, fontSize: 14, fontFamily: MONO, paddingVertical: 16},
     pill: {paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: c.accentSoft},

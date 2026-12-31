@@ -1,8 +1,5 @@
 import React from 'react';
-import {Pressable, StyleSheet} from 'react-native';
 import Svg, {Path, Rect} from 'react-native-svg';
-import {useT} from '@/i18n';
-import {useColors} from '@/theme';
 
 /** lucide QrCode. */
 export function QrIcon({color, size}: {color: string; size: number}) {
@@ -16,24 +13,3 @@ export function QrIcon({color, size}: {color: string; size: number}) {
     </Svg>
   );
 }
-
-/** A header button that puts an address up as a QR code (lucide QrCode). */
-export function QrButton({onPress}: {onPress: () => void}) {
-  const {t} = useT();
-  const c = useColors();
-  return (
-    <Pressable
-      style={({pressed}) => [styles.btn, pressed && styles.pressed]}
-      onPress={onPress}
-      hitSlop={6}
-      accessibilityRole="button"
-      accessibilityLabel={t('vault.receive')}>
-      <QrIcon color={c.text} size={22} />
-    </Pressable>
-  );
-}
-
-const styles = StyleSheet.create({
-  btn: {width: 36, height: 36, alignItems: 'center', justifyContent: 'center'},
-  pressed: {opacity: 0.5},
-});
