@@ -87,7 +87,7 @@ export function UpgradeScreen() {
   // until the receipt, then everything is read again.
   const [allTx, setAllTx] = useState<string | null>(null);
   const [allBusy, setAllBusy] = useState(false);
-  const allPending = usePending((s) => !!allTx && s.txs.some((x) => x.hash === allTx && x.status === 'pending'));
+  const allPending = usePending((s) => s.txs.find((x) => x.hash === allTx && x.status === 'pending'));
   useEffect(() => {
     if (allTx && !allPending) {
       setAllTx(null);
@@ -97,7 +97,8 @@ export function UpgradeScreen() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allTx, allPending]);
-  const allWorking = allBusy || allPending;
+  const allWorking = allBusy || !!allPending;
+  const allStatus = allPending?.confirmationUnavailable ? 'mobile.home.confirmation_unavailable' : 'vault.confirming';
   const runAll = async () => {
     if (!vault || !stable) return;
     setAllBusy(true);
@@ -138,7 +139,7 @@ export function UpgradeScreen() {
           <SettingsRow
             icon="upgrade"
             title={t('mobile.settings.upgrade_all')}
-            sub={watching ? t('mobile.watch.label') : allWorking ? t('vault.confirming') : t(items.length === 1 ? 'mobile.settings.upgrade_all_sub_one' : 'mobile.settings.upgrade_all_sub', {n: items.length})}
+            sub={watching ? t('mobile.watch.label') : allWorking ? t(allStatus) : t(items.length === 1 ? 'mobile.settings.upgrade_all_sub_one' : 'mobile.settings.upgrade_all_sub', {n: items.length})}
             onPress={allWorking || watching ? undefined : onAll}
             chevron={!watching}
             last

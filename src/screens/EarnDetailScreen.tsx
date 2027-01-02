@@ -244,7 +244,8 @@ function OnePosition() {
    * old route and the switch would jump back as if the change had not taken.
    */
   const [autoTx, setAutoTx] = useState<{hash: string; on: boolean} | null>(null);
-  const autoTxStatus = usePending((s) => (autoTx ? s.txs.find((x) => x.hash === autoTx.hash)?.status : undefined));
+  const autoReceipt = usePending((s) => s.txs.find((x) => x.hash === autoTx?.hash));
+  const autoTxStatus = autoReceipt?.status;
   const autoConfirming = !!autoTx && (autoTxStatus === undefined || autoTxStatus === 'pending');
   // The keeper's sweeps are relayed and billed to the vault, so with the owner's wallet paying the
   // network fee nothing ever sweeps. Turning it on is refused and says why; one already on can
@@ -565,7 +566,9 @@ function OnePosition() {
             }
           />
         </View>
-        <Text style={styles.explain}>{t(lend ? 'mobile.earn.auto_supply_what' : 'mobile.earn.auto_yield_what', {symbol: sym})}</Text>
+        <Text style={styles.explain}>{autoReceipt?.confirmationUnavailable
+          ? t('mobile.home.confirmation_unavailable')
+          : t(lend ? 'mobile.earn.auto_supply_what' : 'mobile.earn.auto_yield_what', {symbol: sym})}</Text>
         <GateHint gate={autoGate} />
         {ownerPays ? (
           <Pressable onPress={() => nav.navigate('NetworkFee')} hitSlop={6}>

@@ -135,8 +135,7 @@ export function useVaultVersionRow(): {
   // With its network: the row of every OTHER network has nothing in flight, and showed this one's
   // spinner after a switch until the upgrade was mined.
   const [submitted, setSubmitted] = useState<{hash: string; network: Network} | null>(null);
-  const pending = usePending((s) => s.txs);
-  const inFlight = submitted != null && pending.some((x) => x.hash === submitted.hash && x.status === 'pending');
+  const inFlight = usePending((s) => s.txs.find((x) => x.hash === submitted?.hash && x.status === 'pending'));
   // Once it lands, read the implementation again — the row has been showing the old one.
   useEffect(() => {
     if (submitted && !inFlight) {
@@ -145,7 +144,7 @@ export function useVaultVersionRow(): {
       load();
     }
   }, [submitted, inFlight, load]);
-  const working = busy === network || (inFlight && submitted?.network === network);
+  const working = busy === network || (!!inFlight && submitted?.network === network);
 
   const {ask, sheet} = useConfirmAction();
 
@@ -202,7 +201,11 @@ export function useVaultVersionRow(): {
 
   // Upgrading: the row says so and does nothing. Tapping it again would submit a second
   // upgrade to the same implementation.
-  if (working) return {value: t('mobile.settings.vault_upgrading'), upgradeable: false, confirming: true, checking: false, onPress, reload: load, sheet, target: null};
+  if (working) {
+    const unavailable = submitted?.network === network && inFlight?.confirmationUnavailable;
+    const value = t(unavailable ? 'mobile.home.confirmation_unavailable' : 'mobile.settings.vault_upgrading');
+    return {value, upgradeable: false, confirming: true, checking: false, onPress, reload: load, sheet, target: null};
+  }
   if (!up) return {upgradeable: false, confirming: false, checking, onPress, reload: load, sheet, target: null};
   const target = upgradeable && up.latest ? {newImpl: up.latest, from: up.currentVersion, to: up.latestVersion} : null;
   // Before activation the vault will be born on the guard's latest build, so that is its version.

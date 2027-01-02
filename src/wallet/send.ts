@@ -11,7 +11,7 @@
  */
 import {encodeFunctionData, erc20Abi, type Address, type Hex, type LocalAccount} from 'viem';
 import {isTronNetwork, publicClientFor, type Network} from '@/core/chain';
-import {OwnerGasShort, ownerEthBalance, planOwnerTx, sendFromOwner, type OwnerTxPlan} from '@/vault/direct';
+import {OwnerGasShort, ownerEthBalance, planOwnerTx, sendFromOwner, type OwnerTxPlan, type OwnerTxSubmission} from '@/vault/direct';
 
 /** What a wallet can send: the chain's coin, or a token by its contract. */
 export type WalletAsset = {symbol: string; address: Address | 'native'; decimals: number};
@@ -93,7 +93,7 @@ export async function sendWalletTransfer(
     /** Rented energy (tron/usdt-gas): the quote, and the coin the fee is paid in. */
     rented?: {quote: import('@/tron/usdt-gas').UsdtGasQuote; feeIn: import('@/tron/usdt-gas').FeeCoin};
   },
-): Promise<{hash: Hex}> {
+): Promise<OwnerTxSubmission> {
   // Rented energy (tron/usdt-gas): Bitty's server rents it and is paid in TRX or USDT.
   if (o.rented && isTronNetwork(o.network) && o.asset.address !== 'native') {
     const {sendWithUsdtGas} = require('@/tron/usdt-gas') as typeof import('@/tron/usdt-gas');

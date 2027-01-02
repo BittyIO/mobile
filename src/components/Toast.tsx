@@ -5,13 +5,14 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Path} from 'react-native-svg';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {create} from 'zustand';
-import {EXPLORER_NAME, EXPLORER_TX, type Network} from '@/core/chain';
-import {trackTx, usePending} from '@/vault/pending';
+import {EXPLORER_NAME, EXPLORER_TX, isTronNetwork, type Network} from '@/core/chain';
+import {trackTx, usePending, type EvmSubmission} from '@/vault/pending';
+import {ActionIcon} from './ActionIcon';
 import {useColors, useStyles, type Colors} from '@/theme';
 import {useT} from '@/i18n';
 import {openLink} from '@/core/open-link';
 
-export type ToastKind = 'pending' | 'success' | 'error';
+export type ToastKind = 'pending' | 'unconfirmed' | 'unknown' | 'replaced' | 'success' | 'error';
 
 export type Toast = {
   id: number;
@@ -86,7 +87,7 @@ export function showTx(
     unwatch = null;
   };
   return {
-    success: (hash?: string) => {
+    success: (hash?: string, evm?: EvmSubmission) => {
       stop();
       // Nothing was broadcast — a signature, posted off chain. It is done, and done now.
       if (!hash || opts?.broadcast === false) {
@@ -95,7 +96,7 @@ export function showTx(
       }
       // The hash goes in first so the explorer link is there for the whole wait, which is when
       // somebody actually wants it.
-      trackTx(hash, network, title);
+      trackTx(hash, network, title, evm);
       useToasts.getState().update(id, {kind: 'pending', hash});
       /**
        * Settlement comes from the pending store, which is already watching every tracked hash —
@@ -104,8 +105,17 @@ export function showTx(
        */
       unwatch = usePending.subscribe((s) => {
         const tx = s.txs.find((t) => t.hash === hash);
-        if (!tx || tx.status === 'pending') return;
-        useToasts.getState().update(id, {kind: tx.status === 'confirmed' ? 'success' : 'error', hash});
+        const toast = useToasts.getState();
+        const item = toast.items.find((i) => i.id === id);
+        if (!tx || !item) return stop();
+        if (tx.status === 'pending') {
+          if (tx.confirmationUnavailable && item.kind !== 'unconfirmed') toast.update(id, {kind: 'unconfirmed'});
+          return;
+        }
+        let kind: ToastKind = tx.status === 'confirmed' ? 'success' : 'error';
+        if (tx.status === 'unresolved') kind = 'unknown';
+        if (tx.status === 'dropped' && !isTronNetwork(tx.network)) kind = tx.replacementHash ? 'replaced' : 'unknown';
+        toast.update(id, {kind, hash: tx.replacementHash ?? hash});
         stop();
       });
     },
@@ -132,7 +142,7 @@ export function showToast(kind: ToastKind, title: string, detail?: string, ms?: 
   useToasts.getState().show({kind, title, detail, ms});
 }
 
-const AUTO_MS: Record<ToastKind, number> = {pending: 0, success: 4000, error: 7000};
+const AUTO_MS: Record<ToastKind, number> = {pending: 0, unconfirmed: 0, unknown: 0, replaced: 7000, success: 4000, error: 7000};
 
 /** How far a swiped card travels before it is gone — past the widest phone, so it clears. */
 const SWIPE_OUT = 500;
@@ -165,7 +175,14 @@ function Row({item, index}: {item: Toast; index: number}) {
    * hash sits on the same line because it is the status, not a second fact — and it is what a
    * reader checks against the explorer a tap opens.
    */
-  const stage = item.kind === 'pending' ? (item.hash ? 'mobile.home.confirming' : 'vault.submitting') : item.kind === 'success' ? 'vault.confirmed' : 'vault.failed';
+  const stage = {
+    pending: item.hash ? 'mobile.home.confirming' : 'vault.submitting',
+    unconfirmed: 'mobile.home.confirmation_unavailable',
+    unknown: 'mobile.home.confirmation_unknown',
+    replaced: 'mobile.home.transaction_replaced',
+    success: 'vault.confirmed',
+    error: 'vault.failed',
+  }[item.kind];
   /**
    * As much of the hash as ONE line holds.
    *
@@ -247,6 +264,8 @@ function Row({item, index}: {item: Toast; index: number}) {
         <View style={styles.icon}>
           {item.kind === 'pending' ? (
             <ActivityIndicator size="small" color={c.subtext} />
+          ) : item.kind === 'unconfirmed' || item.kind === 'unknown' || item.kind === 'replaced' ? (
+            <ActionIcon name="history" color={c.subtext} size={18} />
           ) : (
             <Svg width={18} height={18} viewBox="0 0 24 24">
               {item.kind === 'success' ? (

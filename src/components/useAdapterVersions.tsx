@@ -88,8 +88,7 @@ export function useAdapterVersions(): {
   // Keyed by network too: after a switch, another network's in-flight upgrade is not this one's.
   const [submitted, setSubmitted] = useState<{hash: string; key: string} | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const pending = usePending((s) => s.txs);
-  const inFlight = submitted != null && pending.some((x) => x.hash === submitted.hash && x.status === 'pending');
+  const inFlight = usePending((s) => s.txs.find((x) => x.hash === submitted?.hash && x.status === 'pending'));
   useEffect(() => {
     if (submitted && !inFlight) {
       setSubmitted(null);
@@ -111,6 +110,7 @@ export function useAdapterVersions(): {
   const upgrades = (statuses ?? []).flatMap(({upgrade: u, addresses}): AdapterUpgradeRow[] => {
     if (!u) return [];
     const key = `${network}:${u.oldProtocol}`;
+    const unavailable = submitted?.key === key && inFlight?.confirmationUnavailable;
     const name = protocolDisplayName(u.name);
     const title = t('vault.action_upgrade_protocol', {name});
     const versions = `${formatVersion(u.currentVersion)} → ${formatVersion(u.latestVersion)}`;
@@ -134,7 +134,7 @@ export function useAdapterVersions(): {
         key,
         name,
         addresses,
-        value: working === key ? t('vault.confirming') : versions,
+        value: working === key ? t(unavailable ? 'mobile.home.confirmation_unavailable' : 'vault.confirming') : versions,
         confirming: working === key,
         onPress: () => {
           if (busyHere) return;
